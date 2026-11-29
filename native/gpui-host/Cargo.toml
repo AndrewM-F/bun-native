@@ -29,7 +29,7 @@ bun-native-windows-services = { path = "../windows-services" }
 # hasher keys are then its only randomness. CONST_RANDOM_SEED is pinned for
 # reproducible builds (.cargo/config.toml), so unify in `runtime-rng` to keep
 # the keys randomized per process at runtime.
-ahash = { version = "=0.8.12", default-features = false, features = ["runtime-rng"] }
+ahash = { version = "=0.8.14", default-features = false, features = ["runtime-rng"] }
 x11rb = "=0.13.2"
 futures = { version = "=0.3.34", default-features = false, features = ["std"] }
 futures-lite = "=2.6.1"
