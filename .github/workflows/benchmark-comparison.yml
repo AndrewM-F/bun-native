@@ -57,6 +57,7 @@ on:
             'runtime-trim-main-headless',
             'runtime-libuv-poll-clear-trim-native',
             'runtime-libuv-poll-clear-trim-main-native',
+            'runtime-trim-source-main-native',
             'runtime-libuv-native-trim-compare',
             'runtime-coff-lib-preflight',
             'runtime-coff-neutral-preflight',
@@ -1740,14 +1741,15 @@ jobs:
 
   windows-runtime-clear-trim-native:
     name: Compare trimmed AOT with a native Windows host
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-libuv-poll-clear-trim-native", "runtime-libuv-poll-clear-trim-main-native"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-libuv-poll-clear-trim-native", "runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-2022
     timeout-minutes: 100
     permissions:
       contents: read
       actions: read
     env:
-      TRIM_MAIN: ${{ inputs.retention-diagnostic == 'runtime-libuv-poll-clear-trim-main-native' }}
+      TRIM_MAIN: ${{ contains(fromJSON('["runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native"]'), inputs.retention-diagnostic) }}
+      TRIM_SOURCE: ${{ inputs.retention-diagnostic == 'runtime-trim-source-main-native' }}
     defaults:
       run:
         shell: pwsh
@@ -1756,7 +1758,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Checkout exact main source for the main-only control
-        if: inputs.retention-diagnostic == 'runtime-libuv-poll-clear-trim-main-native'
+        if: contains(fromJSON('["runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native"]'), inputs.retention-diagnostic)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef
@@ -1795,6 +1797,33 @@ jobs:
           if ($p.mode -ne 'clear' -or $t.objectsOriginalSha256 -ne 'f911f5a3bd16e7fe0e1c86ec523f651483e342a103abc0f8fbcc2e20b6498619' -or $t.objectsAdjustedSha256 -ne 'e91137101fcd72ff651e1f5bebddfcc77a9f30c9fc7e9c09e92d12bb2067d1c6' -or $t.coffOriginalSha256 -ne '0c3456653c73da79e97ee9b3481ee0e280420ed0ed87960af3768d6af1e50052' -or $t.coffAdjustedSha256 -ne '7e0c4a3ffe0301d84104e841c3d1718ffaaa561524a71d279cce2194dea20ebd' -or $t.originalSha256 -ne '250214955aa10df16dbd06a9858948e8b1fb42e201e70f90af7408a605114826' -or $t.adjustedSha256 -ne '8a6357783e12211117f3bb784a197ce8e1e593ecc3b3a463888a5b6504f083b8' -or $p.bunLibuvSpecOriginalSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.bunLibuvSpecAdjustedSha256 -ne '4ad31161c606ebec688d669d45c10088cd53269a0547fb0b7651d56dd9af7fc7' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' -or $p.diagnosticPatchSha256 -ne 'e7d664f40ff4fad76475fb9284c7e46ce0e3f25b72517dc52c38f59384cb0c95' -or $timer.adjustedSha256 -ne 'e081b917bdeaf5ad3facba1b973997ce1e70051d014abd69def12f4ae896610f') { throw 'Native trim source identity mismatch' }
           if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne 'b749edf12943161f0f8253c584f506aae3269bf9338b69321e86d22e60d188e8') { throw 'Unexpected trimmed compiler digest' }
           "SOURCE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
+      - name: Verify the source-matched trimmed baseline
+        if: inputs.retention-diagnostic == 'runtime-trim-source-main-native'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+          $run = gh run view 46681571792 --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne '39d495a55710d84de3704328a7ef6a9d4f8ff453' -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected source-matched baseline build identity' }
+          $run | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'baseline-build-run.json')
+          gh run download 46681571792 --repo $env:GITHUB_REPOSITORY --name windows-trim-baseline-runtime --dir (Join-Path $root 'baseline')
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline artifact download failed' }
+          $base = Join-Path $root 'baseline'
+          $candidate = Join-Path $root 'runtime'
+          $binary = @(Get-ChildItem $base -Filter bun.exe -File -Recurse)
+          $baselineLibuv = @(Get-ChildItem $base -Filter runtime-baseline-libuv.json -File -Recurse)
+          $baseBuild = @(Get-ChildItem $base -Filter runtime-build-adjustments.json -File -Recurse)
+          $candidateBuild = @(Get-ChildItem $candidate -Filter runtime-build-adjustments.json -File -Recurse)
+          $baseTrim = @(Get-ChildItem $base -Filter native-trim-adjustments.json -File -Recurse)
+          $candidateTrim = @(Get-ChildItem $candidate -Filter native-trim-adjustments.json -File -Recurse)
+          if ($binary.Count -ne 1 -or $baselineLibuv.Count -ne 1 -or $baseBuild.Count -ne 1 -or $candidateBuild.Count -ne 1 -or $baseTrim.Count -ne 1 -or $candidateTrim.Count -ne 1) { throw 'Missing or duplicate source-matched inputs' }
+          $libuv = Get-Content -Raw $baselineLibuv[0].FullName | ConvertFrom-Json
+          if ($libuv.mode -ne 'unmodified' -or $libuv.bunLibuvSpecSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $libuv.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1') { throw 'Unexpected baseline libuv input' }
+          if ((Get-FileHash -Algorithm SHA256 $baseBuild[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $candidateBuild[0].FullName).Hash -or (Get-FileHash -Algorithm SHA256 $baseTrim[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $candidateTrim[0].FullName).Hash) { throw 'Other build adjustments differ' }
+          if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne '31b73d70003f6d69d10a4a88434a84170bfea91881625c93c7aea75fbef150eb') { throw 'Unexpected source baseline compiler digest' }
+          if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -eq (Get-FileHash -Algorithm SHA256 $env:SOURCE_RUNTIME).Hash) { throw 'Baseline and candidate compilers are identical' }
+          Get-FileHash -Algorithm SHA256 $binary[0].FullName | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'baseline-compiler-hash.json')
+          "BASELINE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
       - name: Build the real native host and unchanged React module
         run: |
           if ($env:TRIM_MAIN -eq 'true') {
@@ -1826,7 +1855,7 @@ jobs:
           if ($env:TRIM_MAIN -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
           $module = Join-Path $root 'bundle/application.js'
-          $baseline = (Get-Command bun -CommandType Application).Source
+          $baseline = if ($env:TRIM_SOURCE -eq 'true') { $env:BASELINE_RUNTIME } else { (Get-Command bun -CommandType Application).Source }
           $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
           foreach ($entry in @(@{name='baseline'; runtime=$baseline}, @{name='candidate'; runtime=$env:SOURCE_RUNTIME})) {
             $app = Join-Path $root "$($entry.name)-trim-aot.exe"
@@ -1852,7 +1881,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-poll-clear-trim-native
+          name: ${{ inputs.retention-diagnostic == 'runtime-trim-source-main-native' && 'windows-trim-source-main-native' || 'windows-poll-clear-trim-native' }}
           path: |
             ${{ runner.temp }}/native-trim-comparison/
             !${{ runner.temp }}/native-trim-comparison/**/*.exe
