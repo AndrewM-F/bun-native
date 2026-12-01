@@ -51,6 +51,10 @@ class NativeRuntimePairsTest(unittest.TestCase):
             PAIRS.mode_settings(["--aot-trimmed"]), (True, False, False, 100, 1000)
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--aot-trimmed-extended"]),
+            (True, False, False, 100, 1000),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--aot-trimmed-calibration"]),
             (True, True, False, 2, 20),
         )

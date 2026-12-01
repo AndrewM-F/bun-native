@@ -62,6 +62,7 @@ def mode_settings(args):
         ["--aot-jit-present-extended"],
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed"],
+        ["--aot-trimmed-extended"],
         ["--aot-trimmed-calibration"],
     ):
         raise ValueError("Unexpected arguments")
@@ -70,6 +71,7 @@ def mode_settings(args):
         ["--aot-jit-present-calibration"],
         ["--aot-jit-present-extended"],
         ["--aot-trimmed"],
+        ["--aot-trimmed-extended"],
         ["--aot-trimmed-calibration"],
     )
     calibration = args in (
@@ -106,7 +108,12 @@ def main():
         raise ValueError("Unexpected inherited JSC options")
     adapter, mode_args = adapter_settings(sys.argv[6:])
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
-    pair_count = 12 if performance or mode_args == ["--aot-jit-present-extended"] else 3
+    pair_count = (
+        12
+        if performance
+        or mode_args in (["--aot-jit-present-extended"], ["--aot-trimmed-extended"])
+        else 3
+    )
     host, module, baseline, candidate = [
         Path(x).resolve(strict=True) for x in sys.argv[1:5]
     ]
@@ -116,7 +123,12 @@ def main():
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
     execution = (
         "JIT-removed AOT diagnostic"
-        if mode_args in (["--aot-trimmed"], ["--aot-trimmed-calibration"])
+        if mode_args
+        in (
+            ["--aot-trimmed"],
+            ["--aot-trimmed-extended"],
+            ["--aot-trimmed-calibration"],
+        )
         else "JIT-present compiled-program diagnostic"
         if aot
         else "development"
