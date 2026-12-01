@@ -1715,6 +1715,7 @@ jobs:
           $libuv = Get-Content -Raw $baselineLibuv[0].FullName | ConvertFrom-Json
           if ($libuv.mode -ne 'unmodified' -or $libuv.bunLibuvSpecSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $libuv.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1') { throw 'Unexpected baseline libuv input' }
           if ((Get-FileHash -Algorithm SHA256 $baseBuild[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $candidateBuild[0].FullName).Hash -or (Get-FileHash -Algorithm SHA256 $baseTrim[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $candidateTrim[0].FullName).Hash) { throw 'Other build adjustments differ' }
+          if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne '31b73d70003f6d69d10a4a88434a84170bfea91881625c93c7aea75fbef150eb') { throw 'Unexpected source baseline compiler digest' }
           if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -eq (Get-FileHash -Algorithm SHA256 $env:SOURCE_RUNTIME).Hash) { throw 'Baseline and candidate compilers are identical' }
           Get-FileHash -Algorithm SHA256 $binary[0].FullName | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'baseline-compiler-hash.json')
           "BASELINE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
