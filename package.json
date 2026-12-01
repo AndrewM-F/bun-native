@@ -38,7 +38,7 @@
     "@bun-native/runtime": "workspace:*",
     "@bun-native/solid": "workspace:*",
     "@types/babel__core": "7.20.5",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.4.4",
     "@types/react": "19.3.3",
     "@types/react-reconciler": "0.34.1",
     "babel-preset-solid": "1.9.19",
