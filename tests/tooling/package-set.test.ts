@@ -239,7 +239,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
           expect(pkg.devDependencies['@types/bun']).toBe('1.4.4')
           if (framework === 'react')
             expect(pkg.devDependencies).toMatchObject({
-              '@types/react': '19.3.0',
+              '@types/react': '19.3.3',
               '@types/react-reconciler': '0.34.1',
             })
           expect(fixtureJSON(pkg)).not.toContain('workspace:')
