@@ -61,14 +61,22 @@ def mode_settings(args):
         ["--aot-jit-present"],
         ["--aot-jit-present-extended"],
         ["--aot-jit-present-calibration"],
+        ["--aot-trimmed"],
+        ["--aot-trimmed-calibration"],
     ):
         raise ValueError("Unexpected arguments")
     aot = args in (
         ["--aot-jit-present"],
         ["--aot-jit-present-calibration"],
         ["--aot-jit-present-extended"],
+        ["--aot-trimmed"],
+        ["--aot-trimmed-calibration"],
     )
-    calibration = args in (["--calibration"], ["--aot-jit-present-calibration"])
+    calibration = args in (
+        ["--calibration"],
+        ["--aot-jit-present-calibration"],
+        ["--aot-trimmed-calibration"],
+    )
     performance = args == ["--performance"]
     mounts = 2 if calibration else 100
     iterations = 1000 if performance or (aot and not calibration) else 20
@@ -106,6 +114,13 @@ def main():
     root.mkdir(parents=True, exist_ok=False)
     runtimes = {"baseline": baseline, "candidate": candidate}
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
+    execution = (
+        "JIT-removed AOT diagnostic"
+        if mode_args in (["--aot-trimmed"], ["--aot-trimmed-calibration"])
+        else "JIT-present compiled-program diagnostic"
+        if aot
+        else "development"
+    )
     (root / "plan.json").write_text(
         json.dumps(
             {
@@ -116,7 +131,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {'JIT-present compiled-program diagnostic' if aot else 'development'} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot else 'disabled'}; not trimmed AOT or cross-product performance qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )

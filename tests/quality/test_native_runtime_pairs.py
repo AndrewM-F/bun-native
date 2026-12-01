@@ -46,6 +46,17 @@ class NativeRuntimePairsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PAIRS.adapter_settings(args)
 
+    def test_trimmed_aot_modes_keep_original_workloads(self):
+        self.assertEqual(
+            PAIRS.mode_settings(["--aot-trimmed"]), (True, False, False, 100, 1000)
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--aot-trimmed-calibration"]),
+            (True, True, False, 2, 20),
+        )
+        with self.assertRaises(ValueError):
+            PAIRS.mode_settings(["--aot-trimmed", "--aot-jit-present"])
+
     def test_jit_present_aot_modes_are_explicit_and_separate(self):
         self.assertEqual(PAIRS.mode_settings([]), (False, False, False, 100, 20))
         self.assertEqual(
