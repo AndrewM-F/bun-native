@@ -144,6 +144,20 @@ jobs:
               $handle.Dispose()
             }
           }
+      - name: Compare workspace removals alongside actual CLI fixture cleanup
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          for ($trial = 0; $trial -lt 4; $trial++) {
+            & bun test tests/tooling/cli-lint.test.ts *> (Join-Path $root "cli-lint-$trial.log")
+            "cli-lint $trial exit $LASTEXITCODE" | Add-Content (Join-Path $root 'fixture-exits.txt')
+            foreach ($runtime in @('bun', 'node')) {
+              $case = Join-Path $env:GITHUB_WORKSPACE ".rm-control-$trial-$runtime"
+              New-Item -ItemType Directory $case | Out-Null
+              & $runtime (Join-Path $root 'control.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "workspace-$trial-$runtime.json")
+              "$runtime $trial exit $LASTEXITCODE" | Add-Content (Join-Path $root 'fixture-exits.txt')
+            }
+          }
+          Get-Content (Join-Path $root 'fixture-exits.txt')
       - name: Retain complete control results
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
