@@ -187,7 +187,7 @@ jobs:
           Get-Volume | Select-Object DriveLetter,FileSystem,FileSystemLabel,DriveType,HealthStatus,SizeRemaining,Size |
             ConvertTo-Json -Depth 3 | Out-File -Encoding utf8 (Join-Path $root 'volumes.json')
           fsutil fsinfo volumeinfo D: *> (Join-Path $root 'volume-d.txt')
-          @'
+          $nativeSource = @'
           using System;
           using System.Runtime.InteropServices;
           using Microsoft.Win32.SafeHandles;
@@ -208,7 +208,8 @@ jobs:
               }
             }
           }
-          '@ | Add-Type
+          '@
+          Add-Type -TypeDefinition $nativeSource
           for ($trial = 0; $trial -lt 5; $trial++) {
             $file = Join-Path $root "native-delete-$trial.txt"
             [IO.File]::WriteAllText($file, 'control')
