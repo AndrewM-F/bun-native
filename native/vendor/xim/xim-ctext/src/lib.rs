@@ -120,7 +120,7 @@ macro_rules! decode {
 }
 
 pub fn compound_text_to_utf8(bytes: &[u8]) -> Result<String, DecodeError> {
-    let split: Vec<&[u8]> = bytes.split(|&b| b == 0x1b).collect();
+    let split = bytes.split(|&b| b == 0x1b);
 
     let mut result = String::new();
 
@@ -305,6 +305,11 @@ mod tests {
             "plain"
         );
         assert_eq!(crate::compound_text_to_utf8(b"(Bplain").unwrap(), "(Bplain");
+        assert_eq!(
+            crate::compound_text_to_utf8(b"\x1b(Bone\x1b(Btwo").unwrap(),
+            "onetwo"
+        );
+        assert_eq!(crate::compound_text_to_utf8(b"").unwrap(), "");
     }
 
     #[test]

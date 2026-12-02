@@ -1,5 +1,8 @@
 --- a/xim-ctext/src/lib.rs
 +++ b/xim-ctext/src/lib.rs
+@@ -123 +123 @@
+-    let split: Vec<&[u8]> = bytes.split(|&b| b == 0x1b).collect();
++    let split = bytes.split(|&b| b == 0x1b);
 @@ -129,0 +130,6 @@
 +            // ESC ( B designates ASCII into G0; it is not text.
 +            // The first chunk has no preceding ESC and must remain literal.
@@ -7,7 +10,7 @@
 +                let out = encoding_rs::mem::decode_latin1(iter.as_slice());
 +                result.push_str(&out);
 +            }
-@@ -288,0 +295,13 @@
+@@ -288,0 +295,18 @@
 +    }
 +
 +    #[test]
@@ -21,3 +24,8 @@
 +            "plain"
 +        );
 +        assert_eq!(crate::compound_text_to_utf8(b"(Bplain").unwrap(), "(Bplain");
++        assert_eq!(
++            crate::compound_text_to_utf8(b"\x1b(Bone\x1b(Btwo").unwrap(),
++            "onetwo"
++        );
++        assert_eq!(crate::compound_text_to_utf8(b"").unwrap(), "");
