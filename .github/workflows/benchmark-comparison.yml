@@ -1681,6 +1681,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Checkout the exact main fixture for the uncleared control
+        if: env.TRACE_UNCLEARED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef
+          path: main-source
+          persist-credentials: false
       - uses: ./.github/actions/native-toolchain
         with:
           rust: 'false'
@@ -1767,8 +1774,40 @@ jobs:
           if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -eq (Get-FileHash -Algorithm SHA256 $env:SOURCE_RUNTIME).Hash) { throw 'Baseline and candidate compilers are identical' }
           Get-FileHash -Algorithm SHA256 $binary[0].FullName | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'baseline-compiler-hash.json')
           "BASELINE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
+      - name: Prepare exact main source and diagnostic tools
+        if: env.TRACE_UNCLEARED == 'true'
+        run: |
+          $main = Join-Path $env:GITHUB_WORKSPACE 'main-source'
+          $revision = git -C $main rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $revision -ne 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef') { throw 'Unexpected main source revision' }
+          $sources = @{
+            'packages/core/src/application.ts' = 'c4169633cf81c76e0163e7eaef67585cd55781c08ce51c615a3f1beb2a4c9600'
+            'packages/core/src/batches.ts' = '60725d766db72490aff5008c87d012d9992a2a1a66254781b67ee9cf72493c61'
+            'benchmarks/solid/react.tsx' = 'ce636a55012d21d54cecc89ad0664d76d3ef9fc0a83211ca27bd301d350745a1'
+          }
+          foreach ($source in $sources.GetEnumerator()) {
+            if ((Get-FileHash -Algorithm SHA256 (Join-Path $main $source.Key)).Hash -ne $source.Value) { throw "Unexpected main fixture input: $($source.Key)" }
+          }
+          $diagnostics = @('runtime-pairs.py', 'react-dispatch-control.py', 'headless-adapter-control.py', 'collector-coverage.ts', 'collector-coverage.py')
+          $hashes = @()
+          foreach ($file in $diagnostics) {
+            $from = Join-Path $env:GITHUB_WORKSPACE "benchmarks/retention/$file"
+            $to = Join-Path $main "benchmarks/retention/$file"
+            if (Test-Path -LiteralPath $to) { throw "Diagnostic would overwrite main source: $file" }
+            Copy-Item -LiteralPath $from -Destination $to
+            $hashes += Get-FileHash -Algorithm SHA256 $to
+          }
+          $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+          @{ revision = $revision; scope = 'Main application sources plus separately recorded diagnostic scripts'; diagnosticHashes = $hashes } |
+            ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $root 'main-source.json')
+          Set-Location $main
+          bun install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Main dependency installation failed' }
+          git diff --quiet
+          if ($LASTEXITCODE -ne 0) { throw 'Tracked main inputs changed during setup' }
       - name: Compare inspected development and AOT controls
         run: |
+          if ($env:TRACE_UNCLEARED -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
           bun build tests/core/protocol-peer.ts --compile --outfile (Join-Path $root 'peer.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Peer build failed' }
@@ -1785,6 +1824,7 @@ jobs:
       - name: Check an explicit pre-collection trace target
         if: ${{ !cancelled() && env.TRACE_TRIM == 'true' }}
         run: |
+          if ($env:TRACE_UNCLEARED -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
           if (-not $env:SOURCE_RUNTIME) { throw 'Verified trace runtime is unavailable' }
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison/coverage'
           New-Item -ItemType Directory -Path $root | Out-Null
