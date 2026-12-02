@@ -40,6 +40,7 @@ class LinuxInputHistoryTest(unittest.TestCase):
                 "launches": [
                     {
                         "status": "passed",
+                        "adapter": "core",
                         "mode": mode,
                         "trial": trial,
                         "warmup": trial == 0,
@@ -56,10 +57,14 @@ class LinuxInputHistoryTest(unittest.TestCase):
                         }
                     }
                 },
-                "calibrations": [{"initial": paint, "final": paint}] * 2,
+                "calibrations": [
+                    {"adapter": "core", "mode": mode, "initial": paint, "final": paint}
+                    for mode in ("development", "aot")
+                ],
                 "inputLaunches": [
                     {
                         "mode": mode,
+                        "adapter": "core",
                         "trial": trial,
                         "status": "passed",
                         "commandStartToPaintObservedMs": 2.0,
