@@ -2122,9 +2122,16 @@ jobs:
           if (!(Test-Path -LiteralPath $reportPath)) { throw "Benchmark produced no report; exit $runExit" }
           $report = Get-Content -Raw -LiteralPath $reportPath | ConvertFrom-Json
           if ($runExit -ne 0 -or $report.status -ne 'passed' -or @($report.failedLaunches).Count -ne 0) { throw "Full benchmark failed; exit $runExit" }
+          $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; console.log(JSON.stringify({graph:inspectBunExecutable(process.argv[1]),runtime:inspectBunRuntime(process.argv[1])}))'
           foreach ($adapter in @('core', 'solid', 'react')) {
             $aot = $report.builds.$adapter.aot
-            if ($aot.inspection.hasCompiledProgram -ne $true -or $aot.runtimeFeatures.jit -ne 'unused' -or $aot.runtimeFeatures.jitRemovedRanges.count -le 0) { throw "$adapter AOT inspection failed" }
+            $application = Join-Path $root "full-benchmark/$adapter/application.exe"
+            if ((Get-FileHash -Algorithm SHA256 $application).Hash -cne $aot.sha256.ToUpperInvariant()) { throw "$adapter AOT executable changed after the benchmark" }
+            $inspectionPath = Join-Path $root "full-benchmark/$adapter-windows-inspection.json"
+            bun -e $inspect $application | Set-Content -Encoding utf8 $inspectionPath
+            if ($LASTEXITCODE -ne 0) { throw "$adapter AOT inspection command failed" }
+            $inspection = Get-Content -Raw $inspectionPath | ConvertFrom-Json
+            if ($inspection.graph.hasCompiledProgram -ne $true -or $inspection.runtime.jit -ne 'unused' -or $inspection.runtime.jitRemovedRanges.count -le 0) { throw "$adapter AOT inspection failed" }
           }
       - name: Retain controls and source identities
         if: ${{ always() }}
