@@ -2187,7 +2187,7 @@ jobs:
         if: inputs.retention-diagnostic == 'runtime-trim-baseline-build'
         run: |
           $root = Join-Path $env:GITHUB_WORKSPACE 'bun-source'
-          $spec = Join-Path $root 'scripts/build/deps/libuv.ts'
+          $spec = Join-Path $env:GITHUB_WORKSPACE 'bun-source/scripts/build/deps/libuv.ts'
           $digest = (Get-FileHash -Algorithm SHA256 $spec).Hash.ToLowerInvariant()
           if ($digest -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0') { throw 'Unexpected unmodified libuv specification' }
           if (Test-Path (Join-Path $root 'patches/libuv/diagnostic-poll-clear.patch')) { throw 'Unexpected libuv diagnostic patch' }
