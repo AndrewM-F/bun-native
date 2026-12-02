@@ -27,6 +27,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      windows-rm-control:
+        description: Compare recursive removal with Bun and Node
+        type: boolean
+        default: false
       filetime-repro:
         description: Run the fixed-count Windows filesystem timestamp diagnostic only
         type: boolean
@@ -56,6 +60,70 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  windows-rm-control:
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-rm-control
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: 'false'
+      - name: Compare Bun and Node recursive removal on owned files
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          New-Item -ItemType Directory $root | Out-Null
+          @'
+          import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+          import { rm } from 'node:fs/promises';
+          import { join } from 'node:path';
+          const root = process.argv[2];
+          const results = [];
+          for (const method of ['async', 'sync']) {
+            for (const shape of ['empty', 'file', 'nested']) {
+              for (let i = 0; i < 10; i++) {
+                const target = join(root, `${method}-${shape}-${i}`);
+                mkdirSync(target);
+                if (shape !== 'empty') writeFileSync(join(target, 'file.txt'), 'control');
+                if (shape === 'nested') {
+                  mkdirSync(join(target, 'nested'));
+                  writeFileSync(join(target, 'nested', 'file.txt'), 'control');
+                }
+                let error = null;
+                try {
+                  if (method === 'async') await rm(target, { recursive: true, force: true });
+                  else rmSync(target, { recursive: true, force: true });
+                } catch (e) { error = { code: e.code, message: e.message }; }
+                results.push({ method, shape, iteration: i, error, remains: existsSync(target) });
+              }
+            }
+          }
+          console.log(JSON.stringify({ runtime: process.version, bun: process.versions.bun ?? null, results }, null, 2));
+          if (results.some(x => x.error || x.remains)) process.exitCode = 1;
+          '@ | Set-Content -Encoding utf8 (Join-Path $root 'control.mjs')
+          bun --revision | Out-File (Join-Path $root 'bun-revision.txt')
+          node --version | Out-File (Join-Path $root 'node-version.txt')
+          foreach ($runtime in @('bun', 'node')) {
+            $case = Join-Path $root $runtime
+            New-Item -ItemType Directory $case | Out-Null
+            & $runtime (Join-Path $root 'control.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "$runtime.json")
+            $code = $LASTEXITCODE
+            "$runtime exit $code" | Add-Content (Join-Path $root 'exit-codes.txt')
+          }
+          Get-Content (Join-Path $root 'exit-codes.txt')
+      - name: Retain complete control results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-recursive-rm-control
+          path: ${{ runner.temp }}/recursive-rm-control/
+          if-no-files-found: warn
+          retention-days: 30
   windows-filetime-rounding:
     name: Windows FILETIME rounding control
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.filetime-rounding && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
@@ -141,7 +209,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.windows-rm-control))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
