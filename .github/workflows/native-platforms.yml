@@ -76,6 +76,7 @@ jobs:
       CARGO_INCREMENTAL: 0
       BUN_NATIVE_HOST_PROFILE: release
       DRAG_PAIRS: ${{ inputs.macos-drag-pairs }}
+      BUN_NATIVE_DRAG_DIAGNOSTIC_WINDOWS: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
