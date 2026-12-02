@@ -48,6 +48,7 @@ static CGPoint sessionPoint;
 
 // Only the command thread touches these.
 static BOOL targetFound;
+static NSInteger targetWindow;
 static CGPoint targetOrigin;
 static BOOL dragging;
 static CGPoint current;
@@ -218,6 +219,7 @@ static NSDictionary *find(NSDictionary *request) {
         if (matches.count == 1) {
             NSArray *origin = matches[0][@"origin"];
             targetOrigin = CGPointMake([origin[0] doubleValue], [origin[1] doubleValue]);
+            targetWindow = [matches[0][@"id"] integerValue];
             targetFound = YES;
             return @{@"found": @YES, @"window": matches[0][@"id"], @"origin": origin};
         }
@@ -270,9 +272,13 @@ static NSInteger track_to(CGPoint point, NSInteger after) {
 
 /// One jump, then a still update, so the destination sees one position only.
 /// Returns how often the session needed the position reposted.
-static NSInteger drag_to(CGPoint point) {
+static NSInteger drag_to(CGPoint point, NSMutableDictionary *diagnostic) {
     CGPoint was;
     NSInteger before = session_moves(&was);
+    if (diagnostic) {
+        diagnostic[@"movesBeforeTarget"] = @(before);
+        diagnostic[@"pointBeforeTarget"] = @[@(was.x), @(was.y)];
+    }
     // A session already tracked at this position need not see a new move.
     if (before > 0 && fabs(was.x - point.x) <= 2 && fabs(was.y - point.y) <= 2) before--;
     post_mouse(kCGEventLeftMouseDragged, point);
@@ -280,7 +286,36 @@ static NSInteger drag_to(CGPoint point) {
     post_mouse(kCGEventLeftMouseDragged, point);
     pause_ms(80);
     current = point;
-    return track_to(point, before);
+    NSInteger reposts = track_to(point, before);
+    if (diagnostic) {
+        CGPoint tracked;
+        diagnostic[@"movesAfterTarget"] = @(session_moves(&tracked));
+        diagnostic[@"pointAfterTarget"] = @[@(tracked.x), @(tracked.y)];
+        diagnostic[@"acceptedAfter"] = @(before);
+    }
+    return reposts;
+}
+
+// WindowServer's front-to-back rectangles are evidence of overlap, not proof
+// of hit testing. Do not retain window titles or other applications' content.
+static NSArray *windows_at(CGPoint point) {
+    NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSDictionary *window in windows) {
+        CGRect bounds = CGRectZero;
+        if (!CGRectMakeWithDictionaryRepresentation(
+                (__bridge CFDictionaryRef)window[(__bridge NSString *)kCGWindowBounds], &bounds)
+            || !CGRectContainsPoint(bounds, point)
+            || [window[(__bridge NSString *)kCGWindowAlpha] doubleValue] <= 0) continue;
+        [result addObject:@{
+            @"window": window[(__bridge NSString *)kCGWindowNumber] ?: @0,
+            @"owner": window[(__bridge NSString *)kCGWindowOwnerPID] ?: @0,
+            @"layer": window[(__bridge NSString *)kCGWindowLayer] ?: @0
+        }];
+        if (result.count == 12) break;
+    }
+    return result;
 }
 
 static NSDictionary *wait_ended(int64_t timeout) {
@@ -330,20 +365,28 @@ static NSDictionary *command(NSString *line) {
             fail(@"AppKit did not deliver the source mouse-down or begin a dragging session");
         }
         dragging = YES;
+        NSMutableDictionary *diagnostic = getenv("BN_DRAG_SOURCE_TRACE") ? [NSMutableDictionary dictionary] : nil;
+        if (diagnostic) diagnostic[@"sessionStartMoves"] = @(session_moves(NULL));
         // Leave the source by a few points so AppKit tracks a drag.
         for (int step = 1; step <= 3; step++) {
             post_mouse(kCGEventLeftMouseDragged, CGPointMake(start.x + 4 * step, start.y));
             pause_ms(20);
         }
-        NSInteger reposts = drag_to(point);
-        return @{@"entered": @YES, @"legacyFilenames": @(legacyFilenames),
+        NSInteger reposts = drag_to(point, diagnostic);
+        NSMutableDictionary *reply = [@{@"entered": @YES, @"legacyFilenames": @(legacyFilenames),
             @"screenPoint": @[@(point.x), @(point.y)], @"sessionMoves": @(session_moves(NULL)),
-            @"reposts": @(reposts)};
+            @"reposts": @(reposts)} mutableCopy];
+        if (diagnostic) {
+            diagnostic[@"expectedWindow"] = @(targetWindow);
+            diagnostic[@"windowStack"] = windows_at(point);
+            reply[@"diagnostic"] = diagnostic;
+        }
+        return reply;
     }
     if ([verb isEqualToString:@"move"]) {
         CGPoint point = target_point(rest);
         if (!dragging) fail(@"No drag is active");
-        NSInteger reposts = drag_to(point);
+        NSInteger reposts = drag_to(point, nil);
         return @{@"moved": @YES, @"reposts": @(reposts)};
     }
     if ([verb isEqualToString:@"drop"]) {
@@ -365,7 +408,7 @@ static NSDictionary *command(NSString *line) {
             // The session did not see Escape: return to the source, which is
             // not a destination, and release there. The target sees a leave.
             method = @"returned to the source after an unanswered Escape";
-            drag_to(start);
+            drag_to(start, nil);
             post_mouse(kCGEventLeftMouseUp, start);
             result = wait_ended(Wait);
             if (!result) fail(@"The dragging session did not end after returning to the source");

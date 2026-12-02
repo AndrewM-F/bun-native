@@ -86,6 +86,8 @@ jobs:
           $source = Join-Path $root 'macos-drag-source'
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-source.m -o $source
           if ($LASTEXITCODE -ne 0) { throw 'Independent drag source build failed' }
+          Get-FileHash -Algorithm SHA256 -Path @($source, 'tests/native/macos-drag-source.m', 'benchmarks/diagnostics/instrument-macos-drag.py') |
+            ConvertTo-Json | Set-Content (Join-Path $root 'diagnostic-input-hashes.json')
           "BUN_NATIVE_DRAG_SOURCE=$source" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           bun scripts/quality/compile-aot-entries.ts --entry drag-drop --outdir (Join-Path $root 'package')
           if ($LASTEXITCODE -ne 0) { throw 'AOT compile and inspection failed' }
