@@ -31,6 +31,10 @@ on:
         description: Run only the instrumented macOS drag callback investigation
         type: boolean
         default: false
+      drag-diagnostic-pairs:
+        description: Development/AOT pairs for the macOS drag diagnostic (1 to 20)
+        type: number
+        default: 8
 
 permissions:
   contents: read
@@ -86,11 +90,18 @@ jobs:
           bun scripts/quality/compile-aot-entries.ts --entry drag-drop --outdir (Join-Path $root 'package')
           if ($LASTEXITCODE -ne 0) { throw 'AOT compile and inspection failed' }
       - name: Run unchanged drag fixture and unavailable-pasteboard control
+        env:
+          DRAG_DIAGNOSTIC_PAIRS: ${{ inputs.drag-diagnostic-pairs }}
         run: |
           $root = $env:DRAG_DIAGNOSTIC_ROOT
           $manifest = Get-Content -Raw (Join-Path $root 'package/manifest.json') | ConvertFrom-Json
           $failures = @()
-          foreach ($case in @('development-1', 'aot-1', 'development-2', 'aot-2', 'negative')) {
+          $pairs = [int]$env:DRAG_DIAGNOSTIC_PAIRS
+          if ($pairs -lt 1 -or $pairs -gt 20) { throw 'Expected 1 to 20 diagnostic pairs' }
+          $cases = @()
+          for ($pair = 1; $pair -le $pairs; $pair++) { $cases += "development-$pair", "aot-$pair" }
+          $cases += 'negative'
+          foreach ($case in $cases) {
             $evidence = Join-Path $root $case
             New-Item -ItemType Directory $evidence | Out-Null
             $env:BUN_NATIVE_DRAG_DROP_EVIDENCE = $evidence
