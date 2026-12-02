@@ -94,6 +94,9 @@ on:
       trace-compiler-sha256:
         description: Independently verified SHA-256 of the traced compiler
         default: ''
+      trace-baseline-sha256:
+        description: Independently verified SHA-256 of its untraced buffer-clear control
+        default: ''
       trials:
         description: Measured timed trials per artifact (3 to 30)
         default: '5'
@@ -1719,26 +1722,35 @@ jobs:
       - name: Verify the source-matched trimmed baseline
         env:
           GH_TOKEN: ${{ github.token }}
+          TRACE_BASELINE_SHA256: ${{ inputs.trace-baseline-sha256 }}
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
-          $run = gh run view 46681571792 --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne '39d495a55710d84de3704328a7ef6a9d4f8ff453' -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected source-matched baseline build identity' }
+          $baselineRun = if ($env:TRACE_TRIM -eq 'true') { '46815905478' } else { '46681571792' }
+          $baselineHead = if ($env:TRACE_TRIM -eq 'true') { '53ac3a35f521fe7f8fa33cffba8827bb74035ed5' } else { '39d495a55710d84de3704328a7ef6a9d4f8ff453' }
+          $baselineArtifact = if ($env:TRACE_TRIM -eq 'true') { 'windows-libuv-poll-clear-trim-runtime' } else { 'windows-trim-baseline-runtime' }
+          $run = gh run view $baselineRun --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne $baselineHead -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected source-matched baseline build identity' }
           $run | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'baseline-build-run.json')
-          gh run download 46681571792 --repo $env:GITHUB_REPOSITORY --name windows-trim-baseline-runtime --dir (Join-Path $root 'baseline')
+          gh run download $baselineRun --repo $env:GITHUB_REPOSITORY --name $baselineArtifact --dir (Join-Path $root 'baseline')
           if ($LASTEXITCODE -ne 0) { throw 'Baseline artifact download failed' }
           $base = Join-Path $root 'baseline'
           $candidate = Join-Path $root 'runtime'
           $binary = @(Get-ChildItem $base -Filter bun.exe -File -Recurse)
-          $baselineLibuv = @(Get-ChildItem $base -Filter runtime-baseline-libuv.json -File -Recurse)
+          $libuvManifestName = if ($env:TRACE_TRIM -eq 'true') { 'libuv-poll-adjustments.json' } else { 'runtime-baseline-libuv.json' }
+          $baselineLibuv = @(Get-ChildItem $base -Filter $libuvManifestName -File -Recurse)
           $baseBuild = @(Get-ChildItem $base -Filter runtime-build-adjustments.json -File -Recurse)
           $candidateBuild = @(Get-ChildItem $candidate -Filter runtime-build-adjustments.json -File -Recurse)
           $baseTrim = @(Get-ChildItem $base -Filter native-trim-adjustments.json -File -Recurse)
           $candidateTrim = @(Get-ChildItem $candidate -Filter native-trim-adjustments.json -File -Recurse)
           if ($binary.Count -ne 1 -or $baselineLibuv.Count -ne 1 -or $baseBuild.Count -ne 1 -or $candidateBuild.Count -ne 1 -or $baseTrim.Count -ne 1 -or $candidateTrim.Count -ne 1) { throw 'Missing or duplicate source-matched inputs' }
           $libuv = Get-Content -Raw $baselineLibuv[0].FullName | ConvertFrom-Json
-          if ($libuv.mode -ne 'unmodified' -or $libuv.bunLibuvSpecSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $libuv.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1') { throw 'Unexpected baseline libuv input' }
+          if ($env:TRACE_TRIM -eq 'true') {
+            $candidateLibuv = @(Get-ChildItem $candidate -Filter libuv-poll-adjustments.json -File -Recurse)
+            if ($candidateLibuv.Count -ne 1 -or $libuv.mode -ne 'clear' -or (Get-FileHash -Algorithm SHA256 $baselineLibuv[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $candidateLibuv[0].FullName).Hash) { throw 'Buffer-clear source adjustments differ' }
+          } elseif ($libuv.mode -ne 'unmodified' -or $libuv.bunLibuvSpecSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $libuv.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1') { throw 'Unexpected baseline libuv input' }
           if ((Get-FileHash -Algorithm SHA256 $baseBuild[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $candidateBuild[0].FullName).Hash -or (Get-FileHash -Algorithm SHA256 $baseTrim[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $candidateTrim[0].FullName).Hash) { throw 'Other build adjustments differ' }
-          if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne '31b73d70003f6d69d10a4a88434a84170bfea91881625c93c7aea75fbef150eb') { throw 'Unexpected source baseline compiler digest' }
+          $expectedDigest = if ($env:TRACE_TRIM -eq 'true') { $env:TRACE_BASELINE_SHA256 } else { '31b73d70003f6d69d10a4a88434a84170bfea91881625c93c7aea75fbef150eb' }
+          if ($expectedDigest -cnotmatch '^[0-9a-f]{64}$' -or (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash.ToLowerInvariant() -cne $expectedDigest) { throw 'Missing or mismatched independently verified baseline compiler digest' }
           if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -eq (Get-FileHash -Algorithm SHA256 $env:SOURCE_RUNTIME).Hash) { throw 'Baseline and candidate compilers are identical' }
           Get-FileHash -Algorithm SHA256 $binary[0].FullName | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'baseline-compiler-hash.json')
           "BASELINE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
