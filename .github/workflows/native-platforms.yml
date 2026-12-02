@@ -197,10 +197,17 @@ jobs:
             [StructLayout(LayoutKind.Sequential)] public struct IoStatus { public IntPtr Status; public IntPtr Information; }
             [StructLayout(LayoutKind.Sequential)] public struct Disposition { public uint Flags; }
             [StructLayout(LayoutKind.Sequential)] public struct LegacyDisposition { public byte DeleteFile; }
+            [StructLayout(LayoutKind.Sequential)] public struct BasicInfo { public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime; public uint FileAttributes; }
             [StructLayout(LayoutKind.Sequential)] public struct UnicodeString { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
             [StructLayout(LayoutKind.Sequential)] public struct ObjectAttributes { public uint Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
             [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
             static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern SafeFileHandle ReOpenFile(SafeFileHandle original, uint access, uint share, uint flags);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInfo info, uint size);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref BasicInfo info, uint size);
             [DllImport("ntdll.dll")]
             static extern int NtSetInformationFile(SafeFileHandle handle, out IoStatus status, ref Disposition info, uint length, int informationClass);
             [DllImport("ntdll.dll", EntryPoint="NtSetInformationFile")]
@@ -216,7 +223,7 @@ jobs:
                 return "NtSetInformationFile status 0x" + unchecked((uint)status).ToString("x8");
               }
             }
-            public static string ProbeNt(string path, bool directory) {
+            public static string ProbeNt(string path, bool directory, bool recoverReadonly) {
               string ntPath = @"\??\" + System.IO.Path.GetFullPath(path);
               IntPtr chars = Marshal.StringToHGlobalUni(ntPath);
               IntPtr namePtr = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
@@ -236,6 +243,18 @@ jobs:
                     var legacy = new LegacyDisposition { DeleteFile = 1 };
                     int fallback = NtSetLegacyInformationFile(handle, out io, ref legacy, 1, 13);
                     result += "; legacy fallback status 0x" + unchecked((uint)fallback).ToString("x8");
+                    if (recoverReadonly && unchecked((uint)fallback) == 0xc0000121) {
+                      using (var attributesHandle = ReOpenFile(handle, 0x180, 7, 0x02200000)) {
+                        if (attributesHandle.IsInvalid) return result + "; ReOpenFile error " + Marshal.GetLastWin32Error();
+                        BasicInfo current;
+                        if (!GetFileInformationByHandleEx(attributesHandle, 0, out current, (uint)Marshal.SizeOf<BasicInfo>())) return result + "; read attributes error " + Marshal.GetLastWin32Error();
+                        if ((current.FileAttributes & 1) == 0) return result + "; not readonly";
+                        var updated = new BasicInfo { FileAttributes = (current.FileAttributes & ~1u) | 0x20u };
+                        if (!SetFileInformationByHandle(attributesHandle, 0, ref updated, (uint)Marshal.SizeOf<BasicInfo>())) return result + "; write attributes error " + Marshal.GetLastWin32Error();
+                        int retried = NtSetLegacyInformationFile(handle, out io, ref legacy, 1, 13);
+                        result += "; readonly recovery status 0x" + unchecked((uint)retried).ToString("x8");
+                      }
+                    }
                   }
                   return result;
                 }
@@ -250,15 +269,20 @@ jobs:
             [NativeDeleteProbe]::Probe($file) | Add-Content (Join-Path $root 'native-delete-status.txt')
             $ntFile = Join-Path $root "nt-delete-$trial.txt"
             [IO.File]::WriteAllText($ntFile, 'control')
-            [NativeDeleteProbe]::ProbeNt($ntFile, $false) | Add-Content (Join-Path $root 'nt-delete-status.txt')
+            [NativeDeleteProbe]::ProbeNt($ntFile, $false, $false) | Add-Content (Join-Path $root 'nt-delete-status.txt')
             $ntDirectory = Join-Path $root "nt-delete-directory-$trial"
             New-Item -ItemType Directory $ntDirectory | Out-Null
-            [NativeDeleteProbe]::ProbeNt($ntDirectory, $true) | Add-Content (Join-Path $root 'nt-delete-directory-status.txt')
+            [NativeDeleteProbe]::ProbeNt($ntDirectory, $true, $false) | Add-Content (Join-Path $root 'nt-delete-directory-status.txt')
             $readonlyFile = Join-Path $root "nt-delete-readonly-$trial.txt"
             [IO.File]::WriteAllText($readonlyFile, 'control')
             [IO.File]::SetAttributes($readonlyFile, [IO.FileAttributes]::ReadOnly)
-            [NativeDeleteProbe]::ProbeNt($readonlyFile, $false) | Add-Content (Join-Path $root 'nt-delete-readonly-status.txt')
+            [NativeDeleteProbe]::ProbeNt($readonlyFile, $false, $false) | Add-Content (Join-Path $root 'nt-delete-readonly-status.txt')
             if (Test-Path -LiteralPath $readonlyFile) { [IO.File]::SetAttributes($readonlyFile, [IO.FileAttributes]::Normal) }
+            $recoveryFile = Join-Path $root "nt-delete-recovery-$trial.txt"
+            [IO.File]::WriteAllText($recoveryFile, 'control')
+            [IO.File]::SetAttributes($recoveryFile, [IO.FileAttributes]::ReadOnly)
+            [NativeDeleteProbe]::ProbeNt($recoveryFile, $false, $true) | Add-Content (Join-Path $root 'nt-delete-recovery-status.txt')
+            if (Test-Path -LiteralPath $recoveryFile) { [IO.File]::SetAttributes($recoveryFile, [IO.FileAttributes]::Normal) }
           }
           Get-Content (Join-Path $root 'native-delete-status.txt')
       - name: Compare the same runtime on system and temporary volumes
