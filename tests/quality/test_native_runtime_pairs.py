@@ -1,6 +1,9 @@
 """Guard the ordering and native evidence used by the runtime comparison."""
 
 import importlib.util
+import json
+import struct
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -59,6 +62,10 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (True, False, True, 100, 1000),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--aot-trimmed-trace"]),
+            (True, False, False, 100, 1000),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--aot-trimmed-calibration"]),
             (True, True, False, 2, 20),
         )
@@ -98,6 +105,36 @@ class NativeRuntimePairsTest(unittest.TestCase):
                 [(x[2], x[3]) for x in control],
                 [("baseline", "first"), ("baseline", "second")],
             )
+
+    def test_native_trace_requires_bound_complete_collection_epochs(self):
+        labels = [
+            "mounted view after 20 warmup updates",
+            "view disposed; timing arrays retained",
+            "first retention checkpoint",
+            "all views disposed; collection after a core queue fence and timer turn; timing/WeakRef instrumentation retained",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            markers = []
+            names = []
+            records = b"".join(
+                struct.pack("<QQII", 1, 1, kind, 0)
+                for kind in (1, 2, 3, 4, 5, 6, 9, 10, 12, 14)
+            )
+            for epoch, label in enumerate(labels, 1):
+                name = f"bn-gc-99-{epoch}.bin"
+                names.append(name)
+                (root / name).write_bytes(
+                    struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, epoch, 10, 10) + records
+                )
+                markers.append({"phase": label, "files": names[:]})
+            phases = root / "phases.jsonl"
+            phases.write_text("".join(json.dumps(m) + "\n" for m in markers))
+            self.assertEqual(len(PAIRS.inspect_native_trace(root)), 4)
+            markers[-1]["files"] = names[:-1]
+            phases.write_text("".join(json.dumps(m) + "\n" for m in markers))
+            with self.assertRaises(ValueError):
+                PAIRS.inspect_native_trace(root)
 
     def test_native_paint_requires_nonce_and_stable_renderer(self):
         data = report()

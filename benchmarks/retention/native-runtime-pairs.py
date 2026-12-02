@@ -1,8 +1,10 @@
 """Compare exact development runtimes with the unchanged native React workload."""
 
 import hashlib
+import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -64,6 +66,7 @@ def mode_settings(args):
         ["--aot-trimmed"],
         ["--aot-trimmed-extended"],
         ["--aot-trimmed-performance"],
+        ["--aot-trimmed-trace"],
         ["--aot-trimmed-calibration"],
     ):
         raise ValueError("Unexpected arguments")
@@ -74,6 +77,7 @@ def mode_settings(args):
         ["--aot-trimmed"],
         ["--aot-trimmed-extended"],
         ["--aot-trimmed-performance"],
+        ["--aot-trimmed-trace"],
         ["--aot-trimmed-calibration"],
     )
     calibration = args in (
@@ -103,6 +107,54 @@ def adapter_settings(args):
     return adapter, args
 
 
+def inspect_native_trace(directory):
+    """Validate bounded trace records and bind each explicit collection to its epoch."""
+    spec = importlib.util.spec_from_file_location(
+        "headless_trace_validation",
+        Path(__file__).with_name("headless-adapter-control.py"),
+    )
+    if not spec or not spec.loader:
+        raise ValueError("Collector trace validator unavailable")
+    validator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(validator)
+    traces = validator.inspect_collector_traces(
+        directory,
+        normal_edges=True,
+        scan_slots=True,
+        scan_origins=True,
+        clear_bounds=True,
+        unwind=True,
+        weak_refs=True,
+    )
+    labels = [
+        "mounted view after 20 warmup updates",
+        "view disposed; timing arrays retained",
+        "first retention checkpoint",
+        "all views disposed; collection after a core queue fence and timer turn; timing/WeakRef instrumentation retained",
+    ]
+    markers = [
+        json.loads(line)
+        for line in (directory / "phases.jsonl").read_text().splitlines()
+    ]
+    if [item["phase"] for item in markers] != labels:
+        raise ValueError("Unexpected native collector phase sequence")
+    previous = set()
+    pid = None
+    for epoch, marker in enumerate(markers, 1):
+        files = set(marker["files"])
+        new = files - previous
+        if not previous <= files or len(new) != 1:
+            raise ValueError("Expected one trace per native collection")
+        match = re.fullmatch(r"bn-gc-(\d+)-(\d+)\.bin", new.pop())
+        if not match or int(match[2]) != epoch or (pid and pid != match[1]):
+            raise ValueError("Unexpected native collector trace identity")
+        pid = match[1]
+        previous = files
+    if previous != {entry["file"] for entry in traces}:
+        raise ValueError("Unbound native collector traces")
+    return traces
+
+
 def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise ValueError("Native control requires a disposable Windows Actions runner")
@@ -113,9 +165,15 @@ def main():
     pair_count = (
         12
         if performance
-        or mode_args in (["--aot-jit-present-extended"], ["--aot-trimmed-extended"])
+        or mode_args
+        in (
+            ["--aot-jit-present-extended"],
+            ["--aot-trimmed-extended"],
+            ["--aot-trimmed-trace"],
+        )
         else 3
     )
+    tracing = mode_args == ["--aot-trimmed-trace"]
     host, module, baseline, candidate = [
         Path(x).resolve(strict=True) for x in sys.argv[1:5]
     ]
@@ -130,6 +188,7 @@ def main():
             ["--aot-trimmed"],
             ["--aot-trimmed-extended"],
             ["--aot-trimmed-performance"],
+            ["--aot-trimmed-trace"],
             ["--aot-trimmed-calibration"],
         )
         else "JIT-present compiled-program diagnostic"
@@ -184,6 +243,11 @@ def main():
         if calibration:
             command.append("--calibration")
         env = dict(os.environ)
+        env.pop("BN_COLLECTOR_TRACE_DIR", None)
+        if tracing and name == "candidate":
+            trace_dir = dest / "collector-trace"
+            trace_dir.mkdir()
+            env["BN_COLLECTOR_TRACE_DIR"] = str(trace_dir)
         if not performance and not aot:
             env["BUN_JSC_useDFGJIT"] = "0"
         env.pop("BUN_NATIVE_EVIDENCE_LOG", None)
@@ -219,6 +283,8 @@ def main():
                     raise ValueError(
                         "Native paint or renderer differs between launches"
                     )
+            if tracing and name == "candidate":
+                record["collectorTraces"] = inspect_native_trace(trace_dir)
             record.update(
                 exit=result.returncode,
                 status=data.get("status"),

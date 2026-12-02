@@ -1696,7 +1696,7 @@ jobs:
       FIRST_OBSERVATION_EXTENDED: ${{ inputs.retention-diagnostic == 'runtime-trim-cleared-first-observation-extended' }}
       CONTROL_GC_PHASE_MARKERS: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-isolate-clear-weakref-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && '1' || '0' }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 180
     permissions:
       contents: read
       actions: read
@@ -1716,7 +1716,9 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/native-toolchain
         with:
-          rust: 'false'
+          rust: ${{ env.TRACE_COMBINED == 'true' && 'true' || 'false' }}
+          release-target: ${{ env.TRACE_COMBINED == 'true' && 'true' || 'false' }}
+          remap-cargo-home: ${{ env.TRACE_COMBINED == 'true' && 'true' || 'false' }}
       - name: Verify the diagnostic trim build
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1911,6 +1913,45 @@ jobs:
             Remove-Item Env:BN_COLLECTOR_TRACE_DIR, Env:BN_TRACE_COVERAGE_MODE, Env:BN_TRACE_WEAKREF_COVERAGE -ErrorAction SilentlyContinue
           }
           if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Trace matching native AOT workloads with the combined control
+        if: env.TRACE_COMBINED == 'true'
+        run: |
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
+          $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/native-runtime-pairs.py'
+          $transform = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/react-dispatch-control.py'
+          $env:BN_PHASE_TRANSFORM = $transform
+          python -c 'import importlib.util,os,pathlib; s=importlib.util.spec_from_file_location("phase_transform",os.environ["BN_PHASE_TRANSFORM"]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); p=pathlib.Path("benchmarks/solid/workload.ts"); p.write_text(m.phase_marked_workload(p.read_text()))'
+          if ($LASTEXITCODE -ne 0) { throw 'Unable to add diagnostic collection markers' }
+          Get-FileHash -Algorithm SHA256 benchmarks/solid/workload.ts | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'native-marked-workload-hash.json')
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          Get-FileHash -Algorithm SHA256 $hostBinary | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'native-host-hash.json')
+          $env:CONTROL_OUT = Join-Path $root 'native-bundle'
+          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic bundle failed' }
+          $module = Join-Path $env:CONTROL_OUT 'application.js'
+          $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
+          foreach ($entry in @(@{name='baseline'; runtime=$env:BASELINE_RUNTIME}, @{name='candidate'; runtime=$env:SOURCE_RUNTIME})) {
+            $app = Join-Path $root "native-$($entry.name)-aot.exe"
+            & $entry.runtime --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "native-$($entry.name)-compile.log")
+            if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic compilation failed' }
+            bun -e $inspect $app *> (Join-Path $root "native-$($entry.name)-inspection.json")
+            if ($LASTEXITCODE -ne 0) { throw 'Native AOT inspection failed' }
+            Get-FileHash -Algorithm SHA256 $app | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root "native-$($entry.name)-application-hash.json")
+          }
+          $baseline = Join-Path $root 'native-baseline-aot.exe'
+          $candidate = Join-Path $root 'native-candidate-aot.exe'
+          Copy-Item -LiteralPath $candidate -Destination (Join-Path $root 'native-candidate-aot.bin')
+          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-calibration') --aot-trimmed-calibration
+          if ($LASTEXITCODE -ne 0) { throw 'Native trace paint calibration was invalid' }
+          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-trace-pairs') --aot-trimmed-trace
+          if ($LASTEXITCODE -ne 0) { throw 'Native trace comparison was invalid' }
       - name: Retain inspections and all controls
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
