@@ -119,8 +119,8 @@ def main():
         raise ValueError("Stack-bound tracing requires slot tracing")
     if args.collector_stack_limits and os.environ.get("BUN_OPTIONS"):
         raise ValueError("Unexpected inherited Bun options")
-    if not 1 <= args.pairs <= 5:
-        raise ValueError("pairs must be in 1..5")
+    if not 1 <= args.pairs <= 10:
+        raise ValueError("pairs must be in 1..10")
     if any(name.startswith("BUN_JSC_") for name in os.environ):
         raise ValueError("Unexpected inherited JSC options")
     peer = args.peer.resolve(strict=True)

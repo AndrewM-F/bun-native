@@ -59,6 +59,7 @@ on:
             'runtime-trim-uncleared-unwind-compare',
             'runtime-trim-cleared-main-compare',
             'runtime-trim-cleared-first-observation',
+            'runtime-trim-cleared-first-observation-extended',
             'runtime-trim-baseline-build',
             'runtime-refs-fallback-build',
             'runtime-refs-readonly-build',
@@ -1670,12 +1671,13 @@ jobs:
 
   windows-runtime-trim-source-pair:
     name: Compare source-matched trimmed AOT runtimes on Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
-      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation"]'), inputs.retention-diagnostic) }}
+      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
       TRACE_UNCLEARED: ${{ inputs.retention-diagnostic == 'runtime-trim-uncleared-unwind-compare' }}
-      TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation"]'), inputs.retention-diagnostic) }}
-      FIRST_OBSERVATION: ${{ inputs.retention-diagnostic == 'runtime-trim-cleared-first-observation' }}
+      TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
+      FIRST_OBSERVATION: ${{ contains(fromJSON('["runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
+      FIRST_OBSERVATION_EXTENDED: ${{ inputs.retention-diagnostic == 'runtime-trim-cleared-first-observation-extended' }}
       CONTROL_GC_PHASE_MARKERS: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && '1' || '0' }}
     runs-on: windows-2022
     timeout-minutes: 60
@@ -1821,7 +1823,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Peer build failed' }
           $baseline = $env:BASELINE_RUNTIME
           $traceArgs = @(if ($env:FIRST_OBSERVATION -eq 'true') { '--control-kind', 'first-observation' } elseif ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
-          $pairs = if ($env:TRACE_MAIN -eq 'true' -and $env:TRACE_UNCLEARED -ne 'true') { 5 } else { 3 }
+          $pairs = if ($env:FIRST_OBSERVATION_EXTENDED -eq 'true') { 10 } elseif ($env:TRACE_MAIN -eq 'true' -and $env:TRACE_UNCLEARED -ne 'true') { 5 } else { 3 }
           python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs $pairs @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
       - name: Bind trace files to explicit collection phases
