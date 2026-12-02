@@ -14,7 +14,7 @@
   "patches": {
     "credentials-feature.patch": "d2c84038d1d2d1e78f29811c1bdfc923ef2429c7a9dc88d157ac9a7e93bd119d",
     "accesskit-delta.patch": "686a85332197d935cb4f325bdc5aa3ff442aee9c73b2f598be1ddeb64e5283c9",
-    "wayland-display-lifetime.patch": "812ca57e6713d40b61b50548031bec694a094a275578593f958b9b33d1c8c17e"
+    "wayland-display-lifetime.patch": "a398c5162c7bc827434476794c6ed2a0552c3360c768b0119b12ccbe3277e0b8"
   },
   "files": {
     "Cargo.toml": {

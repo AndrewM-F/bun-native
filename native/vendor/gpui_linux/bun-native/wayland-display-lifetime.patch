@@ -2,7 +2,7 @@
 +++ b/src/linux/wayland/window.rs
 @@ -12,7 +12,7 @@
  use futures::channel::oneshot::Receiver;
- 
+
  use raw_window_handle as rwh;
 -use wayland_backend::client::ObjectId;
 +use wayland_backend::client::{Backend, ObjectId};
@@ -12,7 +12,7 @@
 @@ -63,15 +63,17 @@
      button_layout_changed: Option<Box<dyn FnMut()>>,
  }
- 
+
 -#[derive(Debug, Clone, Copy)]
 +#[derive(Debug, Clone)]
  struct RawWindow {
@@ -22,7 +22,7 @@
 +    // cache. Keep the Wayland connection alive until that instance is gone.
 +    backend: Backend,
  }
- 
+
 -// Safety: The raw pointers in RawWindow point to Wayland surface/display
 -// which are valid for the window's lifetime. These are used only for
 -// passing to wgpu which needs Send+Sync for surface creation.
@@ -31,7 +31,7 @@
 +// These handles are passed to wgpu, which requires Send+Sync.
  unsafe impl Send for RawWindow {}
  unsafe impl Sync for RawWindow {}
- 
+
 @@ -84,7 +86,7 @@
  }
  impl rwh::HasDisplayHandle for RawWindow {
