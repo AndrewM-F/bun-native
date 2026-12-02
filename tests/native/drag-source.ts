@@ -12,7 +12,7 @@
  *   with `SendInput`.
  */
 import assert from 'node:assert/strict'
-import { statSync } from 'node:fs'
+import { appendFileSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { ReadableStreamDefaultReader } from 'node:stream/web'
 import { pathToFileURL } from 'node:url'
@@ -86,8 +86,23 @@ export class DragSource {
     return [...this.trace]
   }
 
+  /** Diagnostic-only source markers: command kinds and counts, never paths. */
+  private markCommand(phase: 'start' | 'finish', command: string): void {
+    const path = process.env['BN_DRAG_SOURCE_TRACE']
+    if (!path) return
+    let name = command.split(' ', 1)[0] ?? 'unknown'
+    let count = 0
+    if (command.startsWith('offer files ')) {
+      name = 'offer_files'
+      const paths = JSON.parse(command.slice('offer files '.length)) as unknown
+      if (Array.isArray(paths)) count = paths.length
+    }
+    appendFileSync(path, `${Date.now()} ${process.pid} ${phase} ${name} ${count}\n`)
+  }
+
   /** One raw command; a reply carrying `error` fails the test. */
   async send(command: string): Promise<SourceReply> {
+    this.markCommand('start', command)
     this.process.stdin.write(command + '\n')
     await this.process.stdin.flush()
     for (;;) {
@@ -96,6 +111,7 @@ export class DragSource {
         const line = this.buffer.slice(0, newline)
         this.buffer = this.buffer.slice(newline + 1)
         const reply = JSON.parse(line) as SourceReply
+        this.markCommand('finish', command)
         this.trace.push(`${command.slice(0, 60)} -> ${line.slice(0, 240)}`)
         if (this.trace.length > 6) this.trace.shift()
         if (typeof reply['error'] === 'string')

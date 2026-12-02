@@ -29,7 +29,9 @@ fn bn_drag_trace(event: &str, value: usize) {
     if count > 512 { return; }
     let event = if count == 512 { "trace_overflow" } else { event };
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{} {} {}", std::process::id(), event, value);
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_millis());
+        let _ = writeln!(file, "{} {} {} {}", millis, std::process::id(), event, value);
     }
 }
 

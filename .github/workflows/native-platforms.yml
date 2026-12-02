@@ -106,6 +106,7 @@ jobs:
             New-Item -ItemType Directory $evidence | Out-Null
             $env:BUN_NATIVE_DRAG_DROP_EVIDENCE = $evidence
             $env:BN_DRAG_CALLBACK_TRACE = Join-Path $evidence 'callback-trace.txt'
+            $env:BN_DRAG_SOURCE_TRACE = Join-Path $evidence 'source-trace.txt'
             $env:BUN_NATIVE_DRAG_DROP_MODE = if ($case -like 'aot-*') { 'aot' } else { 'development' }
             if ($case -eq 'negative') { $env:BN_DRAG_FORCE_UNAVAILABLE = '1' } else { Remove-Item Env:BN_DRAG_FORCE_UNAVAILABLE -ErrorAction SilentlyContinue }
             $command = if ($case -like 'aot-*') { Join-Path $root "package/$($manifest.application.file)" } else { (Get-Command bun).Source }
@@ -121,15 +122,16 @@ jobs:
             @{ exitCode = $process.ExitCode; mode = $env:BUN_NATIVE_DRAG_DROP_MODE; forcedUnavailable = ($case -eq 'negative') } |
               ConvertTo-Json | Set-Content (Join-Path $evidence 'result.json')
             $trace = if (Test-Path $env:BN_DRAG_CALLBACK_TRACE) { Get-Content $env:BN_DRAG_CALLBACK_TRACE } else { @() }
-            if ($trace -match '^\d+ trace_overflow \d+$') { $failures += "$case callback trace overflowed" }
+            if ($trace -match '^\d+ \d+ trace_overflow \d+$') { $failures += "$case callback trace overflowed" }
+            if (-not (Test-Path $env:BN_DRAG_SOURCE_TRACE)) { $failures += "$case source trace is missing" }
             if ($case -eq 'negative') {
-              if ($process.ExitCode -eq 0 -or -not ($trace -match '^\d+ forced_unavailable 0$')) { $failures += 'negative control was not observed as an expected failure' }
+              if ($process.ExitCode -eq 0 -or -not ($trace -match '^\d+ \d+ forced_unavailable 0$')) { $failures += 'negative control was not observed as an expected failure' }
             } else {
               if ($process.ExitCode -ne 0) { $failures += "$case fixture failed" }
-              if (-not ($trace -match '^\d+ filenames_count 1$') -or -not ($trace -match '^\d+ filenames_count 65$')) { $failures += "$case lacks one-file or 65-file destination evidence" }
+              if (-not ($trace -match '^\d+ \d+ filenames_count 1$') -or -not ($trace -match '^\d+ \d+ filenames_count 65$')) { $failures += "$case lacks one-file or 65-file destination evidence" }
             }
           }
-          Remove-Item Env:BN_DRAG_FORCE_UNAVAILABLE, Env:BN_DRAG_CALLBACK_TRACE -ErrorAction SilentlyContinue
+          Remove-Item Env:BN_DRAG_FORCE_UNAVAILABLE, Env:BN_DRAG_CALLBACK_TRACE, Env:BN_DRAG_SOURCE_TRACE -ErrorAction SilentlyContinue
           if ($failures.Count) { throw ($failures -join '; ') }
       - name: Retain all diagnostic outcomes
         if: always()
