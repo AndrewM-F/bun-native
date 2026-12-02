@@ -77,18 +77,29 @@ def check(root):
         input_launches = report["inputLaunches"]
         summary = {}
         for mode in ("development", "aot"):
+            runs = [item for item in report["launches"] if item["mode"] == mode]
+            if len(runs) != 4 or sum(item["warmup"] is True for item in runs) != 1:
+                raise ValueError(f"block {index} has incomplete {mode} launches")
+            if {item["trial"] for item in runs if not item["warmup"]} != {1, 2, 3}:
+                raise ValueError(f"block {index} has incorrect {mode} trial identities")
             samples = [item for item in input_launches if item["mode"] == mode]
-            if len(samples) != 5 or any(
-                item["status"] != "passed"
-                or not isinstance(item["commandStartToPaintObservedMs"], (int, float))
-                or not math.isfinite(item["commandStartToPaintObservedMs"])
-                or item["commandStartToPaintObservedMs"] < 0
-                for item in samples
+            if (
+                len(samples) != 5
+                or {item["trial"] for item in samples} != set(range(1, 6))
+                or any(
+                    item["status"] != "passed"
+                    or not isinstance(
+                        item["commandStartToPaintObservedMs"], (int, float)
+                    )
+                    or not math.isfinite(item["commandStartToPaintObservedMs"])
+                    or item["commandStartToPaintObservedMs"] < 0
+                    for item in samples
+                )
             ):
                 raise ValueError(f"block {index} has incomplete {mode} input")
             summary[mode] = [item["commandStartToPaintObservedMs"] for item in samples]
-        if len(input_launches) != 10:
-            raise ValueError(f"block {index} has unexpected input launches")
+        if len(input_launches) != 10 or len(report["launches"]) != 8:
+            raise ValueError(f"block {index} has unexpected launches")
         blocks.append({"index": index, "commit": commit, "samples_ms": summary})
     if len(set(hosts.values())) != 2:
         raise ValueError("historical variants used identical native hosts")

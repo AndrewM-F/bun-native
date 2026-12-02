@@ -37,7 +37,16 @@ class LinuxInputHistoryTest(unittest.TestCase):
                 },
                 "target": {"os": "linux", "cpuModels": ["test"]},
                 "nativeHost": {"sha256": commit},
-                "launches": [{"status": "passed"}],
+                "launches": [
+                    {
+                        "status": "passed",
+                        "mode": mode,
+                        "trial": trial,
+                        "warmup": trial == 0,
+                    }
+                    for mode in ("development", "aot")
+                    for trial in range(4)
+                ],
                 "builds": {
                     "core": {
                         "aot": {
@@ -51,11 +60,12 @@ class LinuxInputHistoryTest(unittest.TestCase):
                 "inputLaunches": [
                     {
                         "mode": mode,
+                        "trial": trial,
                         "status": "passed",
                         "commandStartToPaintObservedMs": 2.0,
                     }
                     for mode in ("development", "aot")
-                    for _ in range(5)
+                    for trial in range(1, 6)
                 ],
             }
             (directory / "comparison.json").write_text(json.dumps(report))
