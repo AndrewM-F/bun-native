@@ -379,8 +379,14 @@ async function qualification() {
     const largeListEntry = await xdnd.enter(130, 150)
     // Diagnostic control: make one tracked motion within the same target
     // before the original entry assertion; do not retry or alter the result.
-    if (backend === 'appkit')
-      console.log('AppKit in-target motion:', JSON.stringify(await xdnd.move(131, 151)))
+    if (backend === 'appkit' && process.env['BUN_NATIVE_DRAG_IN_TARGET_MOTION'] === '1') {
+      const before = log.length > mark
+      const motion = await xdnd.move(131, 151)
+      console.log(
+        'AppKit in-target motion:',
+        JSON.stringify({ before, after: log.length > mark, motion })
+      )
+    }
     if (backend === 'appkit' && process.env['BUN_NATIVE_DRAG_DIAGNOSTIC_WINDOWS'] === '1') {
       console.log(
         'AppKit large-list active window stack:',
