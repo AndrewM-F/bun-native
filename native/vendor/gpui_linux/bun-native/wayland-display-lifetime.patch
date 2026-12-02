@@ -1,0 +1,72 @@
+--- a/src/linux/wayland/window.rs
++++ b/src/linux/wayland/window.rs
+@@ -12,7 +12,7 @@
+ use futures::channel::oneshot::Receiver;
+ 
+ use raw_window_handle as rwh;
+-use wayland_backend::client::ObjectId;
++use wayland_backend::client::{Backend, ObjectId};
+ use wayland_client::WEnum;
+ use wayland_client::{
+     Proxy,
+@@ -63,15 +63,17 @@
+     button_layout_changed: Option<Box<dyn FnMut()>>,
+ }
+ 
+-#[derive(Debug, Clone, Copy)]
++#[derive(Debug, Clone)]
+ struct RawWindow {
+     window: *mut c_void,
+-    display: *mut c_void,
++    // The WGPU instance can outlive the window through its device pipeline
++    // cache. Keep the Wayland connection alive until that instance is gone.
++    backend: Backend,
+ }
+ 
+-// Safety: The raw pointers in RawWindow point to Wayland surface/display
+-// which are valid for the window's lifetime. These are used only for
+-// passing to wgpu which needs Send+Sync for surface creation.
++// Safety: The surface pointer is used for surface creation during the window's
++// lifetime. The owned backend keeps the display alive for the WGPU instance.
++// These handles are passed to wgpu, which requires Send+Sync.
+ unsafe impl Send for RawWindow {}
+ unsafe impl Sync for RawWindow {}
+ 
+@@ -84,7 +86,7 @@
+ }
+ impl rwh::HasDisplayHandle for RawWindow {
+     fn display_handle(&self) -> Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
+-        let display = NonNull::new(self.display).unwrap();
++        let display = NonNull::new(self.backend.display_ptr().cast::<c_void>()).unwrap();
+         let handle = rwh::WaylandDisplayHandle::new(display);
+         Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
+     }
+@@ -572,12 +574,7 @@
+         let renderer = {
+             let raw_window = RawWindow {
+                 window: surface.id().as_ptr().cast::<c_void>(),
+-                display: surface
+-                    .backend()
+-                    .upgrade()
+-                    .unwrap()
+-                    .display_ptr()
+-                    .cast::<c_void>(),
++                backend: surface.backend().upgrade().unwrap(),
+             };
+             let config = WgpuSurfaceConfig {
+                 size: Size {
+@@ -2033,13 +2030,7 @@
+         if renderer.device_lost() {
+             let raw_window = RawWindow {
+                 window: state.surface.id().as_ptr().cast::<std::ffi::c_void>(),
+-                display: state
+-                    .surface
+-                    .backend()
+-                    .upgrade()
+-                    .unwrap()
+-                    .display_ptr()
+-                    .cast::<std::ffi::c_void>(),
++                backend: state.surface.backend().upgrade().unwrap(),
+             };
+             match renderer.recover(&raw_window) {
+                 Ok(()) => {}

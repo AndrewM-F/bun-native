@@ -20,7 +20,11 @@ class VendoredGpuiProvenance(unittest.TestCase):
 
     def test_committed_packages_match_exact_upstream_plus_reviewed_patches(self):
         expected = {
-            "gpui_linux": ["credentials-feature.patch", "accesskit-delta.patch"],
+            "gpui_linux": [
+                "credentials-feature.patch",
+                "accesskit-delta.patch",
+                "wayland-display-lifetime.patch",
+            ],
             "gpui_macos": [
                 "metal-display-link-switch.patch",
                 "cvdisplaylink-keep-subscribed.patch",
