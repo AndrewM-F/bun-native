@@ -66,7 +66,9 @@ def check(root):
         ):
             raise ValueError(f"block {index} did not run inspected JIT-unused AOT")
         calibration = report["calibrations"]
-        if len(calibration) != 2:
+        if len(calibration) != 2 or {
+            (item["adapter"], item["mode"]) for item in calibration
+        } != {("core", "development"), ("core", "aot")}:
             raise ValueError(f"block {index} lacks both paint calibrations")
         for item in calibration:
             value = (paint_identity(item["initial"]), paint_identity(item["final"]))
@@ -98,7 +100,14 @@ def check(root):
             ):
                 raise ValueError(f"block {index} has incomplete {mode} input")
             summary[mode] = [item["commandStartToPaintObservedMs"] for item in samples]
-        if len(input_launches) != 10 or len(report["launches"]) != 8:
+        if (
+            len(input_launches) != 10
+            or len(report["launches"]) != 8
+            or any(
+                item["adapter"] != "core"
+                for item in input_launches + report["launches"]
+            )
+        ):
             raise ValueError(f"block {index} has unexpected launches")
         blocks.append({"index": index, "commit": commit, "samples_ms": summary})
     if len(set(hosts.values())) != 2:
