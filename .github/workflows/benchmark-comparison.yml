@@ -1919,9 +1919,8 @@ jobs:
           Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
           $driver = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/native-runtime-pairs.py'
-          $transform = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/react-dispatch-control.py'
-          $env:BN_PHASE_TRANSFORM = $transform
-          python -c 'import importlib.util,os,pathlib; s=importlib.util.spec_from_file_location("phase_transform",os.environ["BN_PHASE_TRANSFORM"]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); p=pathlib.Path("benchmarks/solid/workload.ts"); p.write_text(m.phase_marked_workload(p.read_text()))'
+          $transform = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/mark-native-gc-phases.py'
+          python $transform benchmarks/solid/workload.ts | Set-Content -Encoding utf8 (Join-Path $root 'native-workload-transform.json')
           if ($LASTEXITCODE -ne 0) { throw 'Unable to add diagnostic collection markers' }
           Get-FileHash -Algorithm SHA256 benchmarks/solid/workload.ts | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'native-marked-workload-hash.json')
           $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
