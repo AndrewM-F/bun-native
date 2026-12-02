@@ -182,6 +182,10 @@ jobs:
                 & $runtime.exe @runtimeArgs | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json")
                 $code = $LASTEXITCODE
                 "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
+                if ($filesystem -eq 'ReFS' -and $runtime.label -eq 'baseline') {
+                  $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-baseline.json") | ConvertFrom-Json
+                  if ($code -eq 0 -or @($report.results | Where-Object { $_.shape -eq 'file' -and $_.error.code -eq 'EFAULT' }).Count -eq 0) { $failures += "$($case.label) baseline did not reproduce the ReFS EFAULT" }
+                }
                 if ($env:PARTIAL_CONTROL -eq 'true' -and $filesystem -eq 'ReFS' -and $runtime.label -in @('candidate', 'candidate-aot')) {
                   $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
                   $readonly = @($report.results | Where-Object { $_.shape -eq 'readonly' })
