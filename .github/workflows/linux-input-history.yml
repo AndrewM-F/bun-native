@@ -1,0 +1,94 @@
+name: Historical Linux input comparison
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+    paths:
+      - .github/workflows/linux-input-history.yml
+      - benchmarks/comparison/linux-input-history.sh
+      - benchmarks/comparison/linux-input-history-check.py
+      - tests/quality/test_linux_input_history.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-input-history-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  compare:
+    name: Historical input on one Linux runner
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 210
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      PYTHONDONTWRITEBYTECODE: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out baseline revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d67794d1bde2eeb3621f2cd1f96d1379ea87a400
+          path: .bun-native/input-history/base
+          persist-credentials: false
+      - name: Check out originally regressed revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 88e48ac73f6286cfde5124eb6741998ccc6bb144
+          path: .bun-native/input-history/suspect
+          persist-credentials: false
+      - name: Install pinned toolchains and dependencies
+        uses: ./.github/actions/native-toolchain
+      - name: Install native prerequisites
+        uses: ./.github/actions/linux-native-prerequisites
+      - name: Verify comparison safeguards
+        run: python3 -m unittest tests.quality.test_linux_input_history
+      - name: Build both exact historical release hosts
+        timeout-minutes: 80
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/input-history" "$RUNNER_TEMP/input-hosts"
+          for variant in base suspect; do
+            source="$GITHUB_WORKSPACE/.bun-native/input-history/$variant"
+            cd "$source"
+            "$RUNNER_TEMP/bun-native-bun/bun" install --frozen-lockfile
+            CARGO_TARGET_DIR="$RUNNER_TEMP/target-$variant" cargo build --locked --release -p bun-native-host --bin bun-native-host
+            install -m 755 "$RUNNER_TEMP/target-$variant/release/bun-native-host" "$RUNNER_TEMP/input-hosts/$variant"
+            git rev-parse HEAD > "$RUNNER_TEMP/input-history/$variant-commit.txt"
+            git status --porcelain > "$RUNNER_TEMP/input-history/$variant-status.txt"
+            test ! -s "$RUNNER_TEMP/input-history/$variant-status.txt"
+          done
+          sha256sum "$RUNNER_TEMP/input-hosts/"* > "$RUNNER_TEMP/input-history/hosts.sha256"
+          test "$(cut -d' ' -f1 "$RUNNER_TEMP/input-history/hosts.sha256" | sort -u | wc -l)" -eq 2
+      - name: Run all four blocks in one isolated X11 session
+        timeout-minutes: 60
+        run: |
+          bash scripts/quality/native-x11-session.sh "$RUNNER_TEMP/input-history/session" -- \
+            bash benchmarks/comparison/linux-input-history.sh \
+            "$GITHUB_WORKSPACE/.bun-native/input-history/base" \
+            "$GITHUB_WORKSPACE/.bun-native/input-history/suspect" \
+            "$RUNNER_TEMP/input-hosts" "$RUNNER_TEMP/input-history/blocks"
+      - name: Verify reports and retain observed samples
+        if: ${{ !cancelled() }}
+        run: |
+          python3 benchmarks/comparison/linux-input-history-check.py \
+            "$RUNNER_TEMP/input-history/blocks" > "$RUNNER_TEMP/input-history/summary.json"
+      - name: Retain all measurements and failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-input-history
+          path: |
+            ${{ runner.temp }}/input-history/
+            !${{ runner.temp }}/input-history/blocks/block-*/core/application
+            !${{ runner.temp }}/input-history/session/runtime/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 30
