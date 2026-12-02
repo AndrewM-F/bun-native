@@ -1669,6 +1669,7 @@ jobs:
     env:
       TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare"]'), inputs.retention-diagnostic) }}
       TRACE_UNCLEARED: ${{ inputs.retention-diagnostic == 'runtime-trim-uncleared-unwind-compare' }}
+      CONTROL_GC_PHASE_MARKERS: ${{ inputs.retention-diagnostic == 'runtime-trim-uncleared-unwind-compare' && '1' || '0' }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -1788,7 +1789,7 @@ jobs:
           foreach ($source in $sources.GetEnumerator()) {
             if ((Get-FileHash -Algorithm SHA256 (Join-Path $main $source.Key)).Hash -ne $source.Value) { throw "Unexpected main fixture input: $($source.Key)" }
           }
-          $diagnostics = @('runtime-pairs.py', 'react-dispatch-control.py', 'headless-adapter-control.py', 'collector-coverage.ts', 'collector-coverage.py')
+          $diagnostics = @('runtime-pairs.py', 'react-dispatch-control.py', 'headless-adapter-control.py', 'collector-coverage.ts', 'collector-coverage.py', 'verify-gc-phases.py')
           $hashes = @()
           foreach ($file in $diagnostics) {
             $from = Join-Path $env:GITHUB_WORKSPACE "benchmarks/retention/$file"
@@ -1815,6 +1816,13 @@ jobs:
           $traceArgs = @(if ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
           python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs 3 @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
+      - name: Bind trace files to explicit collection phases
+        if: env.TRACE_UNCLEARED == 'true'
+        run: |
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
+          $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+          python benchmarks/retention/verify-gc-phases.py (Join-Path $root 'pairs') (Join-Path $root 'gc-phases.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Collector phase identity was not verified' }
       - name: Retain images for failed and pinned AOT traces
         if: ${{ !cancelled() && env.TRACE_TRIM == 'true' }}
         run: |

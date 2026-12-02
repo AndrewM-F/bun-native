@@ -188,6 +188,40 @@ def cycle_workload(source, variant):
     )
 
 
+def phase_marked_workload(source):
+    """Record completed trace filenames after each explicit GC, outside timings."""
+    source = replace_once(
+        source,
+        "appendFileSync, existsSync, readFileSync, statSync, writeFileSync",
+        "appendFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync",
+    )
+    source = replace_once(
+        source,
+        "import { isAbsolute } from 'node:path'",
+        "import { isAbsolute, join } from 'node:path'",
+    )
+    source = replace_once(
+        source,
+        "async function heapSnapshot(phase: string) {",
+        "function markGcPhase(phase: string) {\n"
+        "  const directory = process.env['BN_COLLECTOR_TRACE_DIR']\n"
+        "  if (!directory) return\n"
+        "  const files = readdirSync(directory).filter((name) => /^bn-gc-\\d+-\\d+\\.bin$/.test(name)).sort()\n"
+        "  appendFileSync(join(directory, 'phases.jsonl'), JSON.stringify({ phase, files }) + '\\n')\n"
+        "}\n\nasync function heapSnapshot(phase: string) {",
+    )
+    source = replace_once(
+        source,
+        "  Bun.gc(true)\n  const stats = heapStats()",
+        "  Bun.gc(true)\n  markGcPhase(phase)\n  const stats = heapStats()",
+    )
+    return replace_once(
+        source,
+        "      Bun.gc(true)\n      const firstReachable",
+        "      Bun.gc(true)\n      markGcPhase('first retention checkpoint')\n      const firstReachable",
+    )
+
+
 def cycle_pin_valid(raw, mode):
     expected = 3 if mode == "development" else 297
     return (
@@ -337,7 +371,11 @@ def main():
     workloads = {
         name: shutdown_workload(original_workload)
         if kind == "shutdown"
-        else cycle_workload(original_workload, name)
+        else (
+            phase_marked_workload(cycle_workload(original_workload, name))
+            if os.environ.get("CONTROL_GC_PHASE_MARKERS") == "1"
+            else cycle_workload(original_workload, name)
+        )
         if kind == "cycle"
         else first_observation_workload(original_workload, name.endswith("omit-first"))
         if kind == "first-observation"

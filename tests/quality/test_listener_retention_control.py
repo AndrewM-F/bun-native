@@ -16,6 +16,17 @@ SPEC.loader.exec_module(CONTROL)
 
 
 class ListenerRetentionControlTests(unittest.TestCase):
+    def test_phase_markers_preserve_both_retention_checks(self):
+        source = (ROOT / "benchmarks/solid/workload.ts").read_text()
+        instrumented = CONTROL.phase_marked_workload(CONTROL.cycle_workload(source, "baseline"))
+        self.assertEqual(instrumented.count("Bun.gc(true)"), source.count("Bun.gc(true)"))
+        self.assertIn("markGcPhase('first retention checkpoint')", instrumented)
+        self.assertIn("markGcPhase(phase)", instrumented)
+        self.assertIn("const stillReachable = probes.flatMap", instrumented)
+        self.assertIn("assert.equal(stillReachable.length, 0", instrumented)
+        with self.assertRaises(ValueError):
+            CONTROL.phase_marked_workload(instrumented)
+
     def test_aot_inspection_defaults_to_jit_unused(self):
         self.assertEqual(CONTROL.expected_aot_jit({}), "unused")
         self.assertEqual(
