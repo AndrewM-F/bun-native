@@ -52,6 +52,7 @@ on:
             'runtime-libuv-native-trim-build',
             'runtime-libuv-poll-clear-trim-build',
             'runtime-trim-unwind-build',
+            'runtime-trim-unwind-compare',
             'runtime-trim-baseline-build',
             'runtime-trim-source-pair',
             'runtime-libuv-poll-clear-trim-compare',
@@ -89,6 +90,9 @@ on:
         default: 'none'
       runtime-build-run:
         description: Successful runtime-build run ID for the paired diagnostic
+        default: ''
+      trace-compiler-sha256:
+        description: Independently verified SHA-256 of the traced compiler
         default: ''
       trials:
         description: Measured timed trials per artifact (3 to 30)
@@ -1655,7 +1659,9 @@ jobs:
 
   windows-runtime-trim-source-pair:
     name: Compare source-matched trimmed AOT runtimes on Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'runtime-trim-source-pair' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    env:
+      TRACE_TRIM: ${{ inputs.retention-diagnostic == 'runtime-trim-unwind-compare' }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -1675,25 +1681,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUNTIME_BUILD_RUN: ${{ inputs.runtime-build-run }}
+          TRACE_COMPILER_SHA256: ${{ inputs.trace-compiler-sha256 }}
         run: |
-          if ($env:RUNTIME_BUILD_RUN -ne '45464029649') { throw 'Unexpected native trim build run' }
+          $expectedRun = if ($env:TRACE_TRIM -eq 'true') { '46814878722' } else { '45464029649' }
+          $expectedHead = if ($env:TRACE_TRIM -eq 'true') { '95b3f2682ea88a7df20d0cf5b2a283b15c64010e' } else { 'a8823e4d739e8efb8fb3efc8f4e4ae6020150d9e' }
+          $artifact = if ($env:TRACE_TRIM -eq 'true') { 'windows-trim-unwind-runtime' } else { 'windows-libuv-poll-clear-trim-runtime' }
+          if ($env:RUNTIME_BUILD_RUN -ne $expectedRun) { throw 'Unexpected native trim build run' }
           $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne 'a8823e4d739e8efb8fb3efc8f4e4ae6020150d9e' -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected native trim build identity' }
+          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne $expectedHead -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected native trim build identity' }
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
           New-Item -ItemType Directory $root | Out-Null
           $run | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'build-run.json')
-          gh run download $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --name windows-libuv-poll-clear-trim-runtime --dir (Join-Path $root 'runtime')
+          gh run download $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --name $artifact --dir (Join-Path $root 'runtime')
           if ($LASTEXITCODE -ne 0) { throw 'Native trim artifact download failed' }
           $binary = @(Get-ChildItem (Join-Path $root 'runtime') -Filter bun.exe -File -Recurse)
           $trim = @(Get-ChildItem (Join-Path $root 'runtime') -Filter native-trim-adjustments.json -File -Recurse)
           $poll = @(Get-ChildItem (Join-Path $root 'runtime') -Filter libuv-poll-adjustments.json -File -Recurse)
           $build = @(Get-ChildItem (Join-Path $root 'runtime') -Filter runtime-build-adjustments.json -File -Recurse)
-          if ($binary.Count -ne 1 -or $trim.Count -ne 1 -or $poll.Count -ne 1 -or $build.Count -ne 1) { throw 'Expected one binary and three adjustment manifests' }
+          $trace = @(Get-ChildItem (Join-Path $root 'runtime') -Filter collector-trace-adjustments.json -File -Recurse)
+          if ($binary.Count -ne 1 -or $trim.Count -ne 1 -or $poll.Count -ne 1 -or $build.Count -ne 1 -or ($env:TRACE_TRIM -eq 'true' -and $trace.Count -ne 1)) { throw 'Expected one binary and three adjustment manifests' }
           $t = Get-Content -Raw $trim[0].FullName | ConvertFrom-Json
           $p = Get-Content -Raw $poll[0].FullName | ConvertFrom-Json
           $b = Get-Content -Raw $build[0].FullName | ConvertFrom-Json
           $timer = $b.'webkit/Source/WTF/wtf/bun/RunLoopBun.cpp'
           if ($p.mode -ne 'clear' -or $t.objectsOriginalSha256 -ne 'f911f5a3bd16e7fe0e1c86ec523f651483e342a103abc0f8fbcc2e20b6498619' -or $t.objectsAdjustedSha256 -ne 'e91137101fcd72ff651e1f5bebddfcc77a9f30c9fc7e9c09e92d12bb2067d1c6' -or $t.coffOriginalSha256 -ne '0c3456653c73da79e97ee9b3481ee0e280420ed0ed87960af3768d6af1e50052' -or $t.coffAdjustedSha256 -ne '7e0c4a3ffe0301d84104e841c3d1718ffaaa561524a71d279cce2194dea20ebd' -or $t.originalSha256 -ne '250214955aa10df16dbd06a9858948e8b1fb42e201e70f90af7408a605114826' -or $t.adjustedSha256 -ne '8a6357783e12211117f3bb784a197ce8e1e593ecc3b3a463888a5b6504f083b8' -or $p.bunLibuvSpecOriginalSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.bunLibuvSpecAdjustedSha256 -ne '4ad31161c606ebec688d669d45c10088cd53269a0547fb0b7651d56dd9af7fc7' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' -or $p.diagnosticPatchSha256 -ne 'e7d664f40ff4fad76475fb9284c7e46ce0e3f25b72517dc52c38f59384cb0c95' -or $timer.adjustedSha256 -ne 'e081b917bdeaf5ad3facba1b973997ce1e70051d014abd69def12f4ae896610f') { throw 'Native trim source identity mismatch' }
+          if ($env:TRACE_TRIM -eq 'true') {
+            $traceManifest = Get-Content -Raw $trace[0].FullName | ConvertFrom-Json
+            if ($traceManifest.originalSha256[0] -ne '22102e605c012f0134a35c1191f7f4ebb159836fcc8dd078103abcf5de26ff3f' -or $traceManifest.originalSha256[1] -ne '4d8bff93828c52d141a631f2c261a349b0c122b0aab81290262566d339ff901b' -or $traceManifest.originalSha256[2] -ne '691b8688cc95a88ae35832dd9b58b368914ad12c89ea8532977ea33e6226d45e') { throw 'Unexpected collector source identity' }
+            if ($traceManifest.instrumentedSha256[0] -ne 'f24314f568f9b94afb00b45f230e992b98f6def7fc5878f1b4998b44f2be62c7' -or $traceManifest.instrumentedSha256[1] -ne 'ab43073e2cff7a684ed44c78656af077db836e1c0927f63b65406d940a7ce9f9' -or $traceManifest.instrumentedSha256[2] -ne '18a447eea74c08c28444e90fb07d00234ee4e4e7ca7f99907c6c9edc2cbdcaa6' -or $traceManifest.conservativeHeaderSha256 -ne '54e6ffb065b6859bda36ce66305da5aefbbc91bdde6ff60aef57c184ea675e16') { throw 'Unexpected collector instrumentation identity' }
+            if (($traceManifest.eventKinds -join ',') -ne '1,2,3,4,5,6,7,8,9,10,11,12,13' -or $traceManifest.headerSha256 -ne '18996262a48ecdffd789761c6283a9bcd2b55b955415f89bd44da041987054db' -or $traceManifest.machineStackSha256 -ne '52bc4c9e4d1fa58730a19b8370cadbedf728e812a444a36f1a2e1cf685021641' -or $traceManifest.unwindHeaderSha256 -ne '9bbc644309488828aec4c12cfde797f9c867b3c6ea75d5aedb4ad29387668bec') { throw 'Unexpected collector trace instrumentation' }
+            if ($env:TRACE_COMPILER_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash.ToLowerInvariant() -cne $env:TRACE_COMPILER_SHA256) { throw 'Missing or mismatched independently verified trace compiler digest' }
+            Get-FileHash -Algorithm SHA256 $binary[0].FullName | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'candidate-compiler-hash.json')
+          } else {
+            if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne 'b749edf12943161f0f8253c584f506aae3269bf9338b69321e86d22e60d188e8') { throw 'Unexpected untraced candidate digest' }
+          }
           "SOURCE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
       - name: Verify the source-matched trimmed baseline
         env:
@@ -1727,13 +1748,14 @@ jobs:
           bun build tests/core/protocol-peer.ts --compile --outfile (Join-Path $root 'peer.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Peer build failed' }
           $baseline = $env:BASELINE_RUNTIME
-          python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs 3
+          $traceArgs = @(if ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
+          python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs 3 @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
       - name: Retain inspections and all controls
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-trim-source-pair
+          name: ${{ env.TRACE_TRIM == 'true' && 'windows-trim-unwind-comparison' || 'windows-trim-source-pair' }}
           path: |
             ${{ runner.temp }}/native-trim-comparison/
             !${{ runner.temp }}/native-trim-comparison/**/*.exe
