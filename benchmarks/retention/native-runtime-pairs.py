@@ -350,7 +350,13 @@ def main():
                     )
                 )
             )
-        except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            subprocess.TimeoutExpired,
+        ) as error:
             record["error"] = str(error)
         records.append(record)
         (root / "results.json").write_text(json.dumps(records, indent=2) + "\n")
