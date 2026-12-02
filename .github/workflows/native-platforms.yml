@@ -82,10 +82,11 @@ jobs:
           import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
           import { rm } from 'node:fs/promises';
           import { join } from 'node:path';
+          import { pathToFileURL } from 'node:url';
           const root = process.argv[2];
           const results = [];
           for (const method of ['async', 'sync']) {
-            for (const shape of ['empty', 'file', 'nested']) {
+            for (const shape of ['empty', 'file', 'nested', 'large', 'imported']) {
               for (let i = 0; i < 10; i++) {
                 const target = join(root, `${method}-${shape}-${i}`);
                 mkdirSync(target);
@@ -93,6 +94,12 @@ jobs:
                 if (shape === 'nested') {
                   mkdirSync(join(target, 'nested'));
                   writeFileSync(join(target, 'nested', 'file.txt'), 'control');
+                }
+                if (shape === 'large') writeFileSync(join(target, 'large.bin'), Buffer.alloc(8 * 1024 * 1024));
+                if (shape === 'imported') {
+                  const module = join(target, 'application.mjs');
+                  writeFileSync(module, `export const value = ${i};\n` + ' '.repeat(512 * 1024));
+                  await import(pathToFileURL(module).href);
                 }
                 let error = null;
                 try {
