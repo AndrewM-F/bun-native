@@ -264,6 +264,23 @@ def transform(roots, visitor, bindings, normal_edges=False, scan_slots=False):
     return roots, visitor, bindings
 
 
+def transform_weak_refs(data):
+    """Record whether a visited WeakRef's target is marked by its access version."""
+    data = replace_once(
+        data,
+        b'#include "JSCInlines.h"\n',
+        b'#include "JSCInlines.h"\n\nextern "C" void BNCollectorTraceRecord(uint32_t, const void*, const void*);\n',
+    )
+    before = b"    if (thisObject->vm().currentWeakRefVersion() == thisObject->m_lastAccessVersion) {\n"
+    after = (
+        b"    const bool bnWeakRefCurrent = thisObject->vm().currentWeakRefVersion() == thisObject->m_lastAccessVersion;\n"
+        b"    if (thisObject->m_value)\n"
+        b"        BNCollectorTraceRecord(bnWeakRefCurrent ? 14 : 15, thisObject, thisObject->m_value.get());\n"
+        b"    if (bnWeakRefCurrent) {\n"
+    )
+    return replace_once(data, before, after)
+
+
 def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise ValueError(
@@ -279,6 +296,7 @@ def main():
             "--clear-range",
             "--unwind",
             "--compiled-unwind",
+            "--compiled-weakrefs",
         )
     ):
         raise ValueError(
@@ -292,19 +310,30 @@ def main():
         "--clear-range",
         "--unwind",
         "--compiled-unwind",
+        "--compiled-weakrefs",
     )
     scan_origin = len(sys.argv) == 5 and sys.argv[4] in (
         "--scan-origin",
         "--clear-range",
         "--unwind",
         "--compiled-unwind",
+        "--compiled-weakrefs",
     )
-    compiled_unwind = len(sys.argv) == 5 and sys.argv[4] == "--compiled-unwind"
-    unwind = len(sys.argv) == 5 and sys.argv[4] in ("--unwind", "--compiled-unwind")
+    weak_refs = len(sys.argv) == 5 and sys.argv[4] == "--compiled-weakrefs"
+    compiled_unwind = len(sys.argv) == 5 and sys.argv[4] in (
+        "--compiled-unwind",
+        "--compiled-weakrefs",
+    )
+    unwind = len(sys.argv) == 5 and sys.argv[4] in (
+        "--unwind",
+        "--compiled-unwind",
+        "--compiled-weakrefs",
+    )
     clear_range = len(sys.argv) == 5 and sys.argv[4] in (
         "--clear-range",
         "--unwind",
         "--compiled-unwind",
+        "--compiled-weakrefs",
     )
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
     runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -325,6 +354,15 @@ def main():
     original = tuple(path.read_bytes() for path in paths)
     if tuple(map(sha, original)) != expected:
         raise ValueError("Upstream collector sources differ from pinned revisions")
+    weak_path = webkit / "Source/JavaScriptCore/runtime/JSWeakObjectRef.cpp"
+    weak_original = weak_path.read_bytes() if weak_refs else None
+    if (
+        weak_refs
+        and sha(weak_original)
+        != "75cf87f1f6986795288992a3e38ce152b658d91ff4d09137504414d031affad2"
+    ):
+        raise ValueError("WeakRef source differs from pinned revision")
+    weak_adjusted = transform_weak_refs(weak_original) if weak_refs else None
     adjusted = transform(*original, normal_edges=normal_edges, scan_slots=scan_slots)
     if compiled_unwind:
         adjusted = (transform_compiled_slots(adjusted[0]), adjusted[1], adjusted[2])
@@ -370,7 +408,9 @@ def main():
         "originalSha256": list(map(sha, original)),
         "instrumentedSha256": list(map(sha, adjusted)),
         "headerSha256": sha(content),
-        "eventKinds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        "eventKinds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        if weak_refs
+        else [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
         if unwind
         else [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         if clear_range
@@ -389,11 +429,21 @@ def main():
         if unwind_content is not None
         else None,
         "compiledSlots": compiled_unwind,
+        **(
+            {
+                "weakRefOriginalSha256": sha(weak_original),
+                "weakRefInstrumentedSha256": sha(weak_adjusted),
+            }
+            if weak_refs
+            else {}
+        ),
         "scope": "Opt-in diagnostic runtime; eventKinds lists recorded collector paths around explicit Bun.gc. Concurrent VMs and uninstrumented paths are not attributed; missing events never prove absence and overflow invalidates the trace.",
     }
     # The checkout is ephemeral; fail on any mismatch before changing any file.
     for path, data in zip(paths, adjusted, strict=True):
         path.write_bytes(data)
+    if weak_refs:
+        weak_path.write_bytes(weak_adjusted)
     if declaration is not None:
         declaration_path.write_bytes(declaration)
     if machine is not None:

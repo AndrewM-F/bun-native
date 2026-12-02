@@ -18,6 +18,23 @@ spec.loader.exec_module(INSTRUMENT)
 
 
 class CollectorTraceTests(unittest.TestCase):
+    def test_weakref_trace_records_both_version_states_without_changing_the_mark(self):
+        source = (
+            b'#include "JSCInlines.h"\n'
+            b"    if (thisObject->vm().currentWeakRefVersion() == thisObject->m_lastAccessVersion) {\n"
+            b"        ASSERT(thisObject->m_value);\n"
+            b"        visitor.append(thisObject->m_value);\n"
+            b"    }\n"
+        )
+        result = INSTRUMENT.transform_weak_refs(source)
+        self.assertIn(b"bnWeakRefCurrent ? 14 : 15", result)
+        self.assertEqual(result.count(b"visitor.append(thisObject->m_value);"), 1)
+        self.assertIn(b"if (bnWeakRefCurrent)", result)
+        with self.assertRaises(ValueError):
+            INSTRUMENT.transform_weak_refs(
+                source.replace(b"m_lastAccessVersion", b"changed")
+            )
+
     def test_compiled_slots_track_narrow_words_and_frame_fields(self):
         # Reduced call-site shape from pinned WebKit ConservativeRoots.cpp.
         pointer = b"genericAddPointer<false>(pointer, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);"
