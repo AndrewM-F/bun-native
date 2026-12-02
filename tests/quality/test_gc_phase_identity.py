@@ -24,22 +24,36 @@ class GcPhaseIdentityTests(unittest.TestCase):
             for trial in range(3):
                 for variant in ("baseline", "clear", "pin"):
                     for mode in ("development", "aot"):
-                        directory = root / f"{trial:02}-candidate" / f"00-{variant}" / f"00-{mode}-collector-trace"
+                        directory = (
+                            root
+                            / f"{trial:02}-candidate"
+                            / f"00-{variant}"
+                            / f"00-{mode}-collector-trace"
+                        )
                         directory.mkdir(parents=True)
                         markers = [
-                            {"phase": label, "files": [f"bn-gc-42-{n}.bin" for n in range(1, i + 1)]}
+                            {
+                                "phase": label,
+                                "files": [f"bn-gc-42-{n}.bin" for n in range(1, i + 1)],
+                            }
                             for i, label in enumerate(LABELS, 1)
                         ]
-                        (directory / "phases.jsonl").write_text("\n".join(map(json.dumps, markers)))
+                        (directory / "phases.jsonl").write_text(
+                            "\n".join(map(json.dumps, markers))
+                        )
             output = Path(temporary) / "report.json"
             command = [sys.executable, str(SCRIPT), str(root), str(output)]
             subprocess.run(command, check=True, capture_output=True)
             self.assertEqual(len(json.loads(output.read_text())["results"]), 18)
-            marker = root / "00-candidate/00-baseline/00-aot-collector-trace/phases.jsonl"
+            marker = (
+                root / "00-candidate/00-baseline/00-aot-collector-trace/phases.jsonl"
+            )
             lines = marker.read_text().splitlines()
             lines[2] = lines[1]
             marker.write_text("\n".join(lines))
-            self.assertNotEqual(subprocess.run(command, capture_output=True).returncode, 0)
+            self.assertNotEqual(
+                subprocess.run(command, capture_output=True).returncode, 0
+            )
 
 
 if __name__ == "__main__":

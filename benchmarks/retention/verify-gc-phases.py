@@ -17,8 +17,16 @@ results = []
 for trial in range(3):
     for variant in ("baseline", "clear", "pin"):
         for mode in ("development", "aot"):
-            directory = root / f"{trial:02}-candidate" / f"00-{variant}" / f"00-{mode}-collector-trace"
-            markers = [json.loads(line) for line in (directory / "phases.jsonl").read_text().splitlines()]
+            directory = (
+                root
+                / f"{trial:02}-candidate"
+                / f"00-{variant}"
+                / f"00-{mode}-collector-trace"
+            )
+            markers = [
+                json.loads(line)
+                for line in (directory / "phases.jsonl").read_text().splitlines()
+            ]
             if [marker["phase"] for marker in markers] != labels:
                 raise ValueError(f"Unexpected GC phase sequence: {directory}")
             previous = set()
@@ -28,13 +36,30 @@ for trial in range(3):
                 files = set(marker["files"])
                 new = files - previous
                 if not previous <= files or len(new) != 1:
-                    raise ValueError(f"Expected exactly one new trace for {marker['phase']}: {directory}")
+                    raise ValueError(
+                        f"Expected exactly one new trace for {marker['phase']}: {directory}"
+                    )
                 filename = new.pop()
                 match = re.fullmatch(r"bn-gc-(\d+)-(\d+)\.bin", filename)
-                if not match or int(match[2]) != index or (pid is not None and pid != match[1]):
+                if (
+                    not match
+                    or int(match[2]) != index
+                    or (pid is not None and pid != match[1])
+                ):
                     raise ValueError(f"Unexpected trace identity: {filename}")
                 pid = match[1]
                 phases.append({"phase": marker["phase"], "trace": filename})
                 previous = files
-            results.append({"trial": trial, "variant": variant, "mode": mode, "phases": phases})
-output.write_text(json.dumps({"scope": "Explicit GC phase to completed trace filename; not root attribution", "results": results}, indent=2) + "\n")
+            results.append(
+                {"trial": trial, "variant": variant, "mode": mode, "phases": phases}
+            )
+output.write_text(
+    json.dumps(
+        {
+            "scope": "Explicit GC phase to completed trace filename; not root attribution",
+            "results": results,
+        },
+        indent=2,
+    )
+    + "\n"
+)
