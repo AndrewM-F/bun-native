@@ -127,6 +127,23 @@ jobs:
             "$runtime exit $code" | Add-Content (Join-Path $root 'exit-codes.txt')
           }
           Get-Content (Join-Path $root 'exit-codes.txt')
+      - name: Compare a separately held exclusive file handle
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          foreach ($runtime in @('bun', 'node')) {
+            $directory = Join-Path $root "locked-$runtime"
+            New-Item -ItemType Directory $directory | Out-Null
+            $file = Join-Path $directory 'held.txt'
+            [IO.File]::WriteAllText($file, 'held by control')
+            $handle = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            try {
+              & $runtime -e 'const fs=require("node:fs/promises"); fs.rm(process.argv[1],{recursive:true,force:true}).then(()=>console.log(JSON.stringify({ok:true})),e=>console.log(JSON.stringify({ok:false,code:e.code,message:e.message})))' $directory |
+                Out-File -Encoding utf8 (Join-Path $root "locked-$runtime.json")
+              if ($LASTEXITCODE -ne 0) { throw "$runtime control process failed" }
+            } finally {
+              $handle.Dispose()
+            }
+          }
       - name: Retain complete control results
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
