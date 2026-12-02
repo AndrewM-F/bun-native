@@ -250,6 +250,8 @@ def main():
     if unwind and not clear_bounds:
         raise ValueError("Unwind tracing requires clear-bound tracing")
     stack_preload = os.environ.get("BN_COLLECTOR_TRACE_STACK_PRELOAD")
+    if stack_preload and trace_aot:
+        raise ValueError("The stack preload is only qualified for development")
     if normal_edges and not trace_requested:
         raise ValueError("Normal-edge tracing requires collector tracing")
     if scan_slots and not normal_edges:
