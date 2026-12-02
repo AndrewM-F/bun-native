@@ -2057,6 +2057,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Development native paint calibration was invalid' }
           python $driver $hostBinary (Join-Path $root 'bundle/application.js') $env:BASELINE_RUNTIME $env:SOURCE_RUNTIME (Join-Path $root 'development-pairs')
           if ($LASTEXITCODE -ne 0) { throw 'Development native workload was invalid' }
+      - name: Verify operating-system input with the combined runtime
+        if: env.COMBINED_NATIVE == 'true'
+        run: |
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
+          $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+          $env:BUN_NATIVE_HOST = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $env:BUN_NATIVE_HOST_PROFILE = 'release'
+          $package = Join-Path $root 'input-package'
+          & $env:SOURCE_RUNTIME scripts/quality/compile-aot-entries.ts --entry platform-smoke --outdir $package
+          if ($LASTEXITCODE -ne 0) { throw 'Native input AOT compilation failed' }
+          $manifest = Get-Content -Raw (Join-Path $package 'manifest.json') | ConvertFrom-Json
+          if ($manifest.application.inspection.hasCompiledProgram -ne $true -or $manifest.application.runtimeFeatures.jit -ne 'unused' -or $manifest.application.runtimeFeatures.jitRemovedRanges.count -le 0) { throw 'Native input AOT inspection failed' }
+          python scripts/quality/native-platform-smoke.py --output (Join-Path $root 'input-development') --mode development --host-profile release --os-input -- $env:SOURCE_RUNTIME tests/native/platform-smoke.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Development native input failed' }
+          python scripts/quality/native-platform-smoke.py --output (Join-Path $root 'input-aot') --mode aot --host-profile release --os-input -- (Join-Path $package $manifest.application.file)
+          if ($LASTEXITCODE -ne 0) { throw 'AOT native input failed' }
       - name: Compile and inspect JIT-removed AOT applications
         run: |
           if ($env:TRIM_MAIN -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
