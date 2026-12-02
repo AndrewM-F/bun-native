@@ -76,6 +76,7 @@ on:
             'runtime-libuv-poll-clear-trim-main-native',
             'runtime-trim-source-main-native',
             'runtime-trim-isolate-clear-main-native',
+            'runtime-trim-isolate-clear-main-performance',
             'runtime-libuv-native-trim-compare',
             'runtime-coff-lib-preflight',
             'runtime-coff-neutral-preflight',
@@ -1917,16 +1918,17 @@ jobs:
 
   windows-runtime-clear-trim-native:
     name: Compare trimmed AOT with a native Windows host
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-libuv-poll-clear-trim-native", "runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-libuv-poll-clear-trim-native", "runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native", "runtime-trim-isolate-clear-main-performance"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-2022
-    timeout-minutes: 100
+    timeout-minutes: 180
     permissions:
       contents: read
       actions: read
     env:
-      TRIM_MAIN: ${{ contains(fromJSON('["runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native"]'), inputs.retention-diagnostic) }}
-      TRIM_SOURCE: ${{ contains(fromJSON('["runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native"]'), inputs.retention-diagnostic) }}
-      COMBINED_NATIVE: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-main-native' }}
+      TRIM_MAIN: ${{ contains(fromJSON('["runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native", "runtime-trim-isolate-clear-main-performance"]'), inputs.retention-diagnostic) }}
+      TRIM_SOURCE: ${{ contains(fromJSON('["runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native", "runtime-trim-isolate-clear-main-performance"]'), inputs.retention-diagnostic) }}
+      COMBINED_NATIVE: ${{ contains(fromJSON('["runtime-trim-isolate-clear-main-native", "runtime-trim-isolate-clear-main-performance"]'), inputs.retention-diagnostic) }}
+      COMBINED_PERF: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-main-performance' }}
     defaults:
       run:
         shell: pwsh
@@ -2055,10 +2057,11 @@ jobs:
           $driver = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/native-runtime-pairs.py'
           python $driver $hostBinary (Join-Path $root 'bundle/application.js') $env:BASELINE_RUNTIME $env:SOURCE_RUNTIME (Join-Path $root 'development-calibration') --calibration
           if ($LASTEXITCODE -ne 0) { throw 'Development native paint calibration was invalid' }
-          python $driver $hostBinary (Join-Path $root 'bundle/application.js') $env:BASELINE_RUNTIME $env:SOURCE_RUNTIME (Join-Path $root 'development-pairs')
+          $extra = if ($env:COMBINED_PERF -eq 'true') { @('--performance') } else { @() }
+          python $driver $hostBinary (Join-Path $root 'bundle/application.js') $env:BASELINE_RUNTIME $env:SOURCE_RUNTIME (Join-Path $root 'development-pairs') @extra
           if ($LASTEXITCODE -ne 0) { throw 'Development native workload was invalid' }
       - name: Verify operating-system input with the combined runtime
-        if: env.COMBINED_NATIVE == 'true'
+        if: env.COMBINED_NATIVE == 'true' && env.COMBINED_PERF != 'true'
         run: |
           Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
@@ -2097,7 +2100,7 @@ jobs:
           $candidate = Join-Path $root 'candidate-trim-aot.exe'
           python (Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/native-runtime-pairs.py') (Resolve-Path 'target/release/bun-native-host.exe').Path (Join-Path $root 'bundle/application.js') $baseline $candidate (Join-Path $root 'native-calibration') --aot-trimmed-calibration
           if ($LASTEXITCODE -ne 0) { throw 'Native paint calibration was invalid' }
-          $mode = if ($env:TRIM_MAIN -eq 'true') { '--aot-trimmed-extended' } else { '--aot-trimmed' }
+          $mode = if ($env:COMBINED_PERF -eq 'true') { '--aot-trimmed-performance' } elseif ($env:TRIM_MAIN -eq 'true') { '--aot-trimmed-extended' } else { '--aot-trimmed' }
           python (Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/native-runtime-pairs.py') (Resolve-Path 'target/release/bun-native-host.exe').Path (Join-Path $root 'bundle/application.js') $baseline $candidate (Join-Path $root 'native-pairs') $mode
           if ($LASTEXITCODE -ne 0) { throw 'Native workload was invalid' }
       - name: Retain controls and source identities

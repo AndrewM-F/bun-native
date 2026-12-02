@@ -63,6 +63,7 @@ def mode_settings(args):
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed"],
         ["--aot-trimmed-extended"],
+        ["--aot-trimmed-performance"],
         ["--aot-trimmed-calibration"],
     ):
         raise ValueError("Unexpected arguments")
@@ -72,6 +73,7 @@ def mode_settings(args):
         ["--aot-jit-present-extended"],
         ["--aot-trimmed"],
         ["--aot-trimmed-extended"],
+        ["--aot-trimmed-performance"],
         ["--aot-trimmed-calibration"],
     )
     calibration = args in (
@@ -79,7 +81,7 @@ def mode_settings(args):
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed-calibration"],
     )
-    performance = args == ["--performance"]
+    performance = args in (["--performance"], ["--aot-trimmed-performance"])
     mounts = 2 if calibration else 100
     iterations = 1000 if performance or (aot and not calibration) else 20
     return aot, calibration, performance, mounts, iterations
@@ -127,6 +129,7 @@ def main():
         in (
             ["--aot-trimmed"],
             ["--aot-trimmed-extended"],
+            ["--aot-trimmed-performance"],
             ["--aot-trimmed-calibration"],
         )
         else "JIT-present compiled-program diagnostic"
