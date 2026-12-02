@@ -23,7 +23,10 @@ def inspect_collector_traces(
     scan_origins=False,
     clear_bounds=False,
     unwind=False,
+    weak_refs=False,
 ):
+    if weak_refs and not unwind:
+        raise ValueError("WeakRef tracing requires unwind tracing")
     if unwind and not clear_bounds:
         raise ValueError("Unwind tracing requires clear-bound tracing")
     if clear_bounds and not scan_origins:
@@ -42,6 +45,8 @@ def inspect_collector_traces(
     allowed_kinds = expected_kinds | ({6, 7, 8} if scan_origins else set())
     if unwind:
         allowed_kinds |= {11, 13}
+    if weak_refs:
+        allowed_kinds |= {14, 15}
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("Instrumented process emitted no collector traces")
@@ -70,8 +75,15 @@ def inspect_collector_traces(
             while block := stream.read(24 * 4096):
                 if len(block) % 24:
                     raise ValueError("Incomplete collector trace record")
-                for _, target, kind, reserved in struct.iter_unpack("<QQII", block):
-                    if not target or kind not in allowed_kinds or reserved:
+                for source, target, kind, reserved in struct.iter_unpack(
+                    "<QQII", block
+                ):
+                    if (
+                        not target
+                        or kind not in allowed_kinds
+                        or reserved
+                        or (kind in (14, 15) and not source)
+                    ):
                         raise ValueError("Malformed collector trace record")
                     event_kinds.add(kind)
         results.append(
@@ -82,8 +94,10 @@ def inspect_collector_traces(
                 "sha256": digest(path),
             }
         )
-    if not expected_kinds.issubset(event_kinds) or (
-        scan_origins and not event_kinds.intersection({6, 7, 8})
+    if (
+        not expected_kinds.issubset(event_kinds)
+        or (scan_origins and not event_kinds.intersection({6, 7, 8}))
+        or (weak_refs and not event_kinds.intersection({14, 15}))
     ):
         raise ValueError("Collector trace did not exercise all requested paths")
     return results
@@ -247,6 +261,9 @@ def main():
     scan_origins = os.environ.get("BN_COLLECTOR_TRACE_SCAN_ORIGINS") == "1"
     clear_bounds = os.environ.get("BN_COLLECTOR_TRACE_CLEAR_BOUNDS") == "1"
     unwind = os.environ.get("BN_COLLECTOR_TRACE_UNWIND") == "1"
+    weak_refs = os.environ.get("BN_COLLECTOR_TRACE_WEAKREFS") == "1"
+    if weak_refs and not unwind:
+        raise ValueError("WeakRef tracing requires unwind tracing")
     if unwind and not clear_bounds:
         raise ValueError("Unwind tracing requires clear-bound tracing")
     stack_preload = os.environ.get("BN_COLLECTOR_TRACE_STACK_PRELOAD")
@@ -294,6 +311,7 @@ def main():
         "collectorTraceScanOrigins": scan_origins,
         "collectorTraceClearBounds": clear_bounds,
         "collectorTraceUnwind": unwind,
+        "collectorTraceWeakRefs": weak_refs,
         "stackPreloadSha256": digest(Path(stack_preload)) if stack_preload else None,
     }
     (output / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
@@ -312,6 +330,7 @@ def main():
             env.pop("BN_COLLECTOR_TRACE_SCAN_ORIGINS", None)
             env.pop("BN_COLLECTOR_TRACE_CLEAR_BOUNDS", None)
             env.pop("BN_COLLECTOR_TRACE_UNWIND", None)
+            env.pop("BN_COLLECTOR_TRACE_WEAKREFS", None)
             env.pop("BN_COLLECTOR_TRACE_STACK_PRELOAD", None)
             env.pop("BN_COLLECTOR_TRACE_DIR", None)
             trace_directory = output / f"{trial:02}-{mode}-collector-trace"
@@ -381,6 +400,7 @@ def main():
                         scan_origins=scan_origins,
                         clear_bounds=clear_bounds,
                         unwind=unwind,
+                        weak_refs=weak_refs,
                     )
                     if trace_mode
                     else None

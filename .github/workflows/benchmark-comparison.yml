@@ -59,6 +59,8 @@ on:
             'runtime-trim-unwind-compare',
             'runtime-trim-uncleared-unwind-compare',
             'runtime-trim-symbolized-unwind-compare',
+            'runtime-trim-weakref-compare',
+            'runtime-trim-noinline-main-compare',
             'runtime-trim-cleared-main-compare',
             'runtime-trim-cleared-first-observation',
             'runtime-trim-cleared-first-observation-extended',
@@ -1673,15 +1675,17 @@ jobs:
 
   windows-runtime-trim-source-pair:
     name: Compare source-matched trimmed AOT runtimes on Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-noinline-main-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
-      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
-      TRACE_UNCLEARED: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare"]'), inputs.retention-diagnostic) }}
+      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
+      TRACE_UNCLEARED: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare"]'), inputs.retention-diagnostic) }}
       TRACE_SYMBOLS: ${{ inputs.retention-diagnostic == 'runtime-trim-symbolized-unwind-compare' }}
-      TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
+      TRACE_WEAKREFS: ${{ inputs.retention-diagnostic == 'runtime-trim-weakref-compare' }}
+      NOINLINE: ${{ inputs.retention-diagnostic == 'runtime-trim-noinline-main-compare' }}
+      TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-noinline-main-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
       FIRST_OBSERVATION: ${{ contains(fromJSON('["runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
       FIRST_OBSERVATION_EXTENDED: ${{ inputs.retention-diagnostic == 'runtime-trim-cleared-first-observation-extended' }}
-      CONTROL_GC_PHASE_MARKERS: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && '1' || '0' }}
+      CONTROL_GC_PHASE_MARKERS: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && '1' || '0' }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -1698,7 +1702,7 @@ jobs:
         if: env.TRACE_MAIN == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef
+          ref: ${{ inputs.retention-diagnostic == 'runtime-trim-noinline-main-compare' && 'c801653a1dd37d738122b7e99f5af8923efc377f' || 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }}
           path: main-source
           persist-credentials: false
       - uses: ./.github/actions/native-toolchain
@@ -1710,9 +1714,9 @@ jobs:
           RUNTIME_BUILD_RUN: ${{ inputs.runtime-build-run }}
           TRACE_COMPILER_SHA256: ${{ inputs.trace-compiler-sha256 }}
         run: |
-          $expectedRun = if ($env:TRACE_SYMBOLS -eq 'true') { '46877898728' } elseif ($env:TRACE_UNCLEARED -eq 'true') { '46850697574' } elseif ($env:TRACE_TRIM -eq 'true') { '46831679429' } else { '45464029649' }
-          $expectedHead = if ($env:TRACE_SYMBOLS -eq 'true') { 'b27e6f68885db6f5a050ede76788712d2509bef3' } elseif ($env:TRACE_UNCLEARED -eq 'true') { '690c1c6cd2ec4705075e2ea5be09dd8bb06da2e6' } elseif ($env:TRACE_TRIM -eq 'true') { 'b0c14d23bfab1a729f15285e5e490f414756b486' } else { 'a8823e4d739e8efb8fb3efc8f4e4ae6020150d9e' }
-          $artifact = if ($env:TRACE_UNCLEARED -eq 'true') { 'windows-trim-compiled-unwind-uncleared-runtime' } elseif ($env:TRACE_TRIM -eq 'true') { 'windows-trim-compiled-unwind-runtime' } else { 'windows-libuv-poll-clear-trim-runtime' }
+          $expectedRun = if ($env:NOINLINE -eq 'true') { '46890974046' } elseif ($env:TRACE_WEAKREFS -eq 'true') { '46905337371' } elseif ($env:TRACE_SYMBOLS -eq 'true') { '46877898728' } elseif ($env:TRACE_UNCLEARED -eq 'true') { '46850697574' } elseif ($env:TRACE_TRIM -eq 'true') { '46831679429' } else { '45464029649' }
+          $expectedHead = if ($env:NOINLINE -eq 'true') { 'fac56024edf55183b488b46cf391605296045d75' } elseif ($env:TRACE_WEAKREFS -eq 'true') { 'a0241581ea1b8a567e539ca47a8c65e07327c112' } elseif ($env:TRACE_SYMBOLS -eq 'true') { 'b27e6f68885db6f5a050ede76788712d2509bef3' } elseif ($env:TRACE_UNCLEARED -eq 'true') { '690c1c6cd2ec4705075e2ea5be09dd8bb06da2e6' } elseif ($env:TRACE_TRIM -eq 'true') { 'b0c14d23bfab1a729f15285e5e490f414756b486' } else { 'a8823e4d739e8efb8fb3efc8f4e4ae6020150d9e' }
+          $artifact = if ($env:NOINLINE -eq 'true') { 'windows-libuv-noinline-neutral-runtime' } elseif ($env:TRACE_WEAKREFS -eq 'true') { 'windows-trim-weakref-runtime' } elseif ($env:TRACE_UNCLEARED -eq 'true') { 'windows-trim-compiled-unwind-uncleared-runtime' } elseif ($env:TRACE_TRIM -eq 'true') { 'windows-trim-compiled-unwind-runtime' } else { 'windows-libuv-poll-clear-trim-runtime' }
           if ($env:RUNTIME_BUILD_RUN -ne $expectedRun) { throw 'Unexpected native trim build run' }
           $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne $expectedHead -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected native trim build identity' }
@@ -1732,18 +1736,21 @@ jobs:
           $p = Get-Content -Raw $poll[0].FullName | ConvertFrom-Json
           $b = Get-Content -Raw $build[0].FullName | ConvertFrom-Json
           $timer = $b.'webkit/Source/WTF/wtf/bun/RunLoopBun.cpp'
-          $badLibuv = if ($env:TRACE_UNCLEARED -eq 'true') { $p.mode -ne 'unmodified' -or $p.bunLibuvSpecSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' } else { $p.mode -ne 'clear' -or $p.bunLibuvSpecOriginalSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.bunLibuvSpecAdjustedSha256 -ne '4ad31161c606ebec688d669d45c10088cd53269a0547fb0b7651d56dd9af7fc7' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' -or $p.diagnosticPatchSha256 -ne 'e7d664f40ff4fad76475fb9284c7e46ce0e3f25b72517dc52c38f59384cb0c95' }
+          $badLibuv = if ($env:NOINLINE -eq 'true') { $p.mode -ne 'noinline' -or $p.bunLibuvSpecOriginalSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.bunLibuvSpecAdjustedSha256 -ne '379c7a1859166bd415e28f97412b4e5b0fab221bb438e40e8bd5c17b6698cce8' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' -or $p.diagnosticPatchSha256 -ne 'cf5598296da736c817c4321f007c11d76ebe6212442d34d2b124bc02ba4c9a7c' } elseif ($env:TRACE_UNCLEARED -eq 'true') { $p.mode -ne 'unmodified' -or $p.bunLibuvSpecSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' } else { $p.mode -ne 'clear' -or $p.bunLibuvSpecOriginalSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.bunLibuvSpecAdjustedSha256 -ne '4ad31161c606ebec688d669d45c10088cd53269a0547fb0b7651d56dd9af7fc7' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' -or $p.diagnosticPatchSha256 -ne 'e7d664f40ff4fad76475fb9284c7e46ce0e3f25b72517dc52c38f59384cb0c95' }
           if ($badLibuv -or $t.objectsOriginalSha256 -ne 'f911f5a3bd16e7fe0e1c86ec523f651483e342a103abc0f8fbcc2e20b6498619' -or $t.objectsAdjustedSha256 -ne 'e91137101fcd72ff651e1f5bebddfcc77a9f30c9fc7e9c09e92d12bb2067d1c6' -or $t.coffOriginalSha256 -ne '0c3456653c73da79e97ee9b3481ee0e280420ed0ed87960af3768d6af1e50052' -or $t.coffAdjustedSha256 -ne '7e0c4a3ffe0301d84104e841c3d1718ffaaa561524a71d279cce2194dea20ebd' -or $t.originalSha256 -ne '250214955aa10df16dbd06a9858948e8b1fb42e201e70f90af7408a605114826' -or $t.adjustedSha256 -ne '8a6357783e12211117f3bb784a197ce8e1e593ecc3b3a463888a5b6504f083b8' -or $timer.adjustedSha256 -ne 'e081b917bdeaf5ad3facba1b973997ce1e70051d014abd69def12f4ae896610f') { throw 'Native trim source identity mismatch' }
           if ($env:TRACE_TRIM -eq 'true') {
             $traceManifest = Get-Content -Raw $trace[0].FullName | ConvertFrom-Json
             if ($traceManifest.originalSha256[0] -ne '22102e605c012f0134a35c1191f7f4ebb159836fcc8dd078103abcf5de26ff3f' -or $traceManifest.originalSha256[1] -ne '4d8bff93828c52d141a631f2c261a349b0c122b0aab81290262566d339ff901b' -or $traceManifest.originalSha256[2] -ne '691b8688cc95a88ae35832dd9b58b368914ad12c89ea8532977ea33e6226d45e') { throw 'Unexpected collector source identity' }
             if ($traceManifest.compiledSlots -ne $true -or $traceManifest.instrumentedSha256[0] -ne '306fe2d68e661d873f88c076b4b0c41cec2c16ff26fe6fdac4f8f8eecdf8787c' -or $traceManifest.instrumentedSha256[1] -ne 'ab43073e2cff7a684ed44c78656af077db836e1c0927f63b65406d940a7ce9f9' -or $traceManifest.instrumentedSha256[2] -ne '18a447eea74c08c28444e90fb07d00234ee4e4e7ca7f99907c6c9edc2cbdcaa6' -or $traceManifest.conservativeHeaderSha256 -ne '54e6ffb065b6859bda36ce66305da5aefbbc91bdde6ff60aef57c184ea675e16') { throw 'Unexpected collector instrumentation identity' }
-            if (($traceManifest.eventKinds -join ',') -ne '1,2,3,4,5,6,7,8,9,10,11,12,13' -or $traceManifest.headerSha256 -ne '18996262a48ecdffd789761c6283a9bcd2b55b955415f89bd44da041987054db' -or $traceManifest.machineStackSha256 -ne '52bc4c9e4d1fa58730a19b8370cadbedf728e812a444a36f1a2e1cf685021641' -or $traceManifest.unwindHeaderSha256 -ne '9bbc644309488828aec4c12cfde797f9c867b3c6ea75d5aedb4ad29387668bec') { throw 'Unexpected collector trace instrumentation' }
+            $eventKinds = if ($env:TRACE_WEAKREFS -eq 'true') { '1,2,3,4,5,6,7,8,9,10,11,12,13,14,15' } else { '1,2,3,4,5,6,7,8,9,10,11,12,13' }
+            if (($traceManifest.eventKinds -join ',') -ne $eventKinds -or $traceManifest.headerSha256 -ne '18996262a48ecdffd789761c6283a9bcd2b55b955415f89bd44da041987054db' -or $traceManifest.machineStackSha256 -ne '52bc4c9e4d1fa58730a19b8370cadbedf728e812a444a36f1a2e1cf685021641' -or $traceManifest.unwindHeaderSha256 -ne '9bbc644309488828aec4c12cfde797f9c867b3c6ea75d5aedb4ad29387668bec') { throw 'Unexpected collector trace instrumentation' }
+            if ($env:TRACE_WEAKREFS -eq 'true' -and ($traceManifest.weakRefOriginalSha256 -ne '75cf87f1f6986795288992a3e38ce152b658d91ff4d09137504414d031affad2' -or $traceManifest.weakRefInstrumentedSha256 -ne '31c1868d502cfc0ff47ced6b968edcee638d7227080bca11e5d1ea3ec4d33bb2')) { throw 'Unexpected WeakRef trace source' }
             if ($env:TRACE_SYMBOLS -eq 'true' -and $env:TRACE_COMPILER_SHA256 -cne '8ab8449b42a326fd66fed84d710828e8c781c713046443a1248beab77d79fad6') { throw 'Trace compiler does not match the retained PDB' }
             if ($env:TRACE_COMPILER_SHA256 -cnotmatch '^[0-9a-f]{64}$' -or (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash.ToLowerInvariant() -cne $env:TRACE_COMPILER_SHA256) { throw 'Missing or mismatched independently verified trace compiler digest' }
             Get-FileHash -Algorithm SHA256 $binary[0].FullName | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'candidate-compiler-hash.json')
           } else {
-            if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne 'b749edf12943161f0f8253c584f506aae3269bf9338b69321e86d22e60d188e8') { throw 'Unexpected untraced candidate digest' }
+            $expectedCompiler = if ($env:NOINLINE -eq 'true') { '8d82caf91ff3d9d8c75ce6bdc2ff6787acb650d439cbe9b84eb9e76ed0e0fa27' } else { 'b749edf12943161f0f8253c584f506aae3269bf9338b69321e86d22e60d188e8' }
+            if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne $expectedCompiler) { throw 'Unexpected untraced candidate digest' }
           }
           "SOURCE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
       - name: Verify the source-matched trimmed baseline
@@ -1793,7 +1800,8 @@ jobs:
         run: |
           $main = Join-Path $env:GITHUB_WORKSPACE 'main-source'
           $revision = git -C $main rev-parse HEAD
-          if ($LASTEXITCODE -ne 0 -or $revision -ne 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef') { throw 'Unexpected main source revision' }
+          $expectedRevision = if ($env:NOINLINE -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
+          if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
           $sources = @{
             'packages/core/src/application.ts' = 'c4169633cf81c76e0163e7eaef67585cd55781c08ce51c615a3f1beb2a4c9600'
             'packages/core/src/batches.ts' = '60725d766db72490aff5008c87d012d9992a2a1a66254781b67ee9cf72493c61'
@@ -1827,11 +1835,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Peer build failed' }
           $baseline = $env:BASELINE_RUNTIME
           $traceArgs = @(if ($env:FIRST_OBSERVATION -eq 'true') { '--control-kind', 'first-observation' } elseif ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
+          if ($env:TRACE_WEAKREFS -eq 'true') { $traceArgs += '--collector-weakrefs' }
           $pairs = if ($env:FIRST_OBSERVATION_EXTENDED -eq 'true') { 10 } elseif ($env:TRACE_MAIN -eq 'true' -and $env:TRACE_UNCLEARED -ne 'true') { 5 } else { 3 }
           python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs $pairs @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
       - name: Bind trace files to explicit collection phases
-        if: env.TRACE_MAIN == 'true' && env.FIRST_OBSERVATION != 'true'
+        if: env.TRACE_MAIN == 'true' && env.TRACE_TRIM == 'true' && env.FIRST_OBSERVATION != 'true'
         run: |
           Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
@@ -1876,16 +1885,19 @@ jobs:
                 }
                 $env:BN_COLLECTOR_TRACE_DIR = $traceDir
                 $env:BN_TRACE_COVERAGE_MODE = $mode
+                if ($env:TRACE_WEAKREFS -eq 'true') { $env:BN_TRACE_WEAKREF_COVERAGE = '1' }
                 & $runner @runArgs | Set-Content -Encoding utf8 (Join-Path $root "$mode-report.json")
                 if ($LASTEXITCODE -ne 0) { throw "$mode positive target failed" }
-                python benchmarks/retention/collector-coverage.py (Join-Path $root "$mode-report.json") $traceDir (Join-Path $root "$mode-coverage.json") --mode $mode --revision $revision
+                $coverageArgs = @(if ($env:TRACE_WEAKREFS -eq 'true') { '--weak-refs' })
+                python benchmarks/retention/collector-coverage.py (Join-Path $root "$mode-report.json") $traceDir (Join-Path $root "$mode-coverage.json") --mode $mode --revision $revision @coverageArgs
                 if ($LASTEXITCODE -ne 0) { throw "$mode trace validation failed" }
                 $coverage = Get-Content -Raw (Join-Path $root "$mode-coverage.json") | ConvertFrom-Json
                 if (-not $coverage.observed) { throw "$mode positive target was not mentioned by any recorded event" }
+                if ($env:TRACE_WEAKREFS -eq 'true' -and -not $coverage.weakRefObserved) { throw "$mode WeakRef positive target was not recorded" }
               } catch { $failures += "$mode`: $_" }
             }
           } finally {
-            Remove-Item Env:BN_COLLECTOR_TRACE_DIR, Env:BN_TRACE_COVERAGE_MODE -ErrorAction SilentlyContinue
+            Remove-Item Env:BN_COLLECTOR_TRACE_DIR, Env:BN_TRACE_COVERAGE_MODE, Env:BN_TRACE_WEAKREF_COVERAGE -ErrorAction SilentlyContinue
           }
           if ($failures.Count) { throw ($failures -join '; ') }
       - name: Retain inspections and all controls

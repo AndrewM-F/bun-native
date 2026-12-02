@@ -7,6 +7,7 @@ if (mode !== 'development' && mode !== 'aot') throw new Error('Expected an expli
 const pin = { marker: 'collector coverage' }
 const owner = globalThis as typeof globalThis & { __collectorCoveragePin?: typeof pin }
 owner.__collectorCoveragePin = pin
+const weak = process.env['BN_TRACE_WEAKREF_COVERAGE'] === '1' ? new WeakRef(pin) : undefined
 
 function address(value: object) {
   const description = jsc.jscDescribe(value)
@@ -18,6 +19,7 @@ function address(value: object) {
 // Taking the address before collection is deliberate instrumentation. It can
 // itself change liveness and must not be interpreted as a production root.
 const before = address(pin)
+const weakAddress = weak ? address(weak) : undefined
 Bun.gc(true)
 const after = address(pin)
 if (
@@ -27,4 +29,7 @@ if (
 ) {
   throw new Error('Positive target changed or was not retained')
 }
-console.log(JSON.stringify({ mode, revision: Bun.revision, pid: process.pid, before, after }))
+if (weak && weak.deref() !== pin) throw new Error('WeakRef coverage target changed')
+console.log(
+  JSON.stringify({ mode, revision: Bun.revision, pid: process.pid, before, after, weakAddress })
+)

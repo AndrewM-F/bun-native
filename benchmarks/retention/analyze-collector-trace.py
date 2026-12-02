@@ -20,7 +20,10 @@ def trace_paths(
     scan_origins=False,
     clear_bounds=False,
     unwind=False,
+    weak_refs=False,
 ):
+    if weak_refs and not unwind:
+        raise ValueError("WeakRef tracing requires unwind tracing")
     if unwind and not clear_bounds:
         raise ValueError("Unwind tracing requires clear-bound tracing")
     if clear_bounds and not scan_origins:
@@ -51,6 +54,7 @@ def trace_paths(
     frames = set()
     frame_pcs = collections.defaultdict(set)
     frame_images = collections.defaultdict(set)
+    weak_events = []
     kinds = set()
     for source, target, kind, reserved in struct.iter_unpack(
         "<QQII", memoryview(data)[40:]
@@ -59,7 +63,9 @@ def trace_paths(
             not target
             or kind
             not in (
-                {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
+                {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+                if weak_refs
+                else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
                 if unwind
                 else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
                 if clear_bounds
@@ -107,6 +113,12 @@ def trace_paths(
             if not source:
                 raise ValueError("Invalid unwind frame metadata")
             (frame_pcs if kind == 12 else frame_images)[source].add(target)
+        elif kind in (14, 15):
+            if not source:
+                raise ValueError("Missing WeakRef identity")
+            weak_events.append(
+                {"weakRef": hex(source), "target": hex(target), "current": kind == 14}
+            )
     expected = {1, 2, 3, 4, 5} if scan_slots else {1, 2, 3}
     if clear_bounds:
         expected |= {9, 10}
@@ -188,6 +200,7 @@ def trace_paths(
         "file": str(path),
         "epoch": epoch,
         "records": written,
+        "weakRefEvents": weak_events,
         "paths": paths,
         "clearRanges": [[hex(a), hex(b)] for a, b in sorted(clear_ranges)],
         "frameAnchors": [[hex(a), hex(b)] for a, b in sorted(frame_anchors)],
@@ -214,6 +227,7 @@ def main():
     parser.add_argument("--scan-origins", action="store_true")
     parser.add_argument("--clear-bounds", action="store_true")
     parser.add_argument("--unwind", action="store_true")
+    parser.add_argument("--weak-refs", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -224,6 +238,7 @@ def main():
                 scan_origins=args.scan_origins,
                 clear_bounds=args.clear_bounds,
                 unwind=args.unwind,
+                weak_refs=args.weak_refs,
             ),
             indent=2,
         )

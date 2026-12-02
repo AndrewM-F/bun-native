@@ -12,7 +12,7 @@ import struct
 from pathlib import Path
 
 
-def inspect(report, directory, mode, revision):
+def inspect(report, directory, mode, revision, weak_refs=False):
     if (
         report.get("mode") != mode
         or report.get("revision") != revision
@@ -24,6 +24,13 @@ def inspect(report, directory, mode, revision):
     ):
         raise ValueError("Invalid positive-control identity or address")
     address = int(report["before"], 16)
+    weak_address = report.get("weakAddress")
+    if weak_refs and (
+        not isinstance(weak_address, str)
+        or not re.fullmatch(r"0x[1-9a-f][0-9a-f]*", weak_address)
+    ):
+        raise ValueError("Invalid WeakRef positive-control address")
+    weak_identity = int(weak_address, 16) if weak_refs else None
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("No collector trace files")
@@ -55,13 +62,25 @@ def inspect(report, directory, mode, revision):
         for source, target, kind, reserved in struct.iter_unpack(
             "<QQII", memoryview(data)[40:]
         ):
-            if not target or kind not in range(1, 14) or reserved:
+            if (
+                not target
+                or kind not in range(1, 16 if weak_refs else 14)
+                or reserved
+                or (kind in (14, 15) and not source)
+            ):
                 raise ValueError("Malformed collector trace record")
             kinds[kind] += 1
             if source == address:
                 hits[("source", kind)] += 1
             if target == address:
                 hits[("target", kind)] += 1
+            if (
+                weak_refs
+                and source == weak_identity
+                and target == address
+                and kind in (14, 15)
+            ):
+                hits[("weakref-target", kind)] += 1
         results.append(
             {
                 "file": path.name,
@@ -79,6 +98,13 @@ def inspect(report, directory, mode, revision):
         "revision": revision,
         "pid": report["pid"],
         "address": report["before"],
+        "weakRefObserved": any(
+            mention["position"] == "weakref-target" and mention["kind"] in (14, 15)
+            for result in results
+            for mention in result["addressMentions"]
+        )
+        if weak_refs
+        else None,
         "observed": any(
             (mention["position"] == "target" and mention["kind"] in (1, 2, 3, 4))
             or (mention["position"] == "source" and mention["kind"] in (2, 3))
@@ -97,9 +123,14 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--mode", required=True, choices=("development", "aot"))
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--weak-refs", action="store_true")
     args = parser.parse_args()
     result = inspect(
-        json.loads(args.report.read_text()), args.traces, args.mode, args.revision
+        json.loads(args.report.read_text()),
+        args.traces,
+        args.mode,
+        args.revision,
+        args.weak_refs,
     )
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))

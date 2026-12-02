@@ -32,6 +32,43 @@ def write_trace(path, records, attempted=None):
 
 
 class CollectorPathTests(unittest.TestCase):
+    def test_weakref_events_are_not_treated_as_root_edges(self):
+        with tempfile.TemporaryDirectory() as temp:
+            trace = Path(temp) / "trace.bin"
+            write_trace(
+                trace,
+                [
+                    (100, 1, 1, 0),
+                    (1, 2, 3, 0),
+                    (2, 3, 2, 0),
+                    (120, 1, 4, 0),
+                    (100, 200, 5, 0),
+                    (100, 200, 6, 0),
+                    (101, 110, 9, 0),
+                    (110, 118, 10, 0),
+                    (115, 1000, 12, 0),
+                    (1, 42, 14, 0),
+                    (2, 43, 15, 0),
+                ],
+            )
+            options = {
+                "scan_slots": True,
+                "scan_origins": True,
+                "clear_bounds": True,
+                "unwind": True,
+            }
+            with self.assertRaises(ValueError):
+                ANALYZE.trace_paths(trace, [42], **options)
+            result = ANALYZE.trace_paths(trace, [42, 43], weak_refs=True, **options)
+            self.assertEqual(
+                result["weakRefEvents"],
+                [
+                    {"weakRef": "0x1", "target": "0x2a", "current": True},
+                    {"weakRef": "0x2", "target": "0x2b", "current": False},
+                ],
+            )
+            self.assertTrue(all(path["path"] is None for path in result["paths"]))
+
     def test_path_uses_only_recorded_edges(self):
         with tempfile.TemporaryDirectory() as temp:
             trace = Path(temp) / "trace.bin"

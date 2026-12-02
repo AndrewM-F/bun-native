@@ -16,6 +16,37 @@ SPEC.loader.exec_module(CONTROL)
 
 
 class CollectorCoverageTests(unittest.TestCase):
+    def test_weakref_positive_control_requires_the_exact_reference_and_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            report = {
+                "mode": "aot",
+                "revision": "pinned",
+                "pid": 42,
+                "before": "0x123",
+                "after": "0x123",
+                "weakAddress": "0x456",
+            }
+            trace = directory / "bn-gc-42-1.bin"
+            records = [(10, 0x123, 1, 0), (0x456, 0x123, 15, 0)]
+            trace.write_bytes(
+                struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 1, 2, 2)
+                + b"".join(struct.pack("<QQII", *row) for row in records)
+            )
+            self.assertTrue(
+                CONTROL.inspect(report, directory, "aot", "pinned", True)[
+                    "weakRefObserved"
+                ]
+            )
+            report["weakAddress"] = "0x457"
+            self.assertFalse(
+                CONTROL.inspect(report, directory, "aot", "pinned", True)[
+                    "weakRefObserved"
+                ]
+            )
+            with self.assertRaises(ValueError):
+                CONTROL.inspect(report, directory, "aot", "pinned")
+
     def test_mentions_are_reported_without_requiring_a_path(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
