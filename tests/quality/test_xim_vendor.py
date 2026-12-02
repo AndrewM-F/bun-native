@@ -51,11 +51,11 @@ def verify(package):
             or hashlib.sha256(data).hexdigest() != record["sha256"]
         ):
             raise ValueError(f"XIM upstream source changed: {name}")
-        if name == "Cargo.toml":
-            if data.count(BEFORE) != 1 or (package / name).read_bytes() != data.replace(
-                BEFORE, AFTER
-            ):
-                raise ValueError("unexpected XIM dependency adjustment")
+        if name == "Cargo.toml" and (
+            data.count(BEFORE) != 1
+            or (package / name).read_bytes() != data.replace(BEFORE, AFTER)
+        ):
+            raise ValueError("unexpected XIM dependency adjustment")
 
 
 class XimProvenance(unittest.TestCase):
