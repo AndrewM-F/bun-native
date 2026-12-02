@@ -70,7 +70,7 @@ class LinuxInputHistoryTest(unittest.TestCase):
                         "commandStartToPaintObservedMs": 2.0,
                     }
                     for mode in ("development", "aot")
-                    for trial in range(1, 6)
+                    for trial in range(1, 16)
                 ],
             }
             (directory / "comparison.json").write_text(json.dumps(report))
