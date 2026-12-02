@@ -91,7 +91,7 @@ jobs:
           $source = git rev-parse HEAD
           if ($source -ne $env:GITHUB_SHA) { throw 'Unexpected diagnostic source revision' }
           $changed = @(git diff --name-only d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef HEAD)
-          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/drag-drop.ts') }).Count -gt 0) { throw 'Unexpected changes to current-main inputs' }
+          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/drag-drop.ts', 'tests/native/macos-drag-source.m') }).Count -gt 0) { throw 'Unexpected changes to current-main inputs' }
           if ([int]$env:DRAG_PAIRS -lt 1 -or [int]$env:DRAG_PAIRS -gt 20) { throw 'Repetitions must be between 1 and 20' }
           git status --short | Out-File (Join-Path $root 'initial-status.txt')
           $source | Out-File (Join-Path $root 'source.txt')
