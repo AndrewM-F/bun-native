@@ -2416,6 +2416,31 @@ jobs:
             $llvmNm = @('C:\LLVM23\bin\llvm-nm.exe', 'C:\Program Files\LLVM\bin\llvm-nm.exe') | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
             if ($llvmNm) { & $llvmNm --format=posix --defined-only $archives[0].FullName *> (Join-Path $evidence 'runtime-archive-symbols.txt') }
           }
+      - name: Identify the exact collector runtime symbols
+        if: inputs.retention-diagnostic == 'runtime-trim-compiled-unwind-uncleared-build'
+        run: |
+          $directory = Join-Path $env:GITHUB_WORKSPACE 'bun-source/build/release-local'
+          $binary = Join-Path $directory 'bun.exe'
+          $symbols = Join-Path $directory 'bun-profile.pdb'
+          if (!(Test-Path -LiteralPath $binary -PathType Leaf) -or !(Test-Path -LiteralPath $symbols -PathType Leaf)) { throw 'The built runtime or its PDB is missing' }
+          Get-Item $binary, $symbols | Select-Object Name,Length | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'runtime-symbol-sizes.json')
+          Get-FileHash -Algorithm SHA256 $binary, $symbols | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $env:RUNNER_TEMP 'runtime-symbol-hashes.json')
+          $pdbutil = @('C:\LLVM23\bin\llvm-pdbutil.exe', 'C:\Program Files\LLVM\bin\llvm-pdbutil.exe') | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$pdbutil) { throw 'LLVM PDB inspector is unavailable' }
+          & $pdbutil dump -summary $symbols *> (Join-Path $env:RUNNER_TEMP 'runtime-symbol-summary.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime PDB identity could not be inspected' }
+      - name: Retain matching collector runtime symbols
+        if: inputs.retention-diagnostic == 'runtime-trim-compiled-unwind-uncleared-build'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-compiled-unwind-symbols
+          path: |
+            bun-source/build/release-local/bun-profile.pdb
+            ${{ runner.temp }}/runtime-symbol-sizes.json
+            ${{ runner.temp }}/runtime-symbol-hashes.json
+            ${{ runner.temp }}/runtime-symbol-summary.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain built runtime
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
