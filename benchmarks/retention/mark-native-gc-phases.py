@@ -14,7 +14,7 @@ if not spec or not spec.loader:
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 original = source.read_bytes()
-marked = module.phase_marked_workload(original.decode()).encode()
+marked = module.phase_marked_workload(original.decode().replace("\r\n", "\n")).encode()
 source.write_bytes(marked)
 print(
     json.dumps(
