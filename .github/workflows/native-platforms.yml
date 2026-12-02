@@ -35,6 +35,10 @@ on:
         description: Development/AOT pairs for the macOS drag diagnostic (1 to 20)
         type: number
         default: 8
+      drag-baseline-paired:
+        description: Alternate the old and corrected drag sources on the same runner
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,11 +60,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.drag-baseline-paired
+        with:
+          ref: a8a2363842ce256eecc2d1d57d7b5f0249275e16
+          path: drag-baseline
+          sparse-checkout: tests/native/macos-drag-source.m
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - uses: ./.github/actions/native-toolchain
         with:
           release-target: 'true'
           remap-cargo-home: 'true'
       - name: Build instrumented release host and independent drag source
+        env:
+          PAIR_OLD_SOURCE: ${{ inputs.drag-baseline-paired }}
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'macos-drag-callback'
           New-Item -ItemType Directory $root | Out-Null
@@ -93,11 +107,22 @@ jobs:
           Get-FileHash -Algorithm SHA256 -Path @($source, 'tests/native/macos-drag-source.m', 'tests/native/macos-drag-tracking.h', 'tests/native/macos-drag-tracking-test.c', 'benchmarks/diagnostics/instrument-macos-drag.py') |
             ConvertTo-Json | Set-Content (Join-Path $root 'diagnostic-input-hashes.json')
           "BUN_NATIVE_DRAG_SOURCE=$source" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ($env:PAIR_OLD_SOURCE -eq 'true') {
+            $old = 'drag-baseline/tests/native/macos-drag-source.m'
+            if ((Get-FileHash -Algorithm SHA256 $old).Hash.ToLowerInvariant() -cne 'a351b4a8925e60869a0c7aef04f4748be76d46bb859bdf8636d24767e1ce70fd') { throw 'Unexpected baseline drag source' }
+            $oldSource = Join-Path $root 'macos-drag-source-baseline'
+            xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics $old -o $oldSource
+            if ($LASTEXITCODE -ne 0) { throw 'Baseline drag source build failed' }
+            if ((Get-FileHash -Algorithm SHA256 $oldSource).Hash -eq (Get-FileHash -Algorithm SHA256 $source).Hash) { throw 'Drag sources compiled to identical binaries' }
+            Get-FileHash -Algorithm SHA256 $oldSource | ConvertTo-Json | Set-Content (Join-Path $root 'baseline-source-hash.json')
+            "BASELINE_DRAG_SOURCE=$oldSource" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
           bun scripts/quality/compile-aot-entries.ts --entry drag-drop --outdir (Join-Path $root 'package')
           if ($LASTEXITCODE -ne 0) { throw 'AOT compile and inspection failed' }
       - name: Run unchanged drag fixture and unavailable-pasteboard control
         env:
           DRAG_DIAGNOSTIC_PAIRS: ${{ inputs.drag-diagnostic-pairs }}
+          PAIR_OLD_SOURCE: ${{ inputs.drag-baseline-paired }}
         run: |
           $root = $env:DRAG_DIAGNOSTIC_ROOT
           $manifest = Get-Content -Raw (Join-Path $root 'package/manifest.json') | ConvertFrom-Json
@@ -105,19 +130,27 @@ jobs:
           $pairs = [int]$env:DRAG_DIAGNOSTIC_PAIRS
           if ($pairs -lt 1 -or $pairs -gt 20) { throw 'Expected 1 to 20 diagnostic pairs' }
           $cases = @()
-          for ($pair = 1; $pair -le $pairs; $pair++) { $cases += "development-$pair", "aot-$pair" }
+          for ($pair = 1; $pair -le $pairs; $pair++) {
+            if ($env:PAIR_OLD_SOURCE -eq 'true') {
+              $order = if ($pair % 2 -eq 1) { @('baseline', 'candidate') } else { @('candidate', 'baseline') }
+              foreach ($mode in @('development', 'aot')) { foreach ($side in $order) { $cases += "$side-$mode-$pair" } }
+            } else { $cases += "development-$pair", "aot-$pair" }
+          }
           $cases += 'negative'
+          $fixedSource = $env:BUN_NATIVE_DRAG_SOURCE
           foreach ($case in $cases) {
             $evidence = Join-Path $root $case
             New-Item -ItemType Directory $evidence | Out-Null
             $env:BUN_NATIVE_DRAG_DROP_EVIDENCE = $evidence
             $env:BN_DRAG_CALLBACK_TRACE = Join-Path $evidence 'callback-trace.txt'
             $env:BN_DRAG_SOURCE_TRACE = Join-Path $evidence 'source-trace.txt'
-            $env:BUN_NATIVE_DRAG_DROP_MODE = if ($case -like 'aot-*') { 'aot' } else { 'development' }
+            $isAot = $case -match '(^|-)aot-'
+            $env:BUN_NATIVE_DRAG_DROP_MODE = if ($isAot) { 'aot' } else { 'development' }
+            $env:BUN_NATIVE_DRAG_SOURCE = if ($case -like 'baseline-*') { $env:BASELINE_DRAG_SOURCE } else { $fixedSource }
             if ($case -eq 'negative') { $env:BN_DRAG_FORCE_UNAVAILABLE = '1' } else { Remove-Item Env:BN_DRAG_FORCE_UNAVAILABLE -ErrorAction SilentlyContinue }
-            $command = if ($case -like 'aot-*') { Join-Path $root "package/$($manifest.application.file)" } else { (Get-Command bun).Source }
+            $command = if ($isAot) { Join-Path $root "package/$($manifest.application.file)" } else { (Get-Command bun).Source }
             $launch = @{ FilePath = $command; PassThru = $true; RedirectStandardOutput = (Join-Path $evidence 'stdout.log'); RedirectStandardError = (Join-Path $evidence 'stderr.log') }
-            if ($case -notlike 'aot-*') { $launch.ArgumentList = @('tests/native/drag-drop.ts') }
+            if (-not $isAot) { $launch.ArgumentList = @('tests/native/drag-drop.ts') }
             $process = Start-Process @launch
             $null = $process.Handle
             if (-not $process.WaitForExit(180000)) {
@@ -125,7 +158,7 @@ jobs:
               $failures += "$case timed out"
               continue
             }
-            @{ exitCode = $process.ExitCode; mode = $env:BUN_NATIVE_DRAG_DROP_MODE; forcedUnavailable = ($case -eq 'negative') } |
+            @{ exitCode = $process.ExitCode; mode = $env:BUN_NATIVE_DRAG_DROP_MODE; source = $(if ($case -like 'baseline-*') { 'baseline' } else { 'candidate' }); forcedUnavailable = ($case -eq 'negative') } |
               ConvertTo-Json | Set-Content (Join-Path $evidence 'result.json')
             $trace = if (Test-Path $env:BN_DRAG_CALLBACK_TRACE) { Get-Content $env:BN_DRAG_CALLBACK_TRACE } else { @() }
             if ($trace -match '^\d+ \d+ trace_overflow \d+$') { $failures += "$case callback trace overflowed" }
