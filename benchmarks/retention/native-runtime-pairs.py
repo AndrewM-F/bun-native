@@ -150,6 +150,15 @@ def inspect_native_trace(directory):
             raise ValueError("Unexpected native collector trace identity")
         pid = match[1]
         previous = files
+    for entry in traces:
+        match = re.fullmatch(r"bn-gc-(\d+)-(\d+)\.bin", entry["file"])
+        if (
+            not match
+            or int(match[1]) <= 0
+            or match[1] != pid
+            or int(match[2]) != entry["epoch"]
+        ):
+            raise ValueError("Collector filename and trace header do not match")
     all_files = {entry["file"] for entry in traces}
     if not previous <= all_files:
         raise ValueError("Missing native collector phase trace")

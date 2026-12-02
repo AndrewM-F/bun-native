@@ -135,6 +135,13 @@ class NativeRuntimePairsTest(unittest.TestCase):
                 struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 5, 10, 10) + records
             )
             self.assertEqual(len(PAIRS.inspect_native_trace(root)), 5)
+            extra = root / "bn-gc-99-5.bin"
+            extra.write_bytes(
+                struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 6, 10, 10) + records
+            )
+            with self.assertRaises(ValueError):
+                PAIRS.inspect_native_trace(root)
+            extra.unlink()
             markers[-1]["files"] = names[:-1]
             phases.write_text("".join(json.dumps(m) + "\n" for m in markers))
             with self.assertRaises(ValueError):
