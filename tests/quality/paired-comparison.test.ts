@@ -139,7 +139,12 @@ describe('ABBA driver orchestration', () => {
   }
 
   function harness(
-    options: { failBlock?: number; failedReport?: number; failedLaunch?: number } = {}
+    options: {
+      failBlock?: number
+      failedReport?: number
+      failedLaunch?: number
+      failedInput?: number
+    } = {}
   ) {
     const work = mkdtempSync(join(tmpdir(), 'paired-'))
     const output = join(work, 'run')
@@ -161,6 +166,7 @@ describe('ABBA driver orchestration', () => {
             index === options.failedLaunch
               ? [...record.launches, { status: 'failed' }]
               : record.launches,
+          ...(index === options.failedInput ? { inputLaunches: [{ status: 'failed' }] } : {}),
         })
       )
       return index === options.failBlock ? 1 : 0
@@ -214,7 +220,7 @@ describe('ABBA driver orchestration', () => {
     }
   })
 
-  test.each([{ failedReport: 0 }, { failedLaunch: 2 }])(
+  test.each([{ failedReport: 0 }, { failedLaunch: 2 }, { failedInput: 3 }])(
     'rejects a report with failures and continues all four blocks: %p',
     (options) => {
       const { work, output, seen, spawn, commands } = harness(options)
