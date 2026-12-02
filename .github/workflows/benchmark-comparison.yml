@@ -1763,6 +1763,12 @@ jobs:
           $traceArgs = @(if ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
           python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs 3 @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
+      - name: Retain images for failed and pinned AOT traces
+        if: ${{ !cancelled() && env.TRACE_TRIM == 'true' }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+          python benchmarks/retention/retain-trace-binaries.py (Join-Path $root 'pairs') (Join-Path $root 'trace-images')
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to retain verified trace images' }
       - name: Retain inspections and all controls
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
