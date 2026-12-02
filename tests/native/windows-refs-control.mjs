@@ -46,7 +46,16 @@ for (const method of ['async', 'sync']) {
         shape !== 'junction' ||
         (existsSync(join(sentinel, 'preserve.txt')) &&
           readFileSync(join(sentinel, 'preserve.txt'), 'utf8') === 'untouched')
-      results.push({ method, shape, iteration, error, remains: existsSync(target), sentinelIntact })
+      results.push({
+        method,
+        shape,
+        iteration,
+        target,
+        sentinel,
+        error,
+        remains: existsSync(target),
+        sentinelIntact,
+      })
     }
   }
 }

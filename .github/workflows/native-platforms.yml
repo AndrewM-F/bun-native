@@ -187,6 +187,9 @@ jobs:
                 "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
                 $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
                 if ($report.root -ne $dir -or @($report.results).Count -ne 60) { throw "$($case.label) $($runtime.label) did not test the intended directory and workload" }
+                foreach ($result in $report.results) {
+                  if ($result.target -ne (Join-Path $dir "$($result.method)-$($result.shape)-$($result.iteration)") -or $result.sentinel -ne (Join-Path $dir "sentinel-$($result.method)-$($result.iteration)")) { throw "$($case.label) $($runtime.label) used an unexpected target path" }
+                }
                 if ($filesystem -eq 'ReFS' -and $runtime.label -in @('baseline', 'baseline-aot')) {
                   if ($code -eq 0 -or @($report.results | Where-Object { $_.shape -eq 'file' -and $_.error.code -eq 'EFAULT' }).Count -eq 0) { $failures += "$($case.label) baseline did not reproduce the ReFS EFAULT" }
                 }
