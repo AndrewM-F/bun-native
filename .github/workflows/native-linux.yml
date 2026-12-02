@@ -407,6 +407,16 @@ jobs:
               --env 'BUN_NATIVE_EVIDENCE_LOG={evidence}/native-evidence.jsonl' \
               --env 'BUN_NATIVE_EVIDENCE_NONCE={nonce}'
           done
+      - name: Development and AOT Wayland GPU teardown after repeated windows
+        if: matrix.shard == 2
+        timeout-minutes: 3
+        env:
+          BUN_NATIVE_HOST: ${{ github.workspace }}/target/release/bun-native-host
+        run: |
+          bash scripts/quality/native-linux-dev-aot.sh --session wayland \
+            --entry wayland-gpu-teardown --dev 'bun tests/native/wayland-gpu-teardown.ts' \
+            --evidence 'wayland-gpu-teardown-{mode}' --run-log --require wayland-gpu-teardown.json \
+            --env 'BUN_NATIVE_WAYLAND_GPU_EVIDENCE={evidence}' --env 'BUN_NATIVE_WAYLAND_MODE={mode}'
       # Two headless sway outputs of different scale (#299): window migration,
       # output reconfiguration (integer and fractional scale), output identity
       # and hotplug are real compositor operations.
