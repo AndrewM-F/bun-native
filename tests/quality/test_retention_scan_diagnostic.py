@@ -1,11 +1,16 @@
 """Controls must reject invalid or ineffective narrow-scan settings."""
 
+import contextlib
 import importlib.util
+import io
 import json
+import os
 import struct
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 PATH = (
     Path(__file__).resolve().parents[2]
@@ -18,6 +23,68 @@ SPEC.loader.exec_module(CONTROL)
 
 
 class RetentionScanDiagnosticTests(unittest.TestCase):
+    def test_aot_trace_is_required_from_compiled_process(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            peer, module, binary = (root / name for name in ("peer", "module", "aot"))
+            for file in (peer, module, binary):
+                file.write_bytes(b"fixture")
+            seen = []
+
+            def child(command, *, env, **_):
+                mode = command[command.index("--mode") + 1]
+                seen.append((mode, env.get("BN_COLLECTOR_TRACE_DIR")))
+                report = Path(command[command.index("--output") + 1])
+                report.write_text(
+                    json.dumps(
+                        {"status": "passed", "retentionObservation": {}, "cleanup": {}}
+                    )
+                )
+                if mode == "development" or emit_aot:
+                    trace = Path(env["BN_COLLECTOR_TRACE_DIR"]) / "bn-gc-42-1.bin"
+                    trace.write_bytes(
+                        struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 1, 2, 2)
+                        + b"".join(
+                            struct.pack("<QQII", 1, 2, kind, 0) for kind in (1, 2)
+                        )
+                    )
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            for emit_aot in (True, False):
+                output = root / str(emit_aot)
+                args = [
+                    "control",
+                    "react",
+                    str(peer),
+                    str(module),
+                    str(binary),
+                    str(output),
+                    "1",
+                ]
+                environment = {
+                    "CONTROL_EXPECTED_REVISION": "pinned",
+                    "BN_COLLECTOR_TRACE_REQUESTED": "1",
+                    "BN_COLLECTOR_TRACE_AOT": "1",
+                }
+                with (
+                    self.subTest(emit_aot=emit_aot),
+                    patch("sys.argv", args),
+                    patch.dict(os.environ, environment, clear=True),
+                    patch.object(CONTROL.platform, "platform", return_value="test"),
+                    patch.object(CONTROL, "resolve_runtime", return_value=peer),
+                    patch.object(CONTROL, "valid_report", return_value=True),
+                    patch.object(CONTROL.subprocess, "run", side_effect=child),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    if emit_aot:
+                        CONTROL.main()
+                    else:
+                        with self.assertRaises(SystemExit):
+                            CONTROL.main()
+                results = json.loads((output / "results.json").read_text())
+                self.assertEqual([item["valid"] for item in results], [True, emit_aot])
+            self.assertTrue(all(directory for _, directory in seen))
+
     def test_aot_traces_require_explicit_opt_in(self):
         self.assertTrue(CONTROL.should_trace_mode(True, False, "development"))
         self.assertFalse(CONTROL.should_trace_mode(True, False, "aot"))
