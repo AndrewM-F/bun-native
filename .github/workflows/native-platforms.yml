@@ -210,6 +210,36 @@ jobs:
           }
           if ('ReFS' -notin $filesystems -or 'NTFS' -notin $filesystems) { $failures += 'Both ReFS and NTFS control volumes are required' }
           if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Reproduce the original project cleanup failure on ReFS
+        if: inputs.windows-refs-partial == false
+        run: |
+          $roots = @($env:REFS_TEST_ROOT, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE 'AppData/Local/Temp')) | Where-Object { $_ }
+          $refsRoot = $roots | Where-Object { (Get-Volume -DriveLetter ([IO.Path]::GetPathRoot($_).Substring(0, 1))).FileSystem -eq 'ReFS' } | Select-Object -First 1
+          if (-not $refsRoot) { throw 'A ReFS test root is required' }
+          $project = Join-Path $refsRoot ("bun-native-project-" + [guid]::NewGuid())
+          $archive = Join-Path $env:REFS_CONTROL 'project.tar'
+          New-Item -ItemType Directory $project | Out-Null
+          try {
+            git archive --format=tar --output=$archive HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot archive the checked-out source' }
+            tar -xf $archive -C $project
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the source onto ReFS' }
+            Push-Location $project
+            try {
+              & $env:CANDIDATE_BUN install --frozen-lockfile *> (Join-Path $env:REFS_CONTROL 'project-install.log')
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot install the locked project dependencies' }
+              foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN})) {
+                $log = Join-Path $env:REFS_CONTROL "project-$($runtime.label).log"
+                & $runtime.exe test tests/quality/docs-commands.test.ts *> $log
+                $code = $LASTEXITCODE
+                if ($runtime.label -eq 'baseline' -and ($code -eq 0 -or -not (Select-String -Quiet -Path $log -Pattern 'EFAULT'))) { throw 'The original project test did not reproduce EFAULT' }
+                if ($runtime.label -eq 'candidate' -and $code -ne 0) { throw 'The original project test failed with the candidate runtime' }
+              }
+            } finally { Pop-Location }
+          } finally {
+            node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $project
+            if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $project)) { throw 'Owned project cleanup failed' }
+          }
       - name: Check locked-file failure semantics
         run: |
           $root = Join-Path $env:REFS_CONTROL 'locked'
@@ -246,6 +276,7 @@ jobs:
             ${{ runner.temp }}/refs-candidate-control/
             !${{ runner.temp }}/refs-candidate-control/**/bun.exe
             !${{ runner.temp }}/refs-candidate-control/*-control.exe
+            !${{ runner.temp }}/refs-candidate-control/project.tar
           if-no-files-found: warn
           retention-days: 30
   windows-rm-control:
