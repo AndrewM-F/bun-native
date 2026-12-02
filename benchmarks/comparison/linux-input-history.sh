@@ -25,7 +25,7 @@ for item in base:0 suspect:1 suspect:2 base:3; do
     cd "$source" || exit 1
     bun benchmarks/comparison/run.ts \
       --host "$hosts/$variant" --host-profile release \
-      --output "$output/block-$index" --adapters core --trials 3 --input-trials 5
+      --output "$output/block-$index" --adapters core --trials 3 --input-trials 15
   ) > "$output/block-$index.stdout" 2> "$output/block-$index.stderr"
   status=$?
   printf '%s\n' "$status" > "$output/block-$index.exit"

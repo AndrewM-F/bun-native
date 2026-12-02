@@ -86,8 +86,8 @@ def check(root):
                 raise ValueError(f"block {index} has incorrect {mode} trial identities")
             samples = [item for item in input_launches if item["mode"] == mode]
             if (
-                len(samples) != 5
-                or {item["trial"] for item in samples} != set(range(1, 6))
+                len(samples) != 15
+                or {item["trial"] for item in samples} != set(range(1, 16))
                 or any(
                     item["status"] != "passed"
                     or not isinstance(
@@ -101,7 +101,7 @@ def check(root):
                 raise ValueError(f"block {index} has incomplete {mode} input")
             summary[mode] = [item["commandStartToPaintObservedMs"] for item in samples]
         if (
-            len(input_launches) != 10
+            len(input_launches) != 30
             or len(report["launches"]) != 8
             or any(
                 item["adapter"] != "core"
