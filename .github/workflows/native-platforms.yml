@@ -144,6 +144,43 @@ jobs:
               $handle.Dispose()
             }
           }
+      - name: Isolate the failing filesystem primitive
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          @'
+          import * as fs from 'node:fs';
+          import * as fsp from 'node:fs/promises';
+          import { join, relative } from 'node:path';
+          const root = process.argv[2];
+          const observations = [];
+          const methods = {
+            'rm-dir': p => fs.rmSync(p, { recursive: true, force: true }),
+            'rm-dir-relative': p => fs.rmSync(relative(process.cwd(), p), { recursive: true, force: true }),
+            'rmdir-sync': p => fs.rmdirSync(p),
+            'rmdir-async': p => fsp.rmdir(p),
+            'unlink-dir': p => fs.unlinkSync(p),
+            'read-dir': p => fs.readdirSync(p),
+            'lstat-dir': p => fs.lstatSync(p),
+            'rm-file': p => fs.rmSync(join(p, 'file'), { recursive: true, force: true }),
+            'unlink-file': p => fs.unlinkSync(join(p, 'file')),
+          };
+          for (const [method, operation] of Object.entries(methods)) {
+            for (let i = 0; i < 5; i++) {
+              const target = join(root, `${method}-${i}`);
+              fs.mkdirSync(target);
+              if (method.endsWith('-file')) fs.writeFileSync(join(target, 'file'), 'control');
+              try { await operation(target); observations.push({method, i, ok:true}); }
+              catch (e) { observations.push({method, i, ok:false, code:e.code, syscall:e.syscall, message:e.message}); }
+            }
+          }
+          console.log(JSON.stringify(observations, null, 2));
+          '@ | Set-Content -Encoding utf8 (Join-Path $root 'primitives.mjs')
+          foreach ($runtime in @('bun', 'node')) {
+            $case = Join-Path $root "primitives-$runtime"
+            New-Item -ItemType Directory $case | Out-Null
+            & $runtime (Join-Path $root 'primitives.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "primitives-$runtime.json")
+            if ($LASTEXITCODE -ne 0) { throw "$runtime primitive control failed" }
+          }
       - name: Compare workspace removals alongside actual CLI fixture cleanup
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
