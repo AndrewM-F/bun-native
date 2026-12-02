@@ -7,6 +7,11 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 output = Path(sys.argv[2])
+if len(sys.argv) not in (3, 4):
+    raise ValueError("Expected pairs directory, output and optional pair count")
+count = int(sys.argv[3]) if len(sys.argv) == 4 else 3
+if not 1 <= count <= 20:
+    raise ValueError("Pair count must be between 1 and 20")
 labels = [
     "mounted view after 20 warmup updates",
     "view disposed; timing arrays retained",
@@ -14,7 +19,7 @@ labels = [
     "all views disposed; collection after a core queue fence and timer turn; timing/WeakRef instrumentation retained",
 ]
 results = []
-for trial in range(3):
+for trial in range(count):
     for variant in ("baseline", "clear", "pin"):
         for mode in ("development", "aot"):
             directory = (

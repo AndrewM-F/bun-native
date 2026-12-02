@@ -21,7 +21,7 @@ class GcPhaseIdentityTests(unittest.TestCase):
     def test_requires_one_ordered_trace_per_phase(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "pairs"
-            for trial in range(3):
+            for trial in range(5):
                 for variant in ("baseline", "clear", "pin"):
                     for mode in ("development", "aot"):
                         directory = (
@@ -45,6 +45,18 @@ class GcPhaseIdentityTests(unittest.TestCase):
             command = [sys.executable, str(SCRIPT), str(root), str(output)]
             subprocess.run(command, check=True, capture_output=True)
             self.assertEqual(len(json.loads(output.read_text())["results"]), 18)
+            subprocess.run([*command, "5"], check=True, capture_output=True)
+            self.assertEqual(len(json.loads(output.read_text())["results"]), 30)
+            extra = (
+                root / "04-candidate/00-baseline/00-aot-collector-trace/phases.jsonl"
+            )
+            extra.unlink()
+            self.assertNotEqual(
+                subprocess.run(
+                    [*command, "5"], check=False, capture_output=True
+                ).returncode,
+                0,
+            )
             marker = (
                 root / "00-candidate/00-baseline/00-aot-collector-trace/phases.jsonl"
             )
@@ -52,7 +64,7 @@ class GcPhaseIdentityTests(unittest.TestCase):
             lines[2] = lines[1]
             marker.write_text("\n".join(lines))
             self.assertNotEqual(
-                subprocess.run(command, capture_output=True).returncode, 0
+                subprocess.run(command, check=False, capture_output=True).returncode, 0
             )
 
 

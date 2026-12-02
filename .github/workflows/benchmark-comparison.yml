@@ -56,6 +56,7 @@ on:
             'runtime-trim-compiled-unwind-uncleared-build',
             'runtime-trim-unwind-compare',
             'runtime-trim-uncleared-unwind-compare',
+            'runtime-trim-cleared-main-compare',
             'runtime-trim-baseline-build',
             'runtime-refs-fallback-build',
             'runtime-refs-readonly-build',
@@ -1667,11 +1668,12 @@ jobs:
 
   windows-runtime-trim-source-pair:
     name: Compare source-matched trimmed AOT runtimes on Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
-      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare"]'), inputs.retention-diagnostic) }}
+      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) }}
       TRACE_UNCLEARED: ${{ inputs.retention-diagnostic == 'runtime-trim-uncleared-unwind-compare' }}
-      CONTROL_GC_PHASE_MARKERS: ${{ inputs.retention-diagnostic == 'runtime-trim-uncleared-unwind-compare' && '1' || '0' }}
+      TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) }}
+      CONTROL_GC_PHASE_MARKERS: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && '1' || '0' }}
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -1684,8 +1686,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Checkout the exact main fixture for the uncleared control
-        if: env.TRACE_UNCLEARED == 'true'
+      - name: Checkout the exact main fixture for the traced control
+        if: env.TRACE_MAIN == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef
@@ -1778,7 +1780,7 @@ jobs:
           Get-FileHash -Algorithm SHA256 $binary[0].FullName | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'baseline-compiler-hash.json')
           "BASELINE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
       - name: Prepare exact main source and diagnostic tools
-        if: env.TRACE_UNCLEARED == 'true'
+        if: env.TRACE_MAIN == 'true'
         run: |
           $main = Join-Path $env:GITHUB_WORKSPACE 'main-source'
           $revision = git -C $main rev-parse HEAD
@@ -1810,20 +1812,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Tracked main inputs changed during setup' }
       - name: Compare inspected development and AOT controls
         run: |
-          if ($env:TRACE_UNCLEARED -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
+          if ($env:TRACE_MAIN -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
           bun build tests/core/protocol-peer.ts --compile --outfile (Join-Path $root 'peer.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Peer build failed' }
           $baseline = $env:BASELINE_RUNTIME
           $traceArgs = @(if ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
-          python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs 3 @traceArgs
+          $pairs = if ($env:TRACE_MAIN -eq 'true' -and $env:TRACE_UNCLEARED -ne 'true') { 5 } else { 3 }
+          python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs $pairs @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
       - name: Bind trace files to explicit collection phases
-        if: env.TRACE_UNCLEARED == 'true'
+        if: env.TRACE_MAIN == 'true'
         run: |
           Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
-          python benchmarks/retention/verify-gc-phases.py (Join-Path $root 'pairs') (Join-Path $root 'gc-phases.json')
+          $pairs = if ($env:TRACE_UNCLEARED -eq 'true') { 3 } else { 5 }
+          python benchmarks/retention/verify-gc-phases.py (Join-Path $root 'pairs') (Join-Path $root 'gc-phases.json') $pairs
           if ($LASTEXITCODE -ne 0) { throw 'Collector phase identity was not verified' }
       - name: Retain images for failed and pinned AOT traces
         if: ${{ !cancelled() && env.TRACE_TRIM == 'true' }}
@@ -1834,7 +1838,7 @@ jobs:
       - name: Check an explicit pre-collection trace target
         if: ${{ !cancelled() && env.TRACE_TRIM == 'true' }}
         run: |
-          if ($env:TRACE_UNCLEARED -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
+          if ($env:TRACE_MAIN -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
           if (-not $env:SOURCE_RUNTIME) { throw 'Verified trace runtime is unavailable' }
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison/coverage'
           New-Item -ItemType Directory -Path $root | Out-Null
