@@ -69,6 +69,7 @@ def main():
     parser.add_argument("--aot-reference", type=Path)
     parser.add_argument("--aot-jit-present", action="store_true")
     parser.add_argument("--collector-trace", action="store_true")
+    parser.add_argument("--collector-aot", action="store_true")
     parser.add_argument("--collector-normal-edges", action="store_true")
     parser.add_argument("--collector-scan-slots", action="store_true")
     parser.add_argument("--collector-scan-origins", action="store_true")
@@ -82,8 +83,16 @@ def main():
         raise ValueError(
             "JIT-present AOT diagnostics require two untraced source runtimes"
         )
-    if args.collector_trace and not args.development_controls_only:
+    if args.collector_aot and (
+        not args.collector_trace or args.development_controls_only
+    ):
+        raise ValueError("AOT tracing requires traced development and AOT controls")
+    if args.collector_trace and not (
+        args.development_controls_only or args.collector_aot
+    ):
         raise ValueError("Collector tracing is limited to the development runtime")
+    if args.collector_aot and args.collector_stack_limits:
+        raise ValueError("The stack preload is only qualified for development")
     if args.collector_normal_edges and not args.collector_trace:
         raise ValueError("Normal-edge tracing requires collector tracing")
     if args.collector_scan_slots and not args.collector_normal_edges:
@@ -135,6 +144,7 @@ def main():
         else None,
         "aotExpectedJit": "present" if args.aot_jit_present else "unused",
         "collectorTrace": args.collector_trace,
+        "collectorAot": args.collector_aot,
         "collectorNormalEdges": args.collector_normal_edges,
         "collectorScanSlots": args.collector_scan_slots,
         "collectorScanOrigins": args.collector_scan_origins,
@@ -167,6 +177,7 @@ def main():
             )
             env.pop("BN_COLLECTOR_TRACE_DIR", None)
             env.pop("BN_COLLECTOR_TRACE_REQUESTED", None)
+            env.pop("BN_COLLECTOR_TRACE_AOT", None)
             env.pop("BN_COLLECTOR_TRACE_NORMAL_EDGES", None)
             env.pop("BN_COLLECTOR_TRACE_SCAN_SLOTS", None)
             env.pop("BN_COLLECTOR_TRACE_SCAN_ORIGINS", None)
@@ -175,6 +186,8 @@ def main():
             env.pop("BN_COLLECTOR_TRACE_STACK_PRELOAD", None)
             if args.collector_trace and variant == "candidate":
                 env["BN_COLLECTOR_TRACE_REQUESTED"] = "1"
+                if args.collector_aot:
+                    env["BN_COLLECTOR_TRACE_AOT"] = "1"
                 if args.collector_normal_edges:
                     env["BN_COLLECTOR_TRACE_NORMAL_EDGES"] = "1"
                 if args.collector_scan_slots:

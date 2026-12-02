@@ -44,7 +44,7 @@ def inspect_collector_traces(
         allowed_kinds |= {11, 13}
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
-        raise ValueError("Instrumented development process emitted no collector traces")
+        raise ValueError("Instrumented process emitted no collector traces")
     results = []
     event_kinds = set()
     for path in files:
@@ -219,6 +219,10 @@ def valid_report(raw, adapter, mode, trial, revision, exit_code):
     )
 
 
+def should_trace_mode(requested, trace_aot, mode):
+    return requested and (mode == "development" or (trace_aot and mode == "aot"))
+
+
 def main():
     adapter = sys.argv[1]
     if adapter not in ("core", "solid", "react"):
@@ -235,6 +239,9 @@ def main():
     narrow_scan = narrow_scan_setting(os.environ)
     require_narrow_dump = os.environ.get("BUN_NATIVE_DIAG_NARROW_DUMP") == "1"
     trace_requested = os.environ.get("BN_COLLECTOR_TRACE_REQUESTED") == "1"
+    trace_aot = os.environ.get("BN_COLLECTOR_TRACE_AOT") == "1"
+    if trace_aot and not trace_requested:
+        raise ValueError("AOT tracing requires collector tracing")
     normal_edges = os.environ.get("BN_COLLECTOR_TRACE_NORMAL_EDGES") == "1"
     scan_slots = os.environ.get("BN_COLLECTOR_TRACE_SCAN_SLOTS") == "1"
     scan_origins = os.environ.get("BN_COLLECTOR_TRACE_SCAN_ORIGINS") == "1"
@@ -279,6 +286,7 @@ def main():
         "narrowReferenceScanEnv": narrow_scan,
         "requireNarrowOptionDump": require_narrow_dump,
         "collectorTraceRequested": trace_requested,
+        "collectorTraceAot": trace_aot,
         "collectorTraceNormalEdges": normal_edges,
         "collectorTraceScanSlots": scan_slots,
         "collectorTraceScanOrigins": scan_origins,
@@ -296,6 +304,7 @@ def main():
             env = os.environ.copy()
             env.pop("BUN_NATIVE_DIAG_NARROW_DUMP", None)
             env.pop("BN_COLLECTOR_TRACE_REQUESTED", None)
+            env.pop("BN_COLLECTOR_TRACE_AOT", None)
             env.pop("BN_COLLECTOR_TRACE_NORMAL_EDGES", None)
             env.pop("BN_COLLECTOR_TRACE_SCAN_SLOTS", None)
             env.pop("BN_COLLECTOR_TRACE_SCAN_ORIGINS", None)
@@ -304,10 +313,11 @@ def main():
             env.pop("BN_COLLECTOR_TRACE_STACK_PRELOAD", None)
             env.pop("BN_COLLECTOR_TRACE_DIR", None)
             trace_directory = output / f"{trial:02}-{mode}-collector-trace"
-            if trace_requested and mode == "development":
+            trace_mode = should_trace_mode(trace_requested, trace_aot, mode)
+            if trace_mode:
                 trace_directory.mkdir(exist_ok=False)
                 env["BN_COLLECTOR_TRACE_DIR"] = str(trace_directory.resolve())
-                if stack_preload:
+                if stack_preload and mode == "development":
                     env["BUN_OPTIONS"] = f"--preload={stack_preload}"
             if require_narrow_dump:
                 env["BUN_JSC_dumpOptions"] = "3"
@@ -370,7 +380,7 @@ def main():
                         clear_bounds=clear_bounds,
                         unwind=unwind,
                     )
-                    if trace_requested and mode == "development"
+                    if trace_mode
                     else None
                 )
                 stack_limits = (

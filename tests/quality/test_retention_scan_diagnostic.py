@@ -18,6 +18,12 @@ SPEC.loader.exec_module(CONTROL)
 
 
 class RetentionScanDiagnosticTests(unittest.TestCase):
+    def test_aot_traces_require_explicit_opt_in(self):
+        self.assertTrue(CONTROL.should_trace_mode(True, False, "development"))
+        self.assertFalse(CONTROL.should_trace_mode(True, False, "aot"))
+        self.assertTrue(CONTROL.should_trace_mode(True, True, "aot"))
+        self.assertFalse(CONTROL.should_trace_mode(False, True, "aot"))
+
     def test_stack_limits_are_bound_to_trace_process(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

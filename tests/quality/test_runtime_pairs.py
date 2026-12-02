@@ -3,6 +3,7 @@
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -14,6 +15,22 @@ SPEC.loader.exec_module(PAIRS)
 
 
 class RuntimePairsTests(unittest.TestCase):
+    def test_aot_trace_requires_tracing_and_disallows_development_preload(self):
+        for options in (
+            ["--collector-aot"],
+            ["--collector-aot", "--collector-trace", "--development-controls-only"],
+            ["--collector-aot", "--collector-trace", "--collector-stack-limits"],
+        ):
+            with (
+                self.subTest(options=options),
+                patch(
+                    "sys.argv",
+                    ["runtime-pairs", "peer", "baseline", "candidate", "out", *options],
+                ),
+                self.assertRaises(ValueError),
+            ):
+                PAIRS.main()
+
     def test_aot_reference_override_is_explicit_and_not_inherited(self):
         inherited = {
             "CONTROL_AOT_REFERENCE_COMPILER": "unexpected",
