@@ -123,7 +123,7 @@ wayland-protocols-wlr = { version = "0.3.9", features = ["client"], optional = t
 
 # X11
 as-raw-xcb-connection = { version = "1", optional = true }
-x11rb = { version = "0.13.1", features = [
+x11rb = { version = "0.14", features = [
   "allow-unsafe-code",
   "xkb",
   "randr",
