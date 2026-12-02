@@ -6,6 +6,7 @@
     ".github/",
     ".vscode/"
   ],
+  "patches": {},
   "files": {
     ".gitignore": {
       "bytes": 27,
