@@ -131,6 +131,10 @@ class NativeRuntimePairsTest(unittest.TestCase):
             phases = root / "phases.jsonl"
             phases.write_text("".join(json.dumps(m) + "\n" for m in markers))
             self.assertEqual(len(PAIRS.inspect_native_trace(root)), 4)
+            (root / "bn-gc-99-5.bin").write_bytes(
+                struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 5, 10, 10) + records
+            )
+            self.assertEqual(len(PAIRS.inspect_native_trace(root)), 5)
             markers[-1]["files"] = names[:-1]
             phases.write_text("".join(json.dumps(m) + "\n" for m in markers))
             with self.assertRaises(ValueError):

@@ -150,8 +150,17 @@ def inspect_native_trace(directory):
             raise ValueError("Unexpected native collector trace identity")
         pid = match[1]
         previous = files
-    if previous != {entry["file"] for entry in traces}:
-        raise ValueError("Unbound native collector traces")
+    all_files = {entry["file"] for entry in traces}
+    if not previous <= all_files:
+        raise ValueError("Missing native collector phase trace")
+    extra_epochs = []
+    for name in all_files - previous:
+        match = re.fullmatch(r"bn-gc-(\d+)-(\d+)\.bin", name)
+        if not match or match[1] != pid:
+            raise ValueError("Unexpected post-checkpoint trace identity")
+        extra_epochs.append(int(match[2]))
+    if sorted(extra_epochs) != list(range(5, 5 + len(extra_epochs))):
+        raise ValueError("Nonconsecutive post-checkpoint traces")
     return traces
 
 
