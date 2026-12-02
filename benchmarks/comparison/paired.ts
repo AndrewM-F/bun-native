@@ -256,6 +256,13 @@ export function runPaired(options: PairedOptions): {
         launchesOf(parsed, file).every((launch) => launch['status'] === 'passed'),
         `${file} contains a failed launch`
       )
+      if ('inputLaunches' in parsed) {
+        assert(
+          Array.isArray(parsed.inputLaunches) &&
+            parsed.inputLaunches.every((launch: Launch) => launch.status === 'passed'),
+          `${file} contains an invalid or failed input launch`
+        )
+      }
       const blockSamples =
         system === 'bun-native' ? bunNativeSamples(parsed, file) : electrobunSamples(parsed, file)
       const blockMetrics =
