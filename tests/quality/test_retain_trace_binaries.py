@@ -31,6 +31,55 @@ class RetainTraceBinariesTests(unittest.TestCase):
             MODULE.retain(root / "pairs", root / "images")
             manifest = json.loads((root / "images/manifest.json").read_text())
             self.assertEqual(manifest[0]["reason"], "incomplete")
+            self.assertEqual(manifest[0]["hashStatus"], "matched compile record")
+
+    def test_incomplete_image_without_compile_hash_is_explicitly_unverified(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            trial = root / "pairs/00-candidate"
+            trial.mkdir(parents=True)
+            (trial / "baseline-aot.exe").write_bytes(b"partial image")
+            MODULE.retain(root / "pairs", root / "images")
+            manifest = json.loads((root / "images/manifest.json").read_text())
+            self.assertEqual(manifest[0]["reason"], "incomplete")
+            self.assertEqual(
+                manifest[0]["hashStatus"], "no compile record; image may be incomplete"
+            )
+
+    def test_incomplete_pin_does_not_replace_a_verified_positive_control(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for trial in range(2):
+                directory = root / f"pairs/{trial:02}-candidate"
+                directory.mkdir(parents=True)
+                image = f"pin-{trial}".encode()
+                (directory / "pin-aot.exe").write_bytes(image)
+                if trial:
+                    (directory / "pin-binary-sha256.txt").write_text(
+                        hashlib.sha256(image).hexdigest()
+                    )
+                    (directory / "results.json").write_text(
+                        json.dumps(
+                            [
+                                {
+                                    "variant": "pin",
+                                    "valid": True,
+                                    "records": [
+                                        {
+                                            "mode": "aot",
+                                            "valid": True,
+                                            "status": "failed",
+                                        }
+                                    ],
+                                }
+                            ]
+                        )
+                    )
+            MODULE.retain(root / "pairs", root / "images")
+            manifest = json.loads((root / "images/manifest.json").read_text())
+            self.assertEqual(
+                [item["reason"] for item in manifest], ["incomplete", "positive pin"]
+            )
 
     def test_retains_failed_image_and_one_positive_control(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -84,6 +133,28 @@ class RetainTraceBinariesTests(unittest.TestCase):
             (trial / "pin-aot.exe").write_bytes(b"changed")
             (trial / "pin-binary-sha256.txt").write_text("wrong")
             with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                MODULE.retain(root / "pairs", root / "images")
+
+    def test_completed_control_requires_compile_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            trial = root / "pairs/00-candidate"
+            trial.mkdir(parents=True)
+            (trial / "pin-aot.exe").write_bytes(b"image")
+            (trial / "results.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "variant": "pin",
+                            "valid": True,
+                            "records": [
+                                {"mode": "aot", "valid": True, "status": "failed"}
+                            ],
+                        }
+                    ]
+                )
+            )
+            with self.assertRaisesRegex(ValueError, "Missing compiled image hash"):
                 MODULE.retain(root / "pairs", root / "images")
 
 

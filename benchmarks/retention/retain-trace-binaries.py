@@ -32,13 +32,19 @@ def retain(pairs, destination):
             keep_pin = variant == "pin" and not pinned
             if not (incomplete or (variant != "pin" and failed) or keep_pin):
                 continue
-            if variant == "pin":
-                pinned = True
             with binary.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            expected = (trial / f"{variant}-binary-sha256.txt").read_text().strip()
-            if digest != expected:
-                raise ValueError(f"Compiled image hash mismatch: {binary}")
+            hash_file = trial / f"{variant}-binary-sha256.txt"
+            if hash_file.exists():
+                if digest != hash_file.read_text().strip():
+                    raise ValueError(f"Compiled image hash mismatch: {binary}")
+                hash_status = "matched compile record"
+            elif incomplete:
+                hash_status = "no compile record; image may be incomplete"
+            else:
+                raise ValueError(f"Missing compiled image hash: {binary}")
+            if variant == "pin" and not incomplete:
+                pinned = True
             target = destination / f"{digest}.bin"
             if not target.exists():
                 shutil.copyfile(binary, target)
@@ -47,6 +53,7 @@ def retain(pairs, destination):
                     "trial": trial.name,
                     "variant": variant,
                     "sha256": digest,
+                    "hashStatus": hash_status,
                     "reason": "incomplete"
                     if incomplete
                     else "positive pin"
