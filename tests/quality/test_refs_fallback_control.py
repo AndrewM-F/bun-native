@@ -23,6 +23,17 @@ class RefsFallbackControlTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 CONTROL.transform(invalid)
 
+    def test_readonly_recovery_requires_one_legacy_boundary(self):
+        original = b"before\n" + CONTROL.BEFORE + b"\n" + CONTROL.LOG_MARKER
+        adjusted = CONTROL.transform(original, readonly=True)
+        self.assertIn(b"ReOpenFile(tmp_handle", adjusted)
+        self.assertIn(b"GetFileInformationByHandle(attributes_handle", adjusted)
+        self.assertIn(b"FILE_ATTRIBUTE_READONLY", adjusted)
+        self.assertEqual(adjusted.count(CONTROL.LOG_MARKER), 1)
+        for invalid in (CONTROL.BEFORE, original + CONTROL.LOG_MARKER):
+            with self.assertRaises(ValueError):
+                CONTROL.transform(invalid, readonly=True)
+
 
 if __name__ == "__main__":
     unittest.main()

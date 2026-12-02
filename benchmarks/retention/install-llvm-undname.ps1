@@ -16,4 +16,7 @@ $sample = '??_E_Facet_base@std@@UEAAPEAXI@Z' | & (Join-Path $Destination 'llvm-u
 if ($LASTEXITCODE -ne 0 -or ($sample -join "`n") -notmatch 'vector deleting dtor') { throw 'LLVM demangler execution check failed' }
 Get-FileHash -Algorithm SHA256 (Join-Path $Destination 'llvm-undname.exe') | Format-List
 Remove-Item -LiteralPath $archive -Force
-Remove-Item -LiteralPath $extract -Recurse -Force
+# Node's Windows removal handles ReFS disposition fallback; PowerShell's
+# recursive removal can leave this extracted directory nonempty on that volume.
+node -e 'require("node:fs").rmSync(process.argv[1], { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })' $extract
+if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $extract)) { throw 'LLVM extraction cleanup failed' }
