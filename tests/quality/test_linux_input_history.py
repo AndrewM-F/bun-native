@@ -1,0 +1,136 @@
+import hashlib
+import importlib.util
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location(
+    "linux_input_history", ROOT / "benchmarks/comparison/linux-input-history-check.py"
+)
+HISTORY = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(HISTORY)
+
+
+class LinuxInputHistoryTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        for index, commit in enumerate(HISTORY.COMMITS):
+            directory = self.root / f"block-{index}"
+            (directory / "core").mkdir(parents=True)
+            artifact = directory / "core/application"
+            artifact.write_bytes(b"compiled application")
+            paint = {
+                "renderer": {"nonce": str(index), "gpu": {"device": "software"}},
+                "paint": {"nodes": [{"id": 1}]},
+            }
+            report = {
+                "status": "passed",
+                "source": {"commit": commit, "dirty": False},
+                "toolchain": {
+                    "bunRevision": "b1007f1177fd402fae67387b8548cae5ae9b5707"
+                },
+                "target": {"os": "linux", "cpuModels": ["test"]},
+                "nativeHost": {"sha256": commit},
+                "launches": [{"status": "passed"}],
+                "builds": {
+                    "core": {
+                        "aot": {
+                            "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                            "inspection": {"hasCompiledProgram": True},
+                            "runtimeFeatures": {"jit": "unused"},
+                        }
+                    }
+                },
+                "calibrations": [{"initial": paint, "final": paint}] * 2,
+                "inputLaunches": [
+                    {
+                        "mode": mode,
+                        "status": "passed",
+                        "commandStartToPaintObservedMs": 2.0,
+                    }
+                    for mode in ("development", "aot")
+                    for _ in range(5)
+                ],
+            }
+            (directory / "comparison.json").write_text(json.dumps(report))
+            (self.root / f"block-{index}.exit").write_text("0\n")
+
+    def mutate(self, index, change):
+        path = self.root / f"block-{index}/comparison.json"
+        report = json.loads(path.read_text())
+        change(report)
+        path.write_text(json.dumps(report))
+
+    def test_accepts_only_complete_matched_blocks(self):
+        result = HISTORY.check(self.root)
+        self.assertEqual(len(result["blocks"]), 4)
+        self.assertEqual(result["block_medians_ms"][0]["aot"], 2.0)
+
+    def test_failed_input_and_wrong_paint_are_rejected(self):
+        self.mutate(
+            1, lambda report: report["inputLaunches"][0].update(status="failed")
+        )
+        with self.assertRaisesRegex(ValueError, "incomplete"):
+            HISTORY.check(self.root)
+        self.mutate(
+            1, lambda report: report["inputLaunches"][0].update(status="passed")
+        )
+        self.mutate(
+            1,
+            lambda report: report["calibrations"][0]["initial"]["paint"].update(
+                nodes=[]
+            ),
+        )
+        with self.assertRaisesRegex(ValueError, "same tree"):
+            HISTORY.check(self.root)
+
+    def test_changed_aot_and_failed_child_are_rejected(self):
+        (self.root / "block-2/core/application").write_bytes(b"different")
+        with self.assertRaisesRegex(ValueError, "JIT-unused AOT"):
+            HISTORY.check(self.root)
+        (self.root / "block-0.exit").write_text("1\n")
+        with self.assertRaisesRegex(ValueError, "exited unsuccessfully"):
+            HISTORY.check(self.root)
+
+    def test_driver_attempts_all_blocks_after_failure(self):
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        bun = bindir / "bun"
+        bun.write_text('#!/usr/bin/env bash\n[[ "$PWD" != */suspect ]]\n')
+        bun.chmod(0o755)
+        base = self.root / "base"
+        suspect = self.root / "suspect"
+        base.mkdir()
+        suspect.mkdir()
+        output = self.root / "observation"
+        result = subprocess.run(
+            [
+                "bash",
+                str(ROOT / "benchmarks/comparison/linux-input-history.sh"),
+                str(base),
+                str(suspect),
+                str(self.root / "hosts"),
+                str(output),
+            ],
+            env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"},
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(
+            (output / "order.txt").read_text(), "0 base\n1 suspect\n2 suspect\n3 base\n"
+        )
+        self.assertEqual(
+            [(output / f"block-{i}.exit").read_text().strip() for i in range(4)],
+            ["0", "1", "1", "0"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
