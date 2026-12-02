@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <sys/proc_info.h>
 #include <unistd.h>
+#include "macos-drag-tracking.h"
 
 static const CGFloat SourceLeft = 16;
 static const CGFloat SourceTop = 160;
@@ -272,15 +273,16 @@ static NSInteger track_to(CGPoint point, NSInteger after) {
 
 /// One jump, then a still update, so the destination sees one position only.
 /// Returns how often the session needed the position reposted.
-static NSInteger drag_to(CGPoint point, NSMutableDictionary *diagnostic) {
+static NSInteger drag_to(CGPoint point, NSMutableDictionary *diagnostic, NSInteger sessionStart) {
     CGPoint was;
     NSInteger before = session_moves(&was);
     if (diagnostic) {
         diagnostic[@"movesBeforeTarget"] = @(before);
         diagnostic[@"pointBeforeTarget"] = @[@(was.x), @(was.y)];
     }
-    // A session already tracked at this position need not see a new move.
-    if (before > 0 && fabs(was.x - point.x) <= 2 && fabs(was.y - point.y) <= 2) before--;
+    // A position from this session can already be current. A position left
+    // by the previous session cannot prove that the new drag has moved.
+    before = drag_move_floor(before, sessionStart, was.x, was.y, point.x, point.y);
     post_mouse(kCGEventLeftMouseDragged, point);
     pause_ms(40);
     post_mouse(kCGEventLeftMouseDragged, point);
@@ -365,14 +367,15 @@ static NSDictionary *command(NSString *line) {
             fail(@"AppKit did not deliver the source mouse-down or begin a dragging session");
         }
         dragging = YES;
+        NSInteger sessionStart = session_moves(NULL);
         NSMutableDictionary *diagnostic = getenv("BN_DRAG_SOURCE_TRACE") ? [NSMutableDictionary dictionary] : nil;
-        if (diagnostic) diagnostic[@"sessionStartMoves"] = @(session_moves(NULL));
+        if (diagnostic) diagnostic[@"sessionStartMoves"] = @(sessionStart);
         // Leave the source by a few points so AppKit tracks a drag.
         for (int step = 1; step <= 3; step++) {
             post_mouse(kCGEventLeftMouseDragged, CGPointMake(start.x + 4 * step, start.y));
             pause_ms(20);
         }
-        NSInteger reposts = drag_to(point, diagnostic);
+        NSInteger reposts = drag_to(point, diagnostic, sessionStart);
         NSMutableDictionary *reply = [@{@"entered": @YES, @"legacyFilenames": @(legacyFilenames),
             @"screenPoint": @[@(point.x), @(point.y)], @"sessionMoves": @(session_moves(NULL)),
             @"reposts": @(reposts)} mutableCopy];
@@ -386,7 +389,7 @@ static NSDictionary *command(NSString *line) {
     if ([verb isEqualToString:@"move"]) {
         CGPoint point = target_point(rest);
         if (!dragging) fail(@"No drag is active");
-        NSInteger reposts = drag_to(point, nil);
+        NSInteger reposts = drag_to(point, nil, 0);
         return @{@"moved": @YES, @"reposts": @(reposts)};
     }
     if ([verb isEqualToString:@"drop"]) {
@@ -408,7 +411,7 @@ static NSDictionary *command(NSString *line) {
             // The session did not see Escape: return to the source, which is
             // not a destination, and release there. The target sees a leave.
             method = @"returned to the source after an unanswered Escape";
-            drag_to(start, nil);
+            drag_to(start, nil, 0);
             post_mouse(kCGEventLeftMouseUp, start);
             result = wait_ended(Wait);
             if (!result) fail(@"The dragging session did not end after returning to the source");

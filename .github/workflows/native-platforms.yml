@@ -84,9 +84,13 @@ jobs:
           "BUN_NATIVE_HOST=$env:BUN_NATIVE_HOST" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Get-FileHash -Algorithm SHA256 $env:BUN_NATIVE_HOST | ConvertTo-Json | Set-Content (Join-Path $root 'host-hash.json')
           $source = Join-Path $root 'macos-drag-source'
+          xcrun clang -Wall -Wextra -Werror tests/native/macos-drag-tracking-test.c -o (Join-Path $root 'tracking-test')
+          if ($LASTEXITCODE -ne 0) { throw 'Drag tracking control did not compile' }
+          & (Join-Path $root 'tracking-test')
+          if ($LASTEXITCODE -ne 0) { throw 'Drag tracking control failed' }
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-source.m -o $source
           if ($LASTEXITCODE -ne 0) { throw 'Independent drag source build failed' }
-          Get-FileHash -Algorithm SHA256 -Path @($source, 'tests/native/macos-drag-source.m', 'benchmarks/diagnostics/instrument-macos-drag.py') |
+          Get-FileHash -Algorithm SHA256 -Path @($source, 'tests/native/macos-drag-source.m', 'tests/native/macos-drag-tracking.h', 'tests/native/macos-drag-tracking-test.c', 'benchmarks/diagnostics/instrument-macos-drag.py') |
             ConvertTo-Json | Set-Content (Join-Path $root 'diagnostic-input-hashes.json')
           "BUN_NATIVE_DRAG_SOURCE=$source" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           bun scripts/quality/compile-aot-entries.ts --entry drag-drop --outdir (Join-Path $root 'package')
@@ -1253,6 +1257,11 @@ jobs:
         if: ${{ matrix.shard == 2 && (!cancelled() && steps.native-build.outcome == 'success') }}
         run: |
           if ($IsMacOS) {
+            $trackingTest = Join-Path $env:NATIVE_EVIDENCE 'macos-drag-tracking-test'
+            xcrun clang -Wall -Wextra -Werror tests/native/macos-drag-tracking-test.c -o $trackingTest
+            if ($LASTEXITCODE -ne 0) { throw 'The drag tracking control did not compile' }
+            & $trackingTest
+            if ($LASTEXITCODE -ne 0) { throw 'The drag tracking control failed' }
             $dragSource = Join-Path $env:NATIVE_EVIDENCE 'macos-drag-source'
             xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics `
               tests/native/macos-drag-source.m -o $dragSource
