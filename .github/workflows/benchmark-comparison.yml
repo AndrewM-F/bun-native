@@ -75,6 +75,7 @@ on:
             'runtime-libuv-poll-clear-trim-native',
             'runtime-libuv-poll-clear-trim-main-native',
             'runtime-trim-source-main-native',
+            'runtime-trim-isolate-clear-main-native',
             'runtime-libuv-native-trim-compare',
             'runtime-coff-lib-preflight',
             'runtime-coff-neutral-preflight',
@@ -1916,15 +1917,16 @@ jobs:
 
   windows-runtime-clear-trim-native:
     name: Compare trimmed AOT with a native Windows host
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-libuv-poll-clear-trim-native", "runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-libuv-poll-clear-trim-native", "runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-2022
     timeout-minutes: 100
     permissions:
       contents: read
       actions: read
     env:
-      TRIM_MAIN: ${{ contains(fromJSON('["runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native"]'), inputs.retention-diagnostic) }}
-      TRIM_SOURCE: ${{ inputs.retention-diagnostic == 'runtime-trim-source-main-native' }}
+      TRIM_MAIN: ${{ contains(fromJSON('["runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native"]'), inputs.retention-diagnostic) }}
+      TRIM_SOURCE: ${{ contains(fromJSON('["runtime-trim-source-main-native", "runtime-trim-isolate-clear-main-native"]'), inputs.retention-diagnostic) }}
+      COMBINED_NATIVE: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-main-native' }}
     defaults:
       run:
         shell: pwsh
@@ -1933,10 +1935,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Checkout exact main source for the main-only control
-        if: contains(fromJSON('["runtime-libuv-poll-clear-trim-main-native", "runtime-trim-source-main-native"]'), inputs.retention-diagnostic)
+        if: env.TRIM_MAIN == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef
+          ref: ${{ env.COMBINED_NATIVE == 'true' && 'c801653a1dd37d738122b7e99f5af8923efc377f' || 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }}
           path: main-source
           persist-credentials: false
       - uses: ./.github/actions/native-toolchain
@@ -1952,6 +1954,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUNTIME_BUILD_RUN: ${{ inputs.runtime-build-run }}
         run: |
+          if ($env:COMBINED_NATIVE -eq 'true') {
+            if ($env:RUNTIME_BUILD_RUN -ne '46908801391') { throw 'Unexpected combined poll build run' }
+            $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne 'cb846ad29999300eccc64359b314c61be593d824' -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected combined poll build identity' }
+            $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+            New-Item -ItemType Directory $root | Out-Null
+            $run | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'build-run.json')
+            gh run download $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --name windows-libuv-isolate-clear-runtime --dir (Join-Path $root 'runtime')
+            if ($LASTEXITCODE -ne 0) { throw 'Combined poll artifact download failed' }
+            $binary = @(Get-ChildItem (Join-Path $root 'runtime') -Filter bun.exe -File -Recurse)
+            $poll = @(Get-ChildItem (Join-Path $root 'runtime') -Filter libuv-poll-adjustments.json -File -Recurse)
+            if ($binary.Count -ne 1 -or $poll.Count -ne 1) { throw 'Missing combined poll binary or receipt' }
+            $p = Get-Content -Raw $poll[0].FullName | ConvertFrom-Json
+            if ($p.mode -ne 'isolate-clear' -or $p.bunLibuvSpecOriginalSha256 -ne '41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0' -or $p.bunLibuvSpecAdjustedSha256 -ne '027d4970713d57861d3112c5a77433120901fc414ad0138413980ffd41fd3198' -or $p.libuvCommit -ne '8023581113b276e7c1aee3f82da57ca0893faab1' -or $p.libuvCoreOriginalSha256 -ne 'cc4b8b7637f90322bb3e3e9b7c88a4ca03841eed8f99e0f4681a29caec1437be' -or $p.diagnosticPatchSha256 -ne '9a63b2d50eb36062d1ddda10f8c028da552853bf481bb8b29b79fc465dd40b35') { throw 'Unexpected combined poll source receipt' }
+            if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne '81ff175420592527143f624bd4a995c212163049bdbea4c61a8f89424d3365d1') { throw 'Unexpected combined poll compiler digest' }
+            "SOURCE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
+            return
+          }
           if ($env:RUNTIME_BUILD_RUN -ne '45464029649') { throw 'Unexpected native trim build run' }
           $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne 'a8823e4d739e8efb8fb3efc8f4e4ae6020150d9e' -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected native trim build identity' }
@@ -1973,7 +1993,7 @@ jobs:
           if ((Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne 'b749edf12943161f0f8253c584f506aae3269bf9338b69321e86d22e60d188e8') { throw 'Unexpected trimmed compiler digest' }
           "SOURCE_RUNTIME=$($binary[0].FullName)" >> $env:GITHUB_ENV
       - name: Verify the source-matched trimmed baseline
-        if: inputs.retention-diagnostic == 'runtime-trim-source-main-native'
+        if: env.TRIM_SOURCE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -2004,7 +2024,8 @@ jobs:
           if ($env:TRIM_MAIN -eq 'true') {
             Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
             $revision = git rev-parse HEAD
-            if ($LASTEXITCODE -ne 0 -or $revision -ne 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef') { throw 'Unexpected main source revision' }
+            $expectedRevision = if ($env:COMBINED_NATIVE -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
+            if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
             $sources = @{
               'packages/core/src/application.ts' = 'c4169633cf81c76e0163e7eaef67585cd55781c08ce51c615a3f1beb2a4c9600'
               'packages/core/src/batches.ts' = '60725d766db72490aff5008c87d012d9992a2a1a66254781b67ee9cf72493c61'
@@ -2025,6 +2046,17 @@ jobs:
           $env:CONTROL_OUT = Join-Path $root 'bundle'
           bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
           if ($LASTEXITCODE -ne 0) { throw 'React module bundle failed' }
+      - name: Compare development native paint and retention
+        if: env.COMBINED_NATIVE == 'true'
+        run: |
+          Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
+          $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/native-runtime-pairs.py'
+          python $driver $hostBinary (Join-Path $root 'bundle/application.js') $env:BASELINE_RUNTIME $env:SOURCE_RUNTIME (Join-Path $root 'development-calibration') --calibration
+          if ($LASTEXITCODE -ne 0) { throw 'Development native paint calibration was invalid' }
+          python $driver $hostBinary (Join-Path $root 'bundle/application.js') $env:BASELINE_RUNTIME $env:SOURCE_RUNTIME (Join-Path $root 'development-pairs')
+          if ($LASTEXITCODE -ne 0) { throw 'Development native workload was invalid' }
       - name: Compile and inspect JIT-removed AOT applications
         run: |
           if ($env:TRIM_MAIN -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
@@ -2056,7 +2088,7 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.retention-diagnostic == 'runtime-trim-source-main-native' && 'windows-trim-source-main-native' || 'windows-poll-clear-trim-native' }}
+          name: ${{ env.COMBINED_NATIVE == 'true' && 'windows-isolate-clear-main-native' || inputs.retention-diagnostic == 'runtime-trim-source-main-native' && 'windows-trim-source-main-native' || 'windows-poll-clear-trim-native' }}
           path: |
             ${{ runner.temp }}/native-trim-comparison/
             !${{ runner.temp }}/native-trim-comparison/**/*.exe
