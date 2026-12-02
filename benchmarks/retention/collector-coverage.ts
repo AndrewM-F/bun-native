@@ -1,0 +1,30 @@
+/** Diagnostic positive target. It intentionally perturbs liveness and is not a benchmark. */
+import * as jsc from 'bun:jsc'
+
+const mode = process.env['BN_TRACE_COVERAGE_MODE']
+if (mode !== 'development' && mode !== 'aot') throw new Error('Expected an explicit execution mode')
+
+const pin = { marker: 'collector coverage' }
+const owner = globalThis as typeof globalThis & { __collectorCoveragePin?: typeof pin }
+owner.__collectorCoveragePin = pin
+
+function address(value: object) {
+  const description = jsc.jscDescribe(value)
+  const match = /: (0x[0-9a-f]+)/i.exec(description)
+  if (!match?.[1]) throw new Error('JSC did not report a cell address')
+  return `0x${BigInt(match[1]).toString(16)}`
+}
+
+// Taking the address before collection is deliberate instrumentation. It can
+// itself change liveness and must not be interpreted as a production root.
+const before = address(pin)
+Bun.gc(true)
+const after = address(pin)
+if (
+  owner.__collectorCoveragePin !== pin ||
+  before !== after ||
+  pin.marker !== 'collector coverage'
+) {
+  throw new Error('Positive target changed or was not retained')
+}
+console.log(JSON.stringify({ mode, revision: Bun.revision, pid: process.pid, before, after }))

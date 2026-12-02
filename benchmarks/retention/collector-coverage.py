@@ -1,0 +1,109 @@
+"""Report whether bounded trace records mention an explicitly held JSC cell.
+
+This intentionally instrumented control is not a benchmark. A match is not a
+root attribution; absence does not prove the cell was unmarked or unowned.
+"""
+
+import argparse
+import collections
+import json
+import re
+import struct
+from pathlib import Path
+
+
+def inspect(report, directory, mode, revision):
+    if (
+        report.get("mode") != mode
+        or report.get("revision") != revision
+        or type(report.get("pid")) is not int
+        or report["pid"] <= 0
+        or not isinstance(report.get("before"), str)
+        or not re.fullmatch(r"0x[1-9a-f][0-9a-f]*", report["before"])
+        or report.get("after") != report["before"]
+    ):
+        raise ValueError("Invalid positive-control identity or address")
+    address = int(report["before"], 16)
+    files = sorted(directory.glob("bn-gc-*.bin"))
+    if not files:
+        raise ValueError("No collector trace files")
+    epochs = set()
+    results = []
+    for path in files:
+        match = re.fullmatch(r"bn-gc-(\d+)-(\d+)\.bin", path.name)
+        if not match or int(match[1]) != report["pid"]:
+            raise ValueError("Trace does not belong to the positive-control process")
+        data = path.read_bytes()
+        if len(data) < 40:
+            raise ValueError("Truncated collector trace")
+        magic, version, stride, epoch, attempted, written = struct.unpack_from(
+            "<8sIIQQQ", data
+        )
+        if (
+            (magic, version, stride) != (b"BNGCTRC1", 1, 24)
+            or epoch != int(match[2])
+            or not epoch
+            or epoch in epochs
+            or not written
+            or attempted != written
+            or len(data) != 40 + 24 * written
+        ):
+            raise ValueError("Invalid, duplicate or overflowed collector trace")
+        epochs.add(epoch)
+        hits = collections.Counter()
+        kinds = collections.Counter()
+        for source, target, kind, reserved in struct.iter_unpack(
+            "<QQII", memoryview(data)[40:]
+        ):
+            if not target or kind not in range(1, 14) or reserved:
+                raise ValueError("Malformed collector trace record")
+            kinds[kind] += 1
+            if source == address:
+                hits[("source", kind)] += 1
+            if target == address:
+                hits[("target", kind)] += 1
+        results.append(
+            {
+                "file": path.name,
+                "epoch": epoch,
+                "records": written,
+                "kinds": dict(sorted(kinds.items())),
+                "addressMentions": [
+                    {"position": position, "kind": kind, "count": count}
+                    for (position, kind), count in sorted(hits.items())
+                ],
+            }
+        )
+    return {
+        "mode": mode,
+        "revision": revision,
+        "pid": report["pid"],
+        "address": report["before"],
+        "observed": any(
+            (mention["position"] == "target" and mention["kind"] in (1, 2, 3, 4))
+            or (mention["position"] == "source" and mention["kind"] in (2, 3))
+            for result in results
+            for mention in result["addressMentions"]
+        ),
+        "scope": "Positive target address before collection; a cell mention is not root attribution and absence is not proof of no marking.",
+        "epochs": results,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("report", type=Path)
+    parser.add_argument("traces", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--mode", required=True, choices=("development", "aot"))
+    parser.add_argument("--revision", required=True)
+    args = parser.parse_args()
+    result = inspect(
+        json.loads(args.report.read_text()), args.traces, args.mode, args.revision
+    )
+    args.output.write_text(json.dumps(result, indent=2) + "\n")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()
