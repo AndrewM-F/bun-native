@@ -180,16 +180,17 @@ jobs:
               "$($case.label) drive $drive filesystem $filesystem" | Add-Content (Join-Path $env:REFS_CONTROL 'case-volumes.txt')
               foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='baseline-aot'; exe=$env:BASELINE_AOT}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='candidate-aot'; exe=$env:CANDIDATE_AOT}, @{label='node'; exe='node'})) {
                 $dir = Join-Path $caseRoot $runtime.label
-                $runtimeArgs = if ($runtime.label -like '*-aot') { @($dir) } else { @('tests/native/windows-refs-control.mjs', $dir) }
+                $env:BN_REFS_ROOT = $dir
+                $runtimeArgs = if ($runtime.label -like '*-aot') { @() } else { @('tests/native/windows-refs-control.mjs') }
                 & $runtime.exe @runtimeArgs | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json")
                 $code = $LASTEXITCODE
                 "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
+                $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
+                if ($report.root -ne $dir -or @($report.results).Count -ne 60) { throw "$($case.label) $($runtime.label) did not test the intended directory and workload" }
                 if ($filesystem -eq 'ReFS' -and $runtime.label -in @('baseline', 'baseline-aot')) {
-                  $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
                   if ($code -eq 0 -or @($report.results | Where-Object { $_.shape -eq 'file' -and $_.error.code -eq 'EFAULT' }).Count -eq 0) { $failures += "$($case.label) baseline did not reproduce the ReFS EFAULT" }
                 }
                 if ($env:PARTIAL_CONTROL -eq 'true' -and $filesystem -eq 'ReFS' -and $runtime.label -in @('candidate', 'candidate-aot')) {
-                  $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
                   $readonly = @($report.results | Where-Object { $_.shape -eq 'readonly' })
                   $other = @($report.results | Where-Object { $_.shape -ne 'readonly' })
                   if ($code -ne 1 -or $readonly.Count -ne 10 -or $other.Count -ne 50 -or @($readonly | Where-Object { -not $_.error -or -not $_.remains -or -not $_.sentinelIntact }).Count -ne 0 -or @($other | Where-Object { $_.error -or $_.remains -or -not $_.sentinelIntact }).Count -ne 0) { $failures += "$($case.label) $($runtime.label) did not match the qualified partial-fallback expectation" }

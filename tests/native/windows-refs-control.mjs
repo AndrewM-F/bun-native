@@ -9,10 +9,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
-const root = process.argv[2]
-if (!root) throw new Error('Expected a private control directory')
+const root = process.env.BN_REFS_ROOT
+if (!root || !isAbsolute(root)) throw new Error('Expected an absolute private control directory')
 mkdirSync(root, { recursive: true })
 const results = []
 for (const method of ['async', 'sync']) {
@@ -51,7 +51,11 @@ for (const method of ['async', 'sync']) {
   }
 }
 console.log(
-  JSON.stringify({ bun: process.versions.bun ?? null, node: process.version, results }, null, 2)
+  JSON.stringify(
+    { bun: process.versions.bun ?? null, node: process.version, root, results },
+    null,
+    2
+  )
 )
 if (results.some((result) => result.error || result.remains || !result.sentinelIntact))
   process.exitCode = 1
