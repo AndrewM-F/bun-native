@@ -181,8 +181,12 @@ jobs:
               foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='baseline-aot'; exe=$env:BASELINE_AOT}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='candidate-aot'; exe=$env:CANDIDATE_AOT}, @{label='node'; exe='node'})) {
                 $dir = Join-Path $caseRoot $runtime.label
                 $env:BN_REFS_ROOT = $dir
-                $runtimeArgs = if ($runtime.label -like '*-aot') { @() } else { @('tests/native/windows-refs-control.mjs') }
-                & $runtime.exe @runtimeArgs | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json")
+                $output = Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json"
+                if ($runtime.label -like '*-aot') {
+                  & $runtime.exe | Out-File -Encoding utf8 $output
+                } else {
+                  & $runtime.exe 'tests/native/windows-refs-control.mjs' | Out-File -Encoding utf8 $output
+                }
                 $code = $LASTEXITCODE
                 "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
                 $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
