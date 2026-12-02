@@ -226,6 +226,10 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the source onto ReFS' }
             Push-Location $project
             try {
+              $privateTemp = Join-Path $project '.refs-tmp'
+              New-Item -ItemType Directory $privateTemp | Out-Null
+              $previousTemp = $env:TEMP; $previousTmp = $env:TMP; $previousTmpdir = $env:TMPDIR
+              $env:TEMP = $privateTemp; $env:TMP = $privateTemp; $env:TMPDIR = $privateTemp
               & $env:CANDIDATE_BUN install --frozen-lockfile *> (Join-Path $env:REFS_CONTROL 'project-install.log')
               if ($LASTEXITCODE -ne 0) { throw 'Cannot install the locked project dependencies' }
               foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN})) {
@@ -235,7 +239,12 @@ jobs:
                 if ($runtime.label -eq 'baseline' -and ($code -eq 0 -or -not (Select-String -Quiet -Path $log -Pattern 'EFAULT'))) { throw 'The original project test did not reproduce EFAULT' }
                 if ($runtime.label -eq 'candidate' -and $code -ne 0) { throw 'The original project test failed with the candidate runtime' }
               }
-            } finally { Pop-Location }
+              & $env:CANDIDATE_BUN test tests/tooling/installer.test.ts tests/tooling/installer-image.test.ts *> (Join-Path $env:REFS_CONTROL 'project-installers.log')
+              if ($LASTEXITCODE -ne 0) { throw 'Installer tests failed on ReFS with the candidate runtime' }
+            } finally {
+              $env:TEMP = $previousTemp; $env:TMP = $previousTmp; $env:TMPDIR = $previousTmpdir
+              Pop-Location
+            }
           } finally {
             node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $project
             if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $project)) { throw 'Owned project cleanup failed' }
