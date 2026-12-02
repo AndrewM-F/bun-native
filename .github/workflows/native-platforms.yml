@@ -119,6 +119,11 @@ jobs:
           if (-not $adjustment) { throw 'Candidate adjustment receipt is missing' }
           $receipt = Get-Content -Raw $adjustment.FullName | ConvertFrom-Json
           if (-not $receipt.readonlyRecovery -or $receipt.originalSha256 -ne 'd7bc3f9eabd1d61eb1cff46e07ae8340712c2381d11820c5a0984b4c251a22d4') { throw 'Unexpected candidate source adjustment' }
+          foreach ($name in @('runtime-build-adjustments.json', 'native-trim-adjustments.json')) {
+            $baseline = @(Get-ChildItem (Join-Path $root 'baseline') -Filter $name -File -Recurse)
+            $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter $name -File -Recurse)
+            if ($baseline.Count -ne 1 -or $candidate.Count -ne 1 -or (Get-FileHash $baseline[0].FullName).Hash -ne (Get-FileHash $candidate[0].FullName).Hash) { throw "Mismatched source-build receipt: $name" }
+          }
       - name: Compile and inspect the candidate AOT control
         run: |
           $output = Join-Path $env:REFS_CONTROL 'refs-control.exe'
@@ -154,7 +159,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-refs-candidate-control
-          path: ${{ runner.temp }}/refs-candidate-control/
+          path: |
+            ${{ runner.temp }}/refs-candidate-control/
+            !${{ runner.temp }}/refs-candidate-control/**/bun.exe
+            !${{ runner.temp }}/refs-candidate-control/refs-control.exe
           if-no-files-found: warn
           retention-days: 30
   windows-rm-control:
