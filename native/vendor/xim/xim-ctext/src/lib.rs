@@ -124,11 +124,12 @@ pub fn compound_text_to_utf8(bytes: &[u8]) -> Result<String, DecodeError> {
 
     let mut result = String::new();
 
-    for (index, chunk) in split.into_iter().enumerate() {
+    for chunk in split {
         let mut iter = chunk.iter();
         match (iter.next(), iter.next()) {
             // ESC ( B designates ASCII into G0; it is not text.
-            (Some(0x28), Some(0x42)) if index > 0 => {
+            // The first chunk has no preceding ESC and must remain literal.
+            (Some(0x28), Some(0x42)) if chunk.as_ptr() != bytes.as_ptr() => {
                 let out = encoding_rs::mem::decode_latin1(iter.as_slice());
                 result.push_str(&out);
             }

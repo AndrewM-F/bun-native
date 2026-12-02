@@ -14,7 +14,7 @@ COMMIT = "16f35a2c881b815a2b6cdfd6687988e84f8447d8"
 BEFORE = b'x11rb = { version = "0.13", optional = true }'
 AFTER = b'x11rb = { version = "0.14", optional = true }'
 PATCH = "ascii-designation.patch"
-PATCH_SHA256 = "a438668ce2ea69519f1f5bc5c2f2692ec6135165e6fab5bed454fd9055b848af"
+PATCH_SHA256 = "daf18233810d34a8bd8658df927abf909cf31b74b7c4fb0280c8a95b121b174d"
 
 
 def verify(package):

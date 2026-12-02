@@ -7,7 +7,7 @@
     ".vscode/"
   ],
   "patches": {
-    "ascii-designation.patch": "a438668ce2ea69519f1f5bc5c2f2692ec6135165e6fab5bed454fd9055b848af"
+    "ascii-designation.patch": "daf18233810d34a8bd8658df927abf909cf31b74b7c4fb0280c8a95b121b174d"
   },
   "files": {
     ".gitignore": {
