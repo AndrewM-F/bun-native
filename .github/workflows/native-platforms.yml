@@ -39,6 +39,10 @@ on:
         description: Independently verified SHA256 of the candidate executable
         type: string
         default: ''
+      windows-refs-partial:
+        description: Test the initial fallback, which is expected to fail on read-only ReFS files
+        type: boolean
+        default: false
       windows-shard1-repeat:
         description: Repeat the unchanged Windows packaging and template shard
         type: boolean
@@ -83,6 +87,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       CANDIDATE_SHA256: ${{ inputs.windows-refs-candidate-sha256 }}
+      PARTIAL_CONTROL: ${{ inputs.windows-refs-partial }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,7 +101,8 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP 'refs-candidate-control'
           New-Item -ItemType Directory $root | Out-Null
           "REFS_CONTROL=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          foreach ($build in @(@{id='46681571792'; head='39d495a55710d84de3704328a7ef6a9d4f8ff453'; artifact='windows-trim-baseline-runtime'; label='baseline'}, @{id='46877898673'; head='b27e6f68885db6f5a050ede76788712d2509bef3'; artifact='windows-refs-readonly-runtime'; label='candidate'})) {
+          $candidateBuild = if ($env:PARTIAL_CONTROL -eq 'true') { @{id='46873298626'; head='c226d9c68702e3b1159408674bb15c39284b9e53'; artifact='windows-refs-fallback-runtime'; label='candidate'} } else { @{id='46877898673'; head='b27e6f68885db6f5a050ede76788712d2509bef3'; artifact='windows-refs-readonly-runtime'; label='candidate'} }
+          foreach ($build in @(@{id='46681571792'; head='39d495a55710d84de3704328a7ef6a9d4f8ff453'; artifact='windows-trim-baseline-runtime'; label='baseline'}, $candidateBuild)) {
             $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($build.id)" | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or -not $run.head_sha.StartsWith($build.head) -or $run.event -ne 'workflow_dispatch') { throw "Unqualified $($build.label) build" }
             $destination = Join-Path $root $build.label
@@ -118,7 +124,7 @@ jobs:
           $adjustment = Get-ChildItem (Join-Path $root 'candidate') -Filter refs-fallback-adjustments.json -File -Recurse | Select-Object -First 1
           if (-not $adjustment) { throw 'Candidate adjustment receipt is missing' }
           $receipt = Get-Content -Raw $adjustment.FullName | ConvertFrom-Json
-          if (-not $receipt.readonlyRecovery -or $receipt.originalSha256 -ne 'd7bc3f9eabd1d61eb1cff46e07ae8340712c2381d11820c5a0984b4c251a22d4') { throw 'Unexpected candidate source adjustment' }
+          if ($receipt.originalSha256 -ne 'd7bc3f9eabd1d61eb1cff46e07ae8340712c2381d11820c5a0984b4c251a22d4' -or ($env:PARTIAL_CONTROL -ne 'true' -and -not $receipt.readonlyRecovery) -or ($env:PARTIAL_CONTROL -eq 'true' -and $receipt.readonlyRecovery)) { throw 'Unexpected candidate source adjustment' }
           foreach ($name in @('runtime-build-adjustments.json', 'native-trim-adjustments.json')) {
             $baseline = @(Get-ChildItem (Join-Path $root 'baseline') -Filter $name -File -Recurse)
             $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter $name -File -Recurse)
@@ -151,7 +157,12 @@ jobs:
                 & $runtime.exe @runtimeArgs | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json")
                 $code = $LASTEXITCODE
                 "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
-                if ($runtime.label -ne 'baseline' -and $code -ne 0) { $failures += "$($case.label) $($runtime.label) exited $code" }
+                if ($env:PARTIAL_CONTROL -eq 'true' -and $filesystem -eq 'ReFS' -and $runtime.label -in @('candidate', 'candidate-aot')) {
+                  $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
+                  $readonly = @($report.results | Where-Object { $_.shape -eq 'readonly' })
+                  $other = @($report.results | Where-Object { $_.shape -ne 'readonly' })
+                  if ($code -ne 1 -or $readonly.Count -ne 10 -or $other.Count -ne 50 -or @($readonly | Where-Object { -not $_.error -or -not $_.remains -or -not $_.sentinelIntact }).Count -ne 0 -or @($other | Where-Object { $_.error -or $_.remains -or -not $_.sentinelIntact }).Count -ne 0) { $failures += "$($case.label) $($runtime.label) did not match the qualified partial-fallback expectation" }
+                } elseif ($runtime.label -ne 'baseline' -and $code -ne 0) { $failures += "$($case.label) $($runtime.label) exited $code" }
               }
             } finally {
               node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $caseRoot
