@@ -31,6 +31,14 @@ on:
         description: Compare recursive removal with Bun and Node
         type: boolean
         default: false
+      windows-refs-candidate:
+        description: Compare the pinned experimental ReFS runtime with source and distributed controls
+        type: boolean
+        default: false
+      windows-refs-candidate-sha256:
+        description: Independently verified SHA256 of the candidate executable
+        type: string
+        default: ''
       windows-shard1-repeat:
         description: Repeat the unchanged Windows packaging and template shard
         type: boolean
@@ -58,12 +66,97 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: native-platforms-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && (inputs.filetime-repro && '-filetime-repro' || inputs.filetime-rounding && '-filetime-rounding' || '') || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  windows-refs-candidate:
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-refs-candidate
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SHA256: ${{ inputs.windows-refs-candidate-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: 'false'
+      - name: Verify and download the two source-pinned builds
+        run: |
+          if ($env:CANDIDATE_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'An independently verified candidate digest is required' }
+          $root = Join-Path $env:RUNNER_TEMP 'refs-candidate-control'
+          New-Item -ItemType Directory $root | Out-Null
+          "REFS_CONTROL=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          foreach ($build in @(@{id='46681571792'; head='39d495a55710d84de3704328a7ef6a9d4f8ff453'; artifact='windows-trim-baseline-runtime'; label='baseline'}, @{id='46877898673'; head='b27e6f68885db6f5a050ede76788712d2509bef3'; artifact='windows-refs-readonly-runtime'; label='candidate'})) {
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($build.id)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or -not $run.head_sha.StartsWith($build.head) -or $run.event -ne 'workflow_dispatch') { throw "Unqualified $($build.label) build" }
+            $destination = Join-Path $root $build.label
+            gh run download $build.id --repo $env:GITHUB_REPOSITORY --name $build.artifact --dir $destination
+            if ($LASTEXITCODE -ne 0) { throw "Cannot download $($build.label)" }
+            $binaries = @(Get-ChildItem $destination -Filter bun.exe -File -Recurse)
+            if ($binaries.Count -ne 1) { throw "Expected one $($build.label) executable" }
+            $digest = (Get-FileHash -Algorithm SHA256 $binaries[0].FullName).Hash
+            $expected = if ($build.label -eq 'baseline') { '31b73d70003f6d69d10a4a88434a84170bfea91881625c93c7aea75fbef150eb' } else { $env:CANDIDATE_SHA256 }
+            if ($digest -ne $expected) { throw "$($build.label) digest mismatch: $digest" }
+            & $binaries[0].FullName --revision | Out-File (Join-Path $root "$($build.label)-revision.txt")
+            if ($LASTEXITCODE -ne 0) { throw "Cannot run $($build.label)" }
+            $revision = & $binaries[0].FullName -e 'process.stdout.write(Bun.revision)'
+            if ($LASTEXITCODE -ne 0 -or $revision -ne 'b1007f1177fd402fae67387b8548cae5ae9b5707') { throw "Unexpected $($build.label) runtime revision" }
+            "$($build.label.ToUpper())_BUN=$($binaries[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            $run | ConvertTo-Json -Depth 12 | Out-File (Join-Path $root "$($build.label)-run.json")
+            "$digest $($binaries[0].FullName)" | Out-File (Join-Path $root "$($build.label)-hash.txt")
+          }
+          $adjustment = Get-ChildItem (Join-Path $root 'candidate') -Filter refs-fallback-adjustments.json -File -Recurse | Select-Object -First 1
+          if (-not $adjustment) { throw 'Candidate adjustment receipt is missing' }
+          $receipt = Get-Content -Raw $adjustment.FullName | ConvertFrom-Json
+          if (-not $receipt.readonlyRecovery -or $receipt.originalSha256 -ne 'd7bc3f9eabd1d61eb1cff46e07ae8340712c2381d11820c5a0984b4c251a22d4') { throw 'Unexpected candidate source adjustment' }
+      - name: Compile and inspect the candidate AOT control
+        run: |
+          $output = Join-Path $env:REFS_CONTROL 'refs-control.exe'
+          & $env:CANDIDATE_BUN -e 'import { compileApplication } from "./scripts/native/compile.ts"; console.log(JSON.stringify(compileApplication("tests/native/windows-refs-control.mjs", process.argv[1], process.cwd(), true)))' $output |
+            Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL 'aot-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate AOT compilation or inspection failed' }
+          "CANDIDATE_AOT=$output" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Compare recursive deletion on both filesystems
+        run: |
+          Get-Volume | Select-Object DriveLetter,FileSystem,FileSystemLabel | ConvertTo-Json | Out-File (Join-Path $env:REFS_CONTROL 'volumes.json')
+          $cases = @(@{label='runner'; root=$env:RUNNER_TEMP}, @{label='user'; root=(Join-Path $env:USERPROFILE 'AppData/Local/Temp')})
+          $failures = @()
+          foreach ($case in $cases) {
+            $caseRoot = Join-Path $case.root ("bun-native-refs-" + [guid]::NewGuid())
+            New-Item -ItemType Directory $caseRoot | Out-Null
+            try {
+              foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='candidate-aot'; exe=$env:CANDIDATE_AOT}, @{label='node'; exe='node'})) {
+                $dir = Join-Path $caseRoot $runtime.label
+                $runtimeArgs = if ($runtime.label -eq 'candidate-aot') { @($dir) } else { @('tests/native/windows-refs-control.mjs', $dir) }
+                & $runtime.exe @runtimeArgs | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json")
+                $code = $LASTEXITCODE
+                "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
+                if ($runtime.label -ne 'baseline' -and $code -ne 0) { $failures += "$($case.label) $($runtime.label) exited $code" }
+              }
+            } finally {
+              node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $caseRoot
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $caseRoot)) { throw "Owned control cleanup failed: $caseRoot" }
+            }
+          }
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Retain comparison evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-refs-candidate-control
+          path: ${{ runner.temp }}/refs-candidate-control/
+          if-no-files-found: warn
+          retention-days: 30
   windows-rm-control:
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-rm-control
     runs-on: windows-2022
@@ -404,7 +497,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.windows-rm-control))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.windows-rm-control && !inputs.windows-refs-candidate))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
