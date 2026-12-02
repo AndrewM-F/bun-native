@@ -38,10 +38,10 @@ jobs:
           ref: d67794d1bde2eeb3621f2cd1f96d1379ea87a400
           path: .bun-native/input-history/base
           persist-credentials: false
-      - name: Check out originally regressed revision
+      - name: Check out current-main revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 88e48ac73f6286cfde5124eb6741998ccc6bb144
+          ref: c801653a1dd37d738122b7e99f5af8923efc377f
           path: .bun-native/input-history/suspect
           persist-credentials: false
       - name: Install pinned toolchains and dependencies
