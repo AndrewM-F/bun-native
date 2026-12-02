@@ -26,6 +26,11 @@ on:
       WINDOWS_CODESIGN_PFX_PASSWORD:
         required: false
   workflow_dispatch:
+    inputs:
+      drag-callback-diagnostic:
+        description: Run only the instrumented macOS drag callback investigation
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,9 +40,98 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  macos-drag-callback:
+    name: Diagnose AppKit drag callback delivery
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.drag-callback-diagnostic
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+          remap-cargo-home: 'true'
+      - name: Build instrumented release host and independent drag source
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'macos-drag-callback'
+          New-Item -ItemType Directory $root | Out-Null
+          "DRAG_DIAGNOSTIC_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          git rev-parse HEAD | Set-Content (Join-Path $root 'source.txt')
+          & { sw_vers; uname -a; bun --revision; rustc --version --verbose; xcodebuild -version } |
+            Set-Content (Join-Path $root 'toolchain.txt')
+          xcrun --sdk macosx metal --version
+          if ($LASTEXITCODE -ne 0) {
+            xcodebuild -downloadComponent MetalToolchain
+            if ($LASTEXITCODE -ne 0) { throw 'Metal toolchain installation failed' }
+          }
+          xcrun --sdk macosx --find metallib
+          if ($LASTEXITCODE -ne 0) { throw 'Metal library linker is unavailable' }
+          python3 benchmarks/diagnostics/instrument-macos-drag.py native/vendor/gpui_macos/src/window.rs |
+            Set-Content (Join-Path $root 'adjusted-source-sha256.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned GPUI instrumentation failed' }
+          cargo build --locked --release -p bun-native-host 2>&1 | Tee-Object (Join-Path $root 'build.log')
+          if ($LASTEXITCODE -ne 0) { throw 'Instrumented host build failed' }
+          $env:BUN_NATIVE_HOST = (Resolve-Path target/release/bun-native-host).Path
+          "BUN_NATIVE_HOST=$env:BUN_NATIVE_HOST" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $env:BUN_NATIVE_HOST | ConvertTo-Json | Set-Content (Join-Path $root 'host-hash.json')
+          $source = Join-Path $root 'macos-drag-source'
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-source.m -o $source
+          if ($LASTEXITCODE -ne 0) { throw 'Independent drag source build failed' }
+          "BUN_NATIVE_DRAG_SOURCE=$source" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          bun scripts/quality/compile-aot-entries.ts --entry drag-drop --outdir (Join-Path $root 'package')
+          if ($LASTEXITCODE -ne 0) { throw 'AOT compile and inspection failed' }
+      - name: Run unchanged drag fixture and unavailable-pasteboard control
+        run: |
+          $root = $env:DRAG_DIAGNOSTIC_ROOT
+          $manifest = Get-Content -Raw (Join-Path $root 'package/manifest.json') | ConvertFrom-Json
+          $failures = @()
+          foreach ($case in @('development-1', 'aot-1', 'development-2', 'aot-2', 'negative')) {
+            $evidence = Join-Path $root $case
+            New-Item -ItemType Directory $evidence | Out-Null
+            $env:BUN_NATIVE_DRAG_DROP_EVIDENCE = $evidence
+            $env:BN_DRAG_CALLBACK_TRACE = Join-Path $evidence 'callback-trace.txt'
+            $env:BUN_NATIVE_DRAG_DROP_MODE = if ($case -like 'aot-*') { 'aot' } else { 'development' }
+            if ($case -eq 'negative') { $env:BN_DRAG_FORCE_UNAVAILABLE = '1' } else { Remove-Item Env:BN_DRAG_FORCE_UNAVAILABLE -ErrorAction SilentlyContinue }
+            $command = if ($case -like 'aot-*') { Join-Path $root "package/$($manifest.application.file)" } else { (Get-Command bun).Source }
+            $launch = @{ FilePath = $command; PassThru = $true; RedirectStandardOutput = (Join-Path $evidence 'stdout.log'); RedirectStandardError = (Join-Path $evidence 'stderr.log') }
+            if ($case -notlike 'aot-*') { $launch.ArgumentList = @('tests/native/drag-drop.ts') }
+            $process = Start-Process @launch
+            $null = $process.Handle
+            if (-not $process.WaitForExit(180000)) {
+              $process.Kill($true)
+              $failures += "$case timed out"
+              continue
+            }
+            @{ exitCode = $process.ExitCode; mode = $env:BUN_NATIVE_DRAG_DROP_MODE; forcedUnavailable = ($case -eq 'negative') } |
+              ConvertTo-Json | Set-Content (Join-Path $evidence 'result.json')
+            $trace = if (Test-Path $env:BN_DRAG_CALLBACK_TRACE) { Get-Content $env:BN_DRAG_CALLBACK_TRACE } else { @() }
+            if ($trace -match '^\d+ trace_overflow \d+$') { $failures += "$case callback trace overflowed" }
+            if ($case -eq 'negative') {
+              if ($process.ExitCode -eq 0 -or -not ($trace -match '^\d+ forced_unavailable 0$')) { $failures += 'negative control was not observed as an expected failure' }
+            } else {
+              if ($process.ExitCode -ne 0) { $failures += "$case fixture failed" }
+              if (-not ($trace -match '^\d+ filenames_count 1$') -or -not ($trace -match '^\d+ filenames_count 65$')) { $failures += "$case lacks one-file or 65-file destination evidence" }
+            }
+          }
+          Remove-Item Env:BN_DRAG_FORCE_UNAVAILABLE, Env:BN_DRAG_CALLBACK_TRACE -ErrorAction SilentlyContinue
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Retain all diagnostic outcomes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-drag-callback
+          path: ${{ runner.temp }}/macos-drag-callback/
+          if-no-files-found: warn
+          retention-days: 30
+
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !inputs.drag-callback-diagnostic && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
