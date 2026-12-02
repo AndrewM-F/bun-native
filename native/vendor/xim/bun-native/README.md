@@ -5,5 +5,6 @@ This is the MIT-licensed `zed-industries/xim-rs` tree at commit
 manifest changes the X11 dependency from 0.13 to 0.14 so the Linux host,
 GPUI and XIM share one version. The upstream CI and editor configuration are
 omitted. `upstream.json` records the original file hashes; the quality test
-checks the inventory, source bytes and the one manifest adjustment. Remove
-this local copy when a compatible GPUI/XIM revision supports the upgrade.
+checks the inventory, source bytes and the manifest adjustment. Two upstream
+whitespace-only defects are normalized for the repository's whitespace gate.
+Remove this local copy when a compatible GPUI/XIM revision supports the upgrade.

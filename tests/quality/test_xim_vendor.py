@@ -39,6 +39,13 @@ def verify(package):
         data = (
             proof / "Cargo.toml.upstream" if name == "Cargo.toml" else package / name
         ).read_bytes()
+        if name == "xim-parser/Cargo.toml":
+            data += b"\n"  # Upstream has an extra blank line at EOF.
+        elif name == "xim-parser/xim-format.yaml":
+            marker = b"      BadSomething: 999\n\n  # Common attribute values"
+            if data.count(marker) != 1:
+                raise ValueError("unexpected XIM YAML whitespace")
+            data = data.replace(marker, marker.replace(b"\n\n", b"\n  \n"))
         if (
             len(data) != record["bytes"]
             or hashlib.sha256(data).hexdigest() != record["sha256"]
