@@ -181,6 +181,40 @@ jobs:
             & $runtime (Join-Path $root 'primitives.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "primitives-$runtime.json")
             if ($LASTEXITCODE -ne 0) { throw "$runtime primitive control failed" }
           }
+      - name: Inspect native deletion status and filesystem
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          Get-Volume | Select-Object DriveLetter,FileSystem,FileSystemLabel,DriveType,HealthStatus,SizeRemaining,Size |
+            ConvertTo-Json -Depth 3 | Out-File -Encoding utf8 (Join-Path $root 'volumes.json')
+          fsutil fsinfo volumeinfo D: *> (Join-Path $root 'volume-d.txt')
+          @'
+          using System;
+          using System.Runtime.InteropServices;
+          using Microsoft.Win32.SafeHandles;
+          public static class NativeDeleteProbe {
+            [StructLayout(LayoutKind.Sequential)] public struct IoStatus { public IntPtr Status; public IntPtr Information; }
+            [StructLayout(LayoutKind.Sequential)] public struct Disposition { public uint Flags; }
+            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+            static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+            [DllImport("ntdll.dll")]
+            static extern int NtSetInformationFile(SafeFileHandle handle, out IoStatus status, ref Disposition info, uint length, int informationClass);
+            public static string Probe(string path) {
+              using (var handle = CreateFileW(path, 0x00110000, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+                if (handle.IsInvalid) return "CreateFileW error " + Marshal.GetLastWin32Error();
+                var info = new Disposition { Flags = 0x13 };
+                IoStatus io;
+                int status = NtSetInformationFile(handle, out io, ref info, 4, 64);
+                return "NtSetInformationFile status 0x" + unchecked((uint)status).ToString("x8");
+              }
+            }
+          }
+          '@ | Add-Type
+          for ($trial = 0; $trial -lt 5; $trial++) {
+            $file = Join-Path $root "native-delete-$trial.txt"
+            [IO.File]::WriteAllText($file, 'control')
+            [NativeDeleteProbe]::Probe($file) | Add-Content (Join-Path $root 'native-delete-status.txt')
+          }
+          Get-Content (Join-Path $root 'native-delete-status.txt')
       - name: Compare workspace removals alongside actual CLI fixture cleanup
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
