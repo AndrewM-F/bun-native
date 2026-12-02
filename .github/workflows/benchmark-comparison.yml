@@ -57,6 +57,7 @@ on:
             'runtime-trim-unwind-compare',
             'runtime-trim-uncleared-unwind-compare',
             'runtime-trim-cleared-main-compare',
+            'runtime-trim-cleared-first-observation',
             'runtime-trim-baseline-build',
             'runtime-refs-fallback-build',
             'runtime-refs-readonly-build',
@@ -1668,11 +1669,12 @@ jobs:
 
   windows-runtime-trim-source-pair:
     name: Compare source-matched trimmed AOT runtimes on Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["runtime-trim-source-pair", "runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation"]'), inputs.retention-diagnostic) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
-      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) }}
+      TRACE_TRIM: ${{ contains(fromJSON('["runtime-trim-unwind-compare", "runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation"]'), inputs.retention-diagnostic) }}
       TRACE_UNCLEARED: ${{ inputs.retention-diagnostic == 'runtime-trim-uncleared-unwind-compare' }}
-      TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) }}
+      TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation"]'), inputs.retention-diagnostic) }}
+      FIRST_OBSERVATION: ${{ inputs.retention-diagnostic == 'runtime-trim-cleared-first-observation' }}
       CONTROL_GC_PHASE_MARKERS: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-cleared-main-compare"]'), inputs.retention-diagnostic) && '1' || '0' }}
     runs-on: windows-2022
     timeout-minutes: 60
@@ -1817,12 +1819,12 @@ jobs:
           bun build tests/core/protocol-peer.ts --compile --outfile (Join-Path $root 'peer.exe')
           if ($LASTEXITCODE -ne 0) { throw 'Peer build failed' }
           $baseline = $env:BASELINE_RUNTIME
-          $traceArgs = @(if ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
+          $traceArgs = @(if ($env:FIRST_OBSERVATION -eq 'true') { '--control-kind', 'first-observation' } elseif ($env:TRACE_TRIM -eq 'true') { '--collector-trace', '--collector-aot', '--collector-normal-edges', '--collector-scan-slots', '--collector-scan-origins', '--collector-clear-bounds', '--collector-unwind' })
           $pairs = if ($env:TRACE_MAIN -eq 'true' -and $env:TRACE_UNCLEARED -ne 'true') { 5 } else { 3 }
           python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs $pairs @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
       - name: Bind trace files to explicit collection phases
-        if: env.TRACE_MAIN == 'true'
+        if: env.TRACE_MAIN == 'true' && env.FIRST_OBSERVATION != 'true'
         run: |
           Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
@@ -1830,13 +1832,13 @@ jobs:
           python benchmarks/retention/verify-gc-phases.py (Join-Path $root 'pairs') (Join-Path $root 'gc-phases.json') $pairs
           if ($LASTEXITCODE -ne 0) { throw 'Collector phase identity was not verified' }
       - name: Retain images for failed and pinned AOT traces
-        if: ${{ !cancelled() && env.TRACE_TRIM == 'true' }}
+        if: ${{ !cancelled() && env.TRACE_TRIM == 'true' && env.FIRST_OBSERVATION != 'true' }}
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
           python benchmarks/retention/retain-trace-binaries.py (Join-Path $root 'pairs') (Join-Path $root 'trace-images')
           if ($LASTEXITCODE -ne 0) { throw 'Failed to retain verified trace images' }
       - name: Check an explicit pre-collection trace target
-        if: ${{ !cancelled() && env.TRACE_TRIM == 'true' }}
+        if: ${{ !cancelled() && env.TRACE_TRIM == 'true' && env.FIRST_OBSERVATION != 'true' }}
         run: |
           if ($env:TRACE_MAIN -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
           if (-not $env:SOURCE_RUNTIME) { throw 'Verified trace runtime is unavailable' }

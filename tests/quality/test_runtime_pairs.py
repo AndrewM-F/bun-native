@@ -73,6 +73,22 @@ class RuntimePairsTests(unittest.TestCase):
         self.assertFalse(PAIRS.observations_valid(records))
         self.assertFalse(PAIRS.observations_valid([None, None, None]))
 
+    def test_first_observation_requires_both_pinned_controls(self):
+        records = [
+            {
+                "variant": variant,
+                "valid": True,
+                "records": [
+                    {"mode": "development", "valid": True},
+                    {"mode": "aot", "valid": True},
+                ],
+            }
+            for variant in ("baseline", "omit-first", "pin-baseline", "pin-omit-first")
+        ]
+        self.assertTrue(PAIRS.observations_valid(records, "first-observation"))
+        self.assertFalse(PAIRS.observations_valid(records[:-1], "first-observation"))
+        self.assertFalse(PAIRS.observations_valid(records, "unknown"))
+
 
 if __name__ == "__main__":
     unittest.main()

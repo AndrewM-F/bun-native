@@ -28,12 +28,19 @@ def identity(path, revision):
     return {"path": str(path), "revision": result.stdout, "sha256": sha256(path)}
 
 
-def observations_valid(records):
+def observations_valid(records, kind="cycle"):
+    if kind not in ("cycle", "first-observation"):
+        return False
+    expected = (
+        {"baseline", "clear", "pin"}
+        if kind == "cycle"
+        else {"baseline", "omit-first", "pin-baseline", "pin-omit-first"}
+    )
     return (
         isinstance(records, list)
-        and len(records) == 3
+        and len(records) == len(expected)
         and all(isinstance(item, dict) for item in records)
-        and {item.get("variant") for item in records} == {"baseline", "clear", "pin"}
+        and {item.get("variant") for item in records} == expected
         and all(
             item.get("valid") is True
             and isinstance(item.get("records"), list)
@@ -65,6 +72,9 @@ def main():
     parser.add_argument("candidate", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--pairs", type=int, default=3)
+    parser.add_argument(
+        "--control-kind", choices=("cycle", "first-observation"), default="cycle"
+    )
     parser.add_argument("--development-controls-only", action="store_true")
     parser.add_argument("--aot-reference", type=Path)
     parser.add_argument("--aot-jit-present", action="store_true")
@@ -77,6 +87,8 @@ def main():
     parser.add_argument("--collector-unwind", action="store_true")
     parser.add_argument("--collector-stack-limits", action="store_true")
     args = parser.parse_args()
+    if args.control_kind != "cycle" and args.collector_trace:
+        raise ValueError("First-observation control does not capture collector traces")
     if args.aot_jit_present and (
         args.development_controls_only or args.aot_reference or args.collector_trace
     ):
@@ -131,6 +143,7 @@ def main():
         "runtimes": runtimes,
         "peerSha256": sha256(peer),
         "pairs": args.pairs,
+        "controlKind": args.control_kind,
         "order": "baseline/candidate on even pairs; candidate/baseline on odd pairs",
         "scope": (
             "JIT-present AOT diagnostic only; not JIT-removed AOT qualification or performance evidence."
@@ -166,7 +179,7 @@ def main():
                 str(peer),
                 str(destination),
                 "1",
-                "cycle",
+                args.control_kind,
                 runtimes[variant]["path"],
             ]
             env = control_environment(
@@ -227,7 +240,7 @@ def main():
                 record["exit"] = process.returncode
                 observations = json.loads((destination / "results.json").read_text())
                 record["valid"] = process.returncode == 0 and observations_valid(
-                    observations
+                    observations, args.control_kind
                 )
                 record["observations"] = observations
             except (
