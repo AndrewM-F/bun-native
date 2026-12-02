@@ -1,0 +1,14 @@
+--- a/src/win/core.c
++++ b/src/win/core.c
+@@ -462,4 +462,4 @@
+-static void uv__poll(uv_loop_t* loop, DWORD timeout) {
++static __declspec(noinline) void uv__poll(uv_loop_t* loop, DWORD timeout) {
+   uv__loop_internal_fields_t* lfields;
+   BOOL success;
+   uv_req_t* req;
+@@ -589,4 +589,5 @@
+     }
+     break;
+   }
++  SecureZeroMemory(overlappeds, sizeof(overlappeds));
+ }

@@ -31,6 +31,10 @@ class SourceGuardTest(unittest.TestCase):
         ):
             self.assertIn(b"diagnostic-poll-noinline.patch", POLL.modify(marker))
             self.assertIn(b"diagnostic-poll-clear.patch", POLL.modify(marker, "clear"))
+            self.assertIn(
+                b"diagnostic-poll-isolate-clear.patch",
+                POLL.modify(marker, "isolate-clear"),
+            )
             for invalid in (b"missing", marker + marker):
                 with self.assertRaises(ValueError):
                     POLL.modify(invalid)
@@ -55,7 +59,11 @@ class SourceGuardTest(unittest.TestCase):
         marker = b"    } else if (machine !== 0x8664 && machine !== 0xaa64) return undefined;\n    return new CoffObject(fd, base, header);"
         with self.assertRaises(ValueError):
             TRIM.modify_neutral_objects(marker)
-        with patch.object(TRIM, "sha", return_value="f911f5a3bd16e7fe0e1c86ec523f651483e342a103abc0f8fbcc2e20b6498619"):
+        with patch.object(
+            TRIM,
+            "sha",
+            return_value="f911f5a3bd16e7fe0e1c86ec523f651483e342a103abc0f8fbcc2e20b6498619",
+        ):
             changed = TRIM.modify_neutral_objects(marker)
             self.assertIn(b"0x20000020", changed)
             self.assertIn(b"readUInt16LE(at + 32) !== 0", changed)

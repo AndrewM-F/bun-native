@@ -20,7 +20,7 @@ def modify(original, mode="noinline"):
     marker = b'    "patches/libuv/win-poll-no-reendgame-after-close.patch",\n'
     if original.count(marker) != 1:
         raise ValueError("Expected exactly one libuv patch insertion point")
-    if mode not in ("noinline", "clear"):
+    if mode not in ("noinline", "clear", "isolate-clear"):
         raise ValueError("Unknown poll control")
     addition = f'    "patches/libuv/diagnostic-poll-{mode}.patch",\n'.encode()
     return original.replace(marker, marker + addition)
@@ -35,9 +35,13 @@ def main():
         raise ValueError("Control requires the disposable pinned Actions checkout")
     if manifest.parent != temp or manifest.exists():
         raise ValueError("Unexpected manifest path")
-    if sys.argv[3:] not in ([], ["--clear"]):
+    if sys.argv[3:] not in ([], ["--clear"], ["--isolate-clear"]):
         raise ValueError("Unknown poll control")
-    mode = "clear" if sys.argv[3:] else "noinline"
+    mode = {
+        (): "noinline",
+        ("--clear",): "clear",
+        ("--isolate-clear",): "isolate-clear",
+    }[tuple(sys.argv[3:])]
     source = root / "scripts/build/deps/libuv.ts"
     original = source.read_bytes()
     updated = modify(original, mode)
@@ -45,10 +49,12 @@ def main():
     if destination.exists():
         raise ValueError("Diagnostic patch already exists")
     patch = Path(f"benchmarks/retention/libuv-poll-{mode}.patch").read_bytes()
-    marker = (
-        b"SecureZeroMemory(overlappeds" if mode == "clear" else b"__declspec(noinline)"
-    )
-    if patch.count(marker) != 1:
+    markers = {
+        "noinline": (b"__declspec(noinline)",),
+        "clear": (b"SecureZeroMemory(overlappeds",),
+        "isolate-clear": (b"__declspec(noinline)", b"SecureZeroMemory(overlappeds"),
+    }
+    if any(patch.count(marker) != 1 for marker in markers[mode]):
         raise ValueError("Unexpected diagnostic patch")
     manifest.write_text(
         json.dumps(
