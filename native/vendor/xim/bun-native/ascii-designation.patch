@@ -1,0 +1,25 @@
+--- a/xim-ctext/src/lib.rs
++++ b/xim-ctext/src/lib.rs
+@@ -127 +127 @@
+-    for chunk in split {
++    for (index, chunk) in split.into_iter().enumerate() {
+@@ -129,0 +130,5 @@
++            // ESC ( B designates ASCII into G0; it is not text.
++            (Some(0x28), Some(0x42)) if index > 0 => {
++                let out = encoding_rs::mem::decode_latin1(iter.as_slice());
++                result.push_str(&out);
++            }
+@@ -288,0 +294,13 @@
++    }
++
++    #[test]
++    fn ascii_designation_preserves_following_text() {
++        assert_eq!(
++            crate::compound_text_to_utf8(b"before\x1b(Bafter").unwrap(),
++            "beforeafter"
++        );
++        assert_eq!(
++            crate::compound_text_to_utf8(b"\x1b(Bplain").unwrap(),
++            "plain"
++        );
++        assert_eq!(crate::compound_text_to_utf8(b"(Bplain").unwrap(), "(Bplain");

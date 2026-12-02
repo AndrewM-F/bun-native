@@ -6,7 +6,9 @@
     ".github/",
     ".vscode/"
   ],
-  "patches": {},
+  "patches": {
+    "ascii-designation.patch": "a438668ce2ea69519f1f5bc5c2f2692ec6135165e6fab5bed454fd9055b848af"
+  },
   "files": {
     ".gitignore": {
       "bytes": 27,

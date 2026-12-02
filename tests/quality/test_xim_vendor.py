@@ -1,8 +1,9 @@
-"""Keep the pinned XIM source unchanged apart from its X11 dependency."""
+"""Verify the pinned XIM source and its reviewed local changes."""
 
 import hashlib
 import json
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,8 @@ PACKAGE = ROOT / "native/vendor/xim"
 COMMIT = "16f35a2c881b815a2b6cdfd6687988e84f8447d8"
 BEFORE = b'x11rb = { version = "0.13", optional = true }'
 AFTER = b'x11rb = { version = "0.14", optional = true }'
+PATCH = "ascii-designation.patch"
+PATCH_SHA256 = "a438668ce2ea69519f1f5bc5c2f2692ec6135165e6fab5bed454fd9055b848af"
 
 
 def verify(package):
@@ -22,10 +25,32 @@ def verify(package):
         or receipt["commit"] != COMMIT
     ):
         raise ValueError("unexpected XIM upstream identity")
+    patch = proof / PATCH
+    if (
+        receipt["patches"] != {PATCH: PATCH_SHA256}
+        or hashlib.sha256(patch.read_bytes()).hexdigest() != PATCH_SHA256
+    ):
+        raise ValueError("unexpected XIM patch")
+    with tempfile.TemporaryDirectory(prefix="bun-native-xim-proof-") as directory:
+        root = Path(directory)
+        target = root / "xim-ctext/src/lib.rs"
+        target.parent.mkdir(parents=True)
+        target.write_bytes((package / "xim-ctext/src/lib.rs").read_bytes())
+        result = subprocess.run(
+            ["git", "apply", "--reverse", "--unidiff-zero", str(patch.resolve())],
+            cwd=root,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        if result.returncode:
+            raise ValueError("cannot reverse the XIM patch")
+        original_ctext = target.read_bytes()
     expected = set(receipt["files"]) | {
         "bun-native/upstream.json",
         "bun-native/Cargo.toml.upstream",
         "bun-native/README.md",
+        f"bun-native/{PATCH}",
     }
     actual = set()
     for path in package.rglob("*"):
@@ -36,9 +61,14 @@ def verify(package):
     if actual != expected:
         raise ValueError("XIM vendor inventory changed")
     for name, record in receipt["files"].items():
-        data = (
-            proof / "Cargo.toml.upstream" if name == "Cargo.toml" else package / name
-        ).read_bytes()
+        if name == "xim-ctext/src/lib.rs":
+            data = original_ctext
+        else:
+            data = (
+                proof / "Cargo.toml.upstream"
+                if name == "Cargo.toml"
+                else package / name
+            ).read_bytes()
         if name == "xim-parser/Cargo.toml":
             data += b"\n"  # Upstream has an extra blank line at EOF.
         elif name == "xim-parser/xim-format.yaml":
@@ -59,11 +89,16 @@ def verify(package):
 
 
 class XimProvenance(unittest.TestCase):
-    def test_vendor_matches_upstream_with_one_dependency_adjustment(self):
+    def test_vendor_matches_upstream_with_reviewed_changes(self):
         verify(PACKAGE)
 
     def test_rejects_unreviewed_source_and_manifest_changes(self):
-        for name in ("src/client.rs", "Cargo.toml"):
+        for name in (
+            "src/client.rs",
+            "Cargo.toml",
+            "xim-ctext/src/lib.rs",
+            f"bun-native/{PATCH}",
+        ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 copy = Path(directory) / "xim"
                 shutil.copytree(PACKAGE, copy)
