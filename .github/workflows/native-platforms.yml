@@ -144,19 +144,21 @@ jobs:
           $roots = @($env:RUNNER_TEMP, (Join-Path $env:USERPROFILE 'AppData/Local/Temp'))
           $filesystems = @($roots | ForEach-Object { (Get-Volume -DriveLetter ([IO.Path]::GetPathRoot($_).Substring(0, 1))).FileSystem })
           if ('ReFS' -in $filesystems) { return }
-          # Only an owned dynamically allocated 2 GiB VHD is modified. Never
+          # Only an owned dynamically allocated 8 GiB VHD is modified. Never
           # select a host disk by number until its image identity, bus, size
           # and empty partition state have all been independently verified.
           $vhd = Join-Path $env:RUNNER_TEMP ("bun-native-refs-" + [guid]::NewGuid() + '.vhd')
           if ($vhd -match '["\r\n]') { throw 'Unsafe VHD path' }
+          $hostDrive = [IO.Path]::GetPathRoot($vhd).Substring(0, 1)
+          if ((Get-Volume -DriveLetter $hostDrive).SizeRemaining -lt 10GB) { throw 'Insufficient scratch space for the isolated ReFS volume' }
           "REFS_TEST_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $commands = Join-Path $env:RUNNER_TEMP 'refs-vhd-create.txt'
-          @("create vdisk file=`"$vhd`" maximum=2048 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk') | Set-Content -Encoding ascii $commands
+          @("create vdisk file=`"$vhd`" maximum=8192 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk') | Set-Content -Encoding ascii $commands
           & diskpart.exe /s $commands | Out-File (Join-Path $env:REFS_CONTROL 'vhd-create.log')
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $vhd)) { throw 'Isolated VHD creation failed' }
           $image = Get-DiskImage -ImagePath $vhd
           $disks = @($image | Get-Disk)
-          if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 2GB -or $disks[0].PartitionStyle -ne 'RAW' -or $disks[0].BusType.ToString() -notin @('File Backed Virtual', 'FileBackedVirtual', 'Virtual')) { throw 'The attached image is not the expected empty virtual disk' }
+          if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 8GB -or $disks[0].PartitionStyle -ne 'RAW' -or $disks[0].BusType.ToString() -notin @('File Backed Virtual', 'FileBackedVirtual', 'Virtual')) { throw 'The attached image is not the expected empty virtual disk' }
           $disk = Initialize-Disk -Number $disks[0].Number -PartitionStyle GPT -PassThru
           $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
           if (-not $partition.DriveLetter) { throw 'No drive letter was assigned to the isolated VHD' }
