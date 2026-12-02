@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.37.7](https://github.com/AndrewM-F/bun-native/compare/v0.37.6...v0.37.7) (2026-12-02)
+
+
+### Bug Fixes
+
+* **linux:** retain Wayland display through GPU teardown ([#797](https://github.com/AndrewM-F/bun-native/issues/797)) ([a5c5991](https://github.com/AndrewM-F/bun-native/commit/a5c599173073e47531c2b7605fddc3337b2d804b))
+
+
+### Maintenance
+
+* use Apache-2.0 ([d4074b2](https://github.com/AndrewM-F/bun-native/commit/d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef))
+
 ## [0.37.6](https://github.com/AndrewM-F/bun-native/compare/v0.37.5...v0.37.6) (2026-11-24)
 
 
