@@ -31,6 +31,10 @@ on:
         description: Compare recursive removal with Bun and Node
         type: boolean
         default: false
+      windows-shard1-repeat:
+        description: Repeat the unchanged Windows packaging and template shard
+        type: boolean
+        default: false
       filetime-repro:
         description: Run the fixed-count Windows filesystem timestamp diagnostic only
         type: boolean
@@ -227,23 +231,7 @@ jobs:
     # runs in every shard unless it excludes shard 3.
     strategy:
       fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
-        shard: [1, 2, 3]
-        exclude:
-          - os: windows-2022
-            shard: 3
-        include:
-          - os: macos-15
-            shards: 3
-            python: python3
-            binary: bun-native-host
-            application: platform-smoke
-          - os: windows-2022
-            shards: 2
-            python: python
-            binary: bun-native-host.exe
-            application: platform-smoke.exe
+      matrix: ${{ fromJSON(inputs.windows-shard1-repeat && '{"include":[{"os":"windows-2022","shard":1,"shards":2,"python":"python","binary":"bun-native-host.exe","application":"platform-smoke.exe"}]}' || '{"include":[{"os":"macos-15","shard":1,"shards":3,"python":"python3","binary":"bun-native-host","application":"platform-smoke"},{"os":"macos-15","shard":2,"shards":3,"python":"python3","binary":"bun-native-host","application":"platform-smoke"},{"os":"macos-15","shard":3,"shards":3,"python":"python3","binary":"bun-native-host","application":"platform-smoke"},{"os":"windows-2022","shard":1,"shards":2,"python":"python","binary":"bun-native-host.exe","application":"platform-smoke.exe"},{"os":"windows-2022","shard":2,"shards":2,"python":"python","binary":"bun-native-host.exe","application":"platform-smoke.exe"}]}') }}
     defaults:
       run:
         shell: pwsh
