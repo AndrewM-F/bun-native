@@ -46,6 +46,7 @@ static NSObject *sessionLock;
 static CGFloat primaryHeight;
 static NSInteger sessionMoves;
 static CGPoint sessionPoint;
+static __weak NSDraggingSession *trackedSession;
 
 // Only the command thread touches these.
 static BOOL targetFound;
@@ -103,6 +104,9 @@ static CGPoint source_center(void) {
         [items addObject:item];
     }
     NSDraggingSession *session = [self beginDraggingSessionWithItems:items event:event source:self];
+    @synchronized(sessionLock) {
+        trackedSession = session;
+    }
     session.animatesToStartingPositionsOnCancelOrFail = NO;
     session.draggingFormation = NSDraggingFormationNone;
     // GPUI reads the legacy filenames list; record what the pasteboard offers.
@@ -121,18 +125,21 @@ static CGPoint source_center(void) {
 }
 
 - (void)draggingSession:(NSDraggingSession *)session movedToPoint:(NSPoint)point {
-    (void)session;
     @synchronized(sessionLock) {
-        sessionMoves++;
-        sessionPoint = CGPointMake(point.x, primaryHeight - point.y);
+        if (session == trackedSession) {
+            sessionMoves++;
+            sessionPoint = CGPointMake(point.x, primaryHeight - point.y);
+        }
     }
 }
 
 - (void)draggingSession:(NSDraggingSession *)session
            endedAtPoint:(NSPoint)point
               operation:(NSDragOperation)operation {
-    (void)session;
     (void)point;
+    @synchronized(sessionLock) {
+        if (session == trackedSession) trackedSession = nil;
+    }
     endedOperation = operation;
     dispatch_semaphore_signal(ended);
 }
