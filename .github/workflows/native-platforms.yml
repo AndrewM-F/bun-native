@@ -214,7 +214,7 @@ jobs:
                 return "NtSetInformationFile status 0x" + unchecked((uint)status).ToString("x8");
               }
             }
-            public static string ProbeNt(string path) {
+            public static string ProbeNt(string path, bool directory) {
               string ntPath = @"\??\" + System.IO.Path.GetFullPath(path);
               IntPtr chars = Marshal.StringToHGlobalUni(ntPath);
               IntPtr namePtr = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
@@ -224,7 +224,7 @@ jobs:
                 var attributes = new ObjectAttributes { Length = (uint)Marshal.SizeOf<ObjectAttributes>(), ObjectName = namePtr };
                 IoStatus io;
                 SafeFileHandle handle;
-                int opened = NtCreateFile(out handle, 0x00110000, ref attributes, out io, IntPtr.Zero, 0, 7, 1, 0x00200040, IntPtr.Zero, 0);
+                int opened = NtCreateFile(out handle, 0x00110000, ref attributes, out io, IntPtr.Zero, 0, 7, 1, directory ? 0x00200001u : 0x00200040u, IntPtr.Zero, 0);
                 using (handle) {
                   if (opened != 0) return "NtCreateFile status 0x" + unchecked((uint)opened).ToString("x8");
                   var info = new Disposition { Flags = 0x13 };
@@ -248,7 +248,15 @@ jobs:
             [NativeDeleteProbe]::Probe($file) | Add-Content (Join-Path $root 'native-delete-status.txt')
             $ntFile = Join-Path $root "nt-delete-$trial.txt"
             [IO.File]::WriteAllText($ntFile, 'control')
-            [NativeDeleteProbe]::ProbeNt($ntFile) | Add-Content (Join-Path $root 'nt-delete-status.txt')
+            [NativeDeleteProbe]::ProbeNt($ntFile, $false) | Add-Content (Join-Path $root 'nt-delete-status.txt')
+            $ntDirectory = Join-Path $root "nt-delete-directory-$trial"
+            New-Item -ItemType Directory $ntDirectory | Out-Null
+            [NativeDeleteProbe]::ProbeNt($ntDirectory, $true) | Add-Content (Join-Path $root 'nt-delete-directory-status.txt')
+            $readonlyFile = Join-Path $root "nt-delete-readonly-$trial.txt"
+            [IO.File]::WriteAllText($readonlyFile, 'control')
+            [IO.File]::SetAttributes($readonlyFile, [IO.FileAttributes]::ReadOnly)
+            [NativeDeleteProbe]::ProbeNt($readonlyFile, $false) | Add-Content (Join-Path $root 'nt-delete-readonly-status.txt')
+            if (Test-Path -LiteralPath $readonlyFile) { [IO.File]::SetAttributes($readonlyFile, [IO.FileAttributes]::Normal) }
           }
           Get-Content (Join-Path $root 'native-delete-status.txt')
       - name: Compare the same runtime on system and temporary volumes
