@@ -154,6 +154,24 @@ jobs:
             }
           }
           if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Check locked-file failure semantics
+        run: |
+          $root = Join-Path $env:REFS_CONTROL 'locked'
+          New-Item -ItemType Directory $root | Out-Null
+          foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='node'; exe='node'})) {
+            $directory = Join-Path $root $runtime.label
+            New-Item -ItemType Directory $directory | Out-Null
+            $file = Join-Path $directory 'held.txt'
+            [IO.File]::WriteAllText($file, 'held')
+            $handle = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            try {
+              & $runtime.exe -e 'const fs=require("node:fs");try{fs.rmSync(process.argv[1],{recursive:true,force:true});console.log(JSON.stringify({removed:true}));process.exitCode=1}catch(e){console.log(JSON.stringify({removed:false,code:e.code,message:e.message}))}' $directory |
+                Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "locked-$($runtime.label).json")
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw "$($runtime.label) removed an exclusively held file" }
+            } finally {
+              $handle.Dispose()
+            }
+          }
       - name: Retain comparison evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
