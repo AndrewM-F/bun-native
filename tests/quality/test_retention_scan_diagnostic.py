@@ -263,6 +263,27 @@ class RetentionScanDiagnosticTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 CONTROL.inspect_collector_traces(directory, **options)
+            with self.assertRaises(ValueError):
+                CONTROL.inspect_collector_traces(
+                    directory, weak_refs=True, root_callers=True, **options
+                )
+            trace.write_bytes(
+                header(16, 16)
+                + b"".join(
+                    struct.pack("<QQII", 1, 2, kind, 0)
+                    for kind in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 15, 16, 17)
+                )
+                + struct.pack("<QQII", 0, 2, 2, 0)
+                + struct.pack("<QQII", 0, 2, 3, 0)
+            )
+            self.assertEqual(
+                CONTROL.inspect_collector_traces(
+                    directory, weak_refs=True, root_callers=True, **options
+                )[0]["records"],
+                16,
+            )
+            with self.assertRaises(ValueError):
+                CONTROL.inspect_collector_traces(directory, weak_refs=True, **options)
             trace.write_bytes(header(2, 1) + bytes(24))
             with self.assertRaises(ValueError):
                 CONTROL.inspect_collector_traces(directory)

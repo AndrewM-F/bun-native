@@ -24,7 +24,10 @@ def inspect_collector_traces(
     clear_bounds=False,
     unwind=False,
     weak_refs=False,
+    root_callers=False,
 ):
+    if root_callers and not weak_refs:
+        raise ValueError("Root caller tracing requires WeakRef tracing")
     if weak_refs and not unwind:
         raise ValueError("WeakRef tracing requires unwind tracing")
     if unwind and not clear_bounds:
@@ -47,6 +50,8 @@ def inspect_collector_traces(
         allowed_kinds |= {11, 13}
     if weak_refs:
         allowed_kinds |= {14, 15}
+    if root_callers:
+        allowed_kinds |= {16, 17}
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("Instrumented process emitted no collector traces")
@@ -70,6 +75,8 @@ def inspect_collector_traces(
             or path.stat().st_size != 40 + written * stride
         ):
             raise ValueError("Invalid or overflowed collector trace")
+        null_parents = set()
+        callers = set()
         with path.open("rb") as stream:
             stream.seek(40)
             while block := stream.read(24 * 4096):
@@ -82,10 +89,16 @@ def inspect_collector_traces(
                         not target
                         or kind not in allowed_kinds
                         or reserved
-                        or (kind in (14, 15) and not source)
+                        or (kind in (14, 15, 16, 17) and not source)
                     ):
                         raise ValueError("Malformed collector trace record")
                     event_kinds.add(kind)
+                    if root_callers and kind in (2, 3) and not source:
+                        null_parents.add((kind, target))
+                    elif root_callers and kind in (16, 17):
+                        callers.add((kind - 14, target))
+        if root_callers and callers != null_parents:
+            raise ValueError("Null-parent appends and caller records disagree")
         results.append(
             {
                 "file": path.name,
@@ -98,6 +111,7 @@ def inspect_collector_traces(
         not expected_kinds.issubset(event_kinds)
         or (scan_origins and not event_kinds.intersection({6, 7, 8}))
         or (weak_refs and not event_kinds.intersection({14, 15}))
+        or (root_callers and not {16, 17}.issubset(event_kinds))
     ):
         raise ValueError("Collector trace did not exercise all requested paths")
     return results
@@ -262,6 +276,9 @@ def main():
     clear_bounds = os.environ.get("BN_COLLECTOR_TRACE_CLEAR_BOUNDS") == "1"
     unwind = os.environ.get("BN_COLLECTOR_TRACE_UNWIND") == "1"
     weak_refs = os.environ.get("BN_COLLECTOR_TRACE_WEAKREFS") == "1"
+    root_callers = os.environ.get("BN_COLLECTOR_TRACE_ROOT_CALLERS") == "1"
+    if root_callers and not weak_refs:
+        raise ValueError("Root caller tracing requires WeakRef tracing")
     if weak_refs and not unwind:
         raise ValueError("WeakRef tracing requires unwind tracing")
     if unwind and not clear_bounds:
@@ -312,6 +329,7 @@ def main():
         "collectorTraceClearBounds": clear_bounds,
         "collectorTraceUnwind": unwind,
         "collectorTraceWeakRefs": weak_refs,
+        "collectorTraceRootCallers": root_callers,
         "stackPreloadSha256": digest(Path(stack_preload)) if stack_preload else None,
     }
     (output / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
@@ -331,6 +349,7 @@ def main():
             env.pop("BN_COLLECTOR_TRACE_CLEAR_BOUNDS", None)
             env.pop("BN_COLLECTOR_TRACE_UNWIND", None)
             env.pop("BN_COLLECTOR_TRACE_WEAKREFS", None)
+            env.pop("BN_COLLECTOR_TRACE_ROOT_CALLERS", None)
             env.pop("BN_COLLECTOR_TRACE_STACK_PRELOAD", None)
             env.pop("BN_COLLECTOR_TRACE_DIR", None)
             trace_directory = output / f"{trial:02}-{mode}-collector-trace"
@@ -401,6 +420,7 @@ def main():
                         clear_bounds=clear_bounds,
                         unwind=unwind,
                         weak_refs=weak_refs,
+                        root_callers=root_callers,
                     )
                     if trace_mode
                     else None

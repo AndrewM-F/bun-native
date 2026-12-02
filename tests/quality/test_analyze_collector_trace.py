@@ -69,6 +69,42 @@ class CollectorPathTests(unittest.TestCase):
             )
             self.assertTrue(all(path["path"] is None for path in result["paths"]))
 
+    def test_caller_events_are_not_asserted_to_be_roots(self):
+        with tempfile.TemporaryDirectory() as temp:
+            trace = Path(temp) / "trace.bin"
+            records = [
+                (100, 1, 1, 0),
+                (1, 2, 3, 0),
+                (2, 3, 2, 0),
+                (120, 1, 4, 0),
+                (100, 200, 5, 0),
+                (100, 200, 6, 0),
+                (101, 110, 9, 0),
+                (110, 118, 10, 0),
+                (115, 1000, 12, 0),
+                (1234, 42, 16, 0),
+                (1235, 43, 17, 0),
+            ]
+            write_trace(trace, records)
+            opts = {
+                "scan_slots": True,
+                "scan_origins": True,
+                "clear_bounds": True,
+                "unwind": True,
+                "weak_refs": True,
+            }
+            with self.assertRaises(ValueError):
+                ANALYZE.trace_paths(trace, [42], **opts)
+            result = ANALYZE.trace_paths(trace, [42, 43], root_callers=True, **opts)
+            self.assertEqual(
+                result["nullParentCallerEvents"],
+                [
+                    {"pc": hex(1234), "target": hex(42), "hidden": True},
+                    {"pc": hex(1235), "target": hex(43), "hidden": False},
+                ],
+            )
+            self.assertTrue(all(path["path"] is None for path in result["paths"]))
+
     def test_path_uses_only_recorded_edges(self):
         with tempfile.TemporaryDirectory() as temp:
             trace = Path(temp) / "trace.bin"

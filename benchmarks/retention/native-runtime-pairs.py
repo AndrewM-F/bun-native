@@ -67,6 +67,7 @@ def mode_settings(args):
         ["--aot-trimmed-extended"],
         ["--aot-trimmed-performance"],
         ["--aot-trimmed-trace"],
+        ["--aot-trimmed-root-callers"],
         ["--aot-trimmed-calibration"],
     ):
         raise ValueError("Unexpected arguments")
@@ -78,6 +79,7 @@ def mode_settings(args):
         ["--aot-trimmed-extended"],
         ["--aot-trimmed-performance"],
         ["--aot-trimmed-trace"],
+        ["--aot-trimmed-root-callers"],
         ["--aot-trimmed-calibration"],
     )
     calibration = args in (
@@ -107,7 +109,7 @@ def adapter_settings(args):
     return adapter, args
 
 
-def inspect_native_trace(directory):
+def inspect_native_trace(directory, root_callers=False):
     """Validate bounded trace records and bind each explicit collection to its epoch."""
     spec = importlib.util.spec_from_file_location(
         "headless_trace_validation",
@@ -125,6 +127,7 @@ def inspect_native_trace(directory):
         clear_bounds=True,
         unwind=True,
         weak_refs=True,
+        root_callers=root_callers,
     )
     labels = [
         "mounted view after 20 warmup updates",
@@ -188,10 +191,12 @@ def main():
             ["--aot-jit-present-extended"],
             ["--aot-trimmed-extended"],
             ["--aot-trimmed-trace"],
+            ["--aot-trimmed-root-callers"],
         )
         else 3
     )
-    tracing = mode_args == ["--aot-trimmed-trace"]
+    root_callers = mode_args == ["--aot-trimmed-root-callers"]
+    tracing = root_callers or mode_args == ["--aot-trimmed-trace"]
     host, module, baseline, candidate = [
         Path(x).resolve(strict=True) for x in sys.argv[1:5]
     ]
@@ -207,6 +212,7 @@ def main():
             ["--aot-trimmed-extended"],
             ["--aot-trimmed-performance"],
             ["--aot-trimmed-trace"],
+            ["--aot-trimmed-root-callers"],
             ["--aot-trimmed-calibration"],
         )
         else "JIT-present compiled-program diagnostic"
@@ -302,7 +308,9 @@ def main():
                         "Native paint or renderer differs between launches"
                     )
             if tracing and name == "candidate":
-                record["collectorTraces"] = inspect_native_trace(trace_dir)
+                record["collectorTraces"] = inspect_native_trace(
+                    trace_dir, root_callers=root_callers
+                )
             record.update(
                 exit=result.returncode,
                 status=data.get("status"),

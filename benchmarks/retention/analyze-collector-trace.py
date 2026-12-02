@@ -21,7 +21,10 @@ def trace_paths(
     clear_bounds=False,
     unwind=False,
     weak_refs=False,
+    root_callers=False,
 ):
+    if root_callers and not weak_refs:
+        raise ValueError("Root caller tracing requires WeakRef tracing")
     if weak_refs and not unwind:
         raise ValueError("WeakRef tracing requires unwind tracing")
     if unwind and not clear_bounds:
@@ -55,6 +58,7 @@ def trace_paths(
     frame_pcs = collections.defaultdict(set)
     frame_images = collections.defaultdict(set)
     weak_events = []
+    caller_events = []
     kinds = set()
     for source, target, kind, reserved in struct.iter_unpack(
         "<QQII", memoryview(data)[40:]
@@ -63,7 +67,9 @@ def trace_paths(
             not target
             or kind
             not in (
-                {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+                set(range(1, 18))
+                if root_callers
+                else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
                 if weak_refs
                 else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
                 if unwind
@@ -118,6 +124,12 @@ def trace_paths(
                 raise ValueError("Missing WeakRef identity")
             weak_events.append(
                 {"weakRef": hex(source), "target": hex(target), "current": kind == 14}
+            )
+        elif kind in (16, 17):
+            if not source:
+                raise ValueError("Missing caller address")
+            caller_events.append(
+                {"pc": hex(source), "target": hex(target), "hidden": kind == 16}
             )
     expected = {1, 2, 3, 4, 5} if scan_slots else {1, 2, 3}
     if clear_bounds:
@@ -201,6 +213,7 @@ def trace_paths(
         "epoch": epoch,
         "records": written,
         "weakRefEvents": weak_events,
+        "nullParentCallerEvents": caller_events,
         "paths": paths,
         "clearRanges": [[hex(a), hex(b)] for a, b in sorted(clear_ranges)],
         "frameAnchors": [[hex(a), hex(b)] for a, b in sorted(frame_anchors)],
@@ -228,6 +241,7 @@ def main():
     parser.add_argument("--clear-bounds", action="store_true")
     parser.add_argument("--unwind", action="store_true")
     parser.add_argument("--weak-refs", action="store_true")
+    parser.add_argument("--root-callers", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -239,6 +253,7 @@ def main():
                 clear_bounds=args.clear_bounds,
                 unwind=args.unwind,
                 weak_refs=args.weak_refs,
+                root_callers=args.root_callers,
             ),
             indent=2,
         )

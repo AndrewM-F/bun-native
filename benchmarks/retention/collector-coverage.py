@@ -12,7 +12,9 @@ import struct
 from pathlib import Path
 
 
-def inspect(report, directory, mode, revision, weak_refs=False):
+def inspect(report, directory, mode, revision, weak_refs=False, root_callers=False):
+    if root_callers and not weak_refs:
+        raise ValueError("Root caller tracing requires WeakRef tracing")
     if (
         report.get("mode") != mode
         or report.get("revision") != revision
@@ -64,9 +66,9 @@ def inspect(report, directory, mode, revision, weak_refs=False):
         ):
             if (
                 not target
-                or kind not in range(1, 16 if weak_refs else 14)
+                or kind not in range(1, 18 if root_callers else 16 if weak_refs else 14)
                 or reserved
-                or (kind in (14, 15) and not source)
+                or (kind in (14, 15, 16, 17) and not source)
             ):
                 raise ValueError("Malformed collector trace record")
             kinds[kind] += 1
@@ -124,6 +126,7 @@ def main():
     parser.add_argument("--mode", required=True, choices=("development", "aot"))
     parser.add_argument("--revision", required=True)
     parser.add_argument("--weak-refs", action="store_true")
+    parser.add_argument("--root-callers", action="store_true")
     args = parser.parse_args()
     result = inspect(
         json.loads(args.report.read_text()),
@@ -131,6 +134,7 @@ def main():
         args.mode,
         args.revision,
         args.weak_refs,
+        args.root_callers,
     )
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))
