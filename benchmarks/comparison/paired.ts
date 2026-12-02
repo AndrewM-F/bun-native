@@ -211,7 +211,7 @@ export type PairedReport = {
   schemaVersion: number
   status: 'recorded' | 'incomplete'
   order: readonly System[]
-  blocks: { index: number; system: System; directory: string; succeeded: boolean }[]
+  blocks: { index: number; system: System; directory: string; succeeded: boolean; error?: string }[]
   comparisons: Comparison[]
   recordedWallMs: {
     bunNative: number[]
@@ -245,18 +245,33 @@ export function runPaired(options: PairedOptions): {
 
   for (const [index, system] of ABBA.entries()) {
     const directory = blockDirectory(options.output, index)
-    spawn(options.commands[system].replaceAll('{output}', directory))
+    const exitCode = spawn(options.commands[system].replaceAll('{output}', directory))
     const file = join(directory, RECORD[system])
-    const succeeded = existsSync(file)
-    blocks.push({ index, system, directory, succeeded })
-    if (!succeeded) continue
-    const parsed = JSON.parse(readFileSync(file, 'utf8'))
-    samples[system].push(
-      system === 'bun-native' ? bunNativeSamples(parsed, file) : electrobunSamples(parsed, file)
-    )
-    metrics[system].push(
-      system === 'bun-native' ? bunNativeMetrics(parsed) : electrobunMetrics(parsed)
-    )
+    try {
+      assert.equal(exitCode, 0, `harness exited ${exitCode}`)
+      assert(existsSync(file), `${file} was not produced`)
+      const parsed = JSON.parse(readFileSync(file, 'utf8'))
+      assert.equal(parsed.status, 'passed', `${file} did not pass`)
+      assert(
+        launchesOf(parsed, file).every((launch) => launch['status'] === 'passed'),
+        `${file} contains a failed launch`
+      )
+      const blockSamples =
+        system === 'bun-native' ? bunNativeSamples(parsed, file) : electrobunSamples(parsed, file)
+      const blockMetrics =
+        system === 'bun-native' ? bunNativeMetrics(parsed) : electrobunMetrics(parsed)
+      samples[system].push(blockSamples)
+      metrics[system].push(blockMetrics)
+      blocks.push({ index, system, directory, succeeded: true })
+    } catch (error) {
+      blocks.push({
+        index,
+        system,
+        directory,
+        succeeded: false,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
 
   const complete = samples['bun-native'].length === 2 && samples.electrobun.length === 2
