@@ -377,6 +377,12 @@ async function qualification() {
     mark = log.length
     await xdnd.offerFiles(many)
     const largeListEntry = await xdnd.enter(130, 150)
+    if (backend === 'appkit' && process.env['BUN_NATIVE_DRAG_DIAGNOSTIC_WINDOWS'] === '1') {
+      console.log(
+        'AppKit large-list active window stack:',
+        JSON.stringify(await xdnd.send('inspect 130 150'))
+      )
+    }
     try {
       await until('list entry', () => log.length > mark)
     } catch (error) {
