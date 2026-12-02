@@ -101,6 +101,93 @@ def transform_unwind(data):
     return data.replace(marker, marker + b"        BNCollectorTraceFrames();\n")
 
 
+def transform_compiled_slots(data):
+    """Record the originating scanned word for the pinned compiled-image path.
+
+    Both narrow halves of an eight-byte word use its aligned address. Frame-cell
+    fields use their actual four-byte address. Events remain candidates, not
+    proof that a particular slot is the unique root.
+    """
+    start = b"void ConservativeRoots::genericAddSpanOfCompiledProcess(void* begin, void* end, MarkHook& markHook)\n"
+    end = b"void ConservativeRoots::genericAddSpan(void* begin, void* end, MarkHook& markHook)\n"
+    prefix, rest = data.split(start, 1)
+    compiled, suffix = rest.split(end, 1)
+    compiled = replace_once(
+        compiled,
+        b"    RELEASE_ASSERT(isPointerAligned(end));\n",
+        b"    RELEASE_ASSERT(isPointerAligned(end));\n    if (begin && end && begin != end) BNCollectorTraceRecord(5, begin, end);\n",
+    )
+    for before, after in (
+        (
+            b"const MarkedBlockCage::Indices& indices, uint32_t word) ALWAYS_INLINE_LAMBDA",
+            b"const MarkedBlockCage::Indices& indices, uint32_t word, const void* bnSlot) ALWAYS_INLINE_LAMBDA",
+        ),
+        (
+            b"auto addNarrowReference = [&](uint32_t word) ALWAYS_INLINE_LAMBDA",
+            b"auto addNarrowReference = [&](uint32_t word, const void* bnSlot) ALWAYS_INLINE_LAMBDA",
+        ),
+        (
+            b"addNarrowReferenceAmong(narrow, word);",
+            b"addNarrowReferenceAmong(narrow, word, bnSlot);",
+        ),
+        (
+            b"auto addNarrowReferencesInHalves = [&](uint64_t word) ALWAYS_INLINE_LAMBDA",
+            b"auto addNarrowReferencesInHalves = [&](uint64_t word, const void* bnSlot) ALWAYS_INLINE_LAMBDA",
+        ),
+        (
+            b"addNarrowReference(static_cast<uint32_t>(word));",
+            b"addNarrowReference(static_cast<uint32_t>(word), bnSlot);",
+        ),
+        (
+            b"addNarrowReference(static_cast<uint32_t>(word >> 32));",
+            b"addNarrowReference(static_cast<uint32_t>(word >> 32), bnSlot);",
+        ),
+        (
+            b"auto addNarrowReferences = [&](char* bits) ALWAYS_INLINE_LAMBDA",
+            b"auto addNarrowReferences = [&](char* bits, const void* bnSlot) ALWAYS_INLINE_LAMBDA",
+        ),
+        (
+            b"addNarrowReferencesInHalves(word);",
+            b"addNarrowReferencesInHalves(word, bnSlot);",
+        ),
+        (
+            b"genericAddPointer<false>(std::bit_cast<char*>(static_cast<uintptr_t>(narrow.base + word)), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);",
+            b"genericAddPointer<false>(std::bit_cast<char*>(static_cast<uintptr_t>(narrow.base + word)), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook, bnSlot);",
+        ),
+        (
+            b"genericAddPointer<false>(std::bit_cast<char*>(structure), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);",
+            b"genericAddPointer<false>(std::bit_cast<char*>(structure), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook, header);",
+        ),
+        (
+            b"addNarrowReferenceAmong(m_narrowReferencesInFrameCells, *reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(header) + offset));",
+            b"addNarrowReferenceAmong(m_narrowReferencesInFrameCells, *reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(header) + offset), reinterpret_cast<char*>(header) + offset);",
+        ),
+    ):
+        compiled = replace_once(compiled, before, after)
+    for before, after, count in (
+        (
+            b"genericAddPointer<false>(pointer, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);",
+            b"genericAddPointer<false>(pointer, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook, bnSlot);",
+            2,
+        ),
+        (
+            b"addNarrowReferencesInHalves(addressableHalvesForConservativeScan(it));",
+            b"addNarrowReferencesInHalves(addressableHalvesForConservativeScan(it), it);",
+            2,
+        ),
+        (b"addNarrowReferences(*it);", b"addNarrowReferences(*it, it);", 2),
+        (
+            b"genericAddPointer<lookForWasmCallees>(*it, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);",
+            b"genericAddPointer<lookForWasmCallees>(*it, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook, it);",
+            3,
+        ),
+    ):
+        if compiled.count(before) != count:
+            raise ValueError("Unexpected compiled-image scan call sites")
+        compiled = compiled.replace(before, after)
+    return prefix + start + compiled + end + suffix
+
+
 def transform(roots, visitor, bindings, normal_edges=False, scan_slots=False):
     if scan_slots and not normal_edges:
         raise ValueError("Slot tracing requires normal edges")
@@ -191,6 +278,7 @@ def main():
             "--scan-origin",
             "--clear-range",
             "--unwind",
+            "--compiled-unwind",
         )
     ):
         raise ValueError(
@@ -203,14 +291,21 @@ def main():
         "--scan-origin",
         "--clear-range",
         "--unwind",
+        "--compiled-unwind",
     )
     scan_origin = len(sys.argv) == 5 and sys.argv[4] in (
         "--scan-origin",
         "--clear-range",
         "--unwind",
+        "--compiled-unwind",
     )
-    unwind = len(sys.argv) == 5 and sys.argv[4] == "--unwind"
-    clear_range = len(sys.argv) == 5 and sys.argv[4] in ("--clear-range", "--unwind")
+    compiled_unwind = len(sys.argv) == 5 and sys.argv[4] == "--compiled-unwind"
+    unwind = len(sys.argv) == 5 and sys.argv[4] in ("--unwind", "--compiled-unwind")
+    clear_range = len(sys.argv) == 5 and sys.argv[4] in (
+        "--clear-range",
+        "--unwind",
+        "--compiled-unwind",
+    )
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
     runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     if bun != workspace / "bun-source" or webkit != workspace / "webkit-source":
@@ -231,6 +326,8 @@ def main():
     if tuple(map(sha, original)) != expected:
         raise ValueError("Upstream collector sources differ from pinned revisions")
     adjusted = transform(*original, normal_edges=normal_edges, scan_slots=scan_slots)
+    if compiled_unwind:
+        adjusted = (transform_compiled_slots(adjusted[0]), adjusted[1], adjusted[2])
     if clear_range:
         adjusted = (adjusted[0], adjusted[1], transform_clear_bounds(adjusted[2]))
     if unwind:
@@ -291,6 +388,7 @@ def main():
         "unwindHeaderSha256": sha(unwind_content)
         if unwind_content is not None
         else None,
+        "compiledSlots": compiled_unwind,
         "scope": "Opt-in diagnostic runtime; eventKinds lists recorded collector paths around explicit Bun.gc. Concurrent VMs and uninstrumented paths are not attributed; missing events never prove absence and overflow invalidates the trace.",
     }
     # The checkout is ephemeral; fail on any mismatch before changing any file.

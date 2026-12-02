@@ -18,6 +18,49 @@ spec.loader.exec_module(INSTRUMENT)
 
 
 class CollectorTraceTests(unittest.TestCase):
+    def test_compiled_slots_track_narrow_words_and_frame_fields(self):
+        # Reduced call-site shape from pinned WebKit ConservativeRoots.cpp.
+        pointer = b"genericAddPointer<false>(pointer, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);"
+        direct = b"genericAddPointer<lookForWasmCallees>(*it, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);"
+        source = (
+            b"\n".join(
+                (
+                    b"void ConservativeRoots::genericAddSpanOfCompiledProcess(void* begin, void* end, MarkHook& markHook)",
+                    b"    RELEASE_ASSERT(isPointerAligned(end));",
+                    b"const MarkedBlockCage::Indices& indices, uint32_t word) ALWAYS_INLINE_LAMBDA",
+                    pointer,
+                    pointer,
+                    b"auto addNarrowReference = [&](uint32_t word) ALWAYS_INLINE_LAMBDA",
+                    b"addNarrowReferenceAmong(narrow, word);",
+                    b"auto addNarrowReferencesInHalves = [&](uint64_t word) ALWAYS_INLINE_LAMBDA",
+                    b"addNarrowReference(static_cast<uint32_t>(word));",
+                    b"addNarrowReference(static_cast<uint32_t>(word >> 32));",
+                    b"auto addNarrowReferences = [&](char* bits) ALWAYS_INLINE_LAMBDA",
+                    b"addNarrowReferencesInHalves(word);",
+                    b"genericAddPointer<false>(std::bit_cast<char*>(static_cast<uintptr_t>(narrow.base + word)), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);",
+                    b"genericAddPointer<false>(std::bit_cast<char*>(structure), markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);",
+                    b"addNarrowReferenceAmong(m_narrowReferencesInFrameCells, *reinterpret_cast<uint32_t*>(reinterpret_cast<char*>(header) + offset));",
+                    b"addNarrowReferencesInHalves(addressableHalvesForConservativeScan(it));",
+                    b"addNarrowReferencesInHalves(addressableHalvesForConservativeScan(it));",
+                    b"addNarrowReferences(*it);",
+                    b"addNarrowReferences(*it);",
+                    direct,
+                    direct,
+                    direct,
+                    b"void ConservativeRoots::genericAddSpan(void* begin, void* end, MarkHook& markHook)",
+                )
+            )
+            + b"\n"
+        )
+        result = INSTRUMENT.transform_compiled_slots(source)
+        self.assertEqual(result.count(b"markHook, it);"), 3)
+        self.assertEqual(result.count(b"markHook, bnSlot);"), 3)
+        self.assertIn(b"markHook, header);", result)
+        self.assertIn(b"reinterpret_cast<char*>(header) + offset);", result)
+        self.assertIn(b"BNCollectorTraceRecord(5, begin, end);", result)
+        with self.assertRaises(ValueError):
+            INSTRUMENT.transform_compiled_slots(source.replace(direct, b"missing", 1))
+
     def test_all_expected_collector_hooks_are_installed(self):
         roots = (
             b'#include "ConservativeRoots.h"\n'
