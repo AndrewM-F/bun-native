@@ -43,6 +43,10 @@ on:
         description: Test the initial fallback, which is expected to fail on read-only ReFS files
         type: boolean
         default: false
+      windows-refs-native:
+        description: Also test real native paint and OS input with the experimental runtime
+        type: boolean
+        default: false
       windows-shard1-repeat:
         description: Repeat the unchanged Windows packaging and template shard
         type: boolean
@@ -80,7 +84,7 @@ jobs:
   windows-refs-candidate:
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-refs-candidate
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
@@ -94,7 +98,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/native-toolchain
         with:
-          rust: 'false'
+          rust: ${{ inputs.windows-refs-native && 'true' || 'false' }}
       - name: Verify and download the two source-pinned builds
         run: |
           if ($env:CANDIDATE_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'An independently verified candidate digest is required' }
@@ -269,6 +273,23 @@ jobs:
               $handle.Dispose()
             }
           }
+      - name: Verify native paint and input with the experimental runtime
+        if: inputs.windows-refs-native && !inputs.windows-refs-partial
+        run: |
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $env:BUN_NATIVE_HOST = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $env:BUN_NATIVE_HOST_PROFILE = 'release'
+          Get-FileHash -Algorithm SHA256 $env:BUN_NATIVE_HOST | ConvertTo-Json | Out-File (Join-Path $env:REFS_CONTROL 'native-host-hash.json')
+          $package = Join-Path $env:REFS_CONTROL 'native-package'
+          & $env:CANDIDATE_BUN scripts/quality/compile-aot-entries.ts --entry platform-smoke --outdir $package
+          if ($LASTEXITCODE -ne 0) { throw 'Native AOT compilation failed' }
+          $manifest = Get-Content -Raw (Join-Path $package 'manifest.json') | ConvertFrom-Json
+          if ($manifest.application.inspection.hasCompiledProgram -ne $true -or !$manifest.application.runtimeFeatures -or $manifest.application.runtimeFeatures.jit -eq 'present' -or $manifest.application.runtimeFeatures.jitRemovedRanges.count -le 0) { throw 'Native AOT inspection failed' }
+          python scripts/quality/native-platform-smoke.py --output (Join-Path $env:REFS_CONTROL 'native-development') --mode development --host-profile release --os-input -- $env:CANDIDATE_BUN tests/native/platform-smoke.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Development native paint and input failed' }
+          python scripts/quality/native-platform-smoke.py --output (Join-Path $env:REFS_CONTROL 'native-aot') --mode aot --host-profile release --os-input -- (Join-Path $package $manifest.application.file)
+          if ($LASTEXITCODE -ne 0) { throw 'AOT native paint and input failed' }
       - name: Detach the owned test volume
         if: ${{ always() }}
         run: |
@@ -288,6 +309,7 @@ jobs:
             !${{ runner.temp }}/refs-candidate-control/**/bun.exe
             !${{ runner.temp }}/refs-candidate-control/*-control.exe
             !${{ runner.temp }}/refs-candidate-control/project.tar
+            !${{ runner.temp }}/refs-candidate-control/native-package/*.exe
           if-no-files-found: warn
           retention-days: 30
   windows-rm-control:
