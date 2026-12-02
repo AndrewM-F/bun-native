@@ -137,10 +137,35 @@ jobs:
             Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL 'aot-inspection.json')
           if ($LASTEXITCODE -ne 0) { throw 'Candidate AOT compilation or inspection failed' }
           "CANDIDATE_AOT=$output" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Prepare an isolated ReFS volume when the runner lacks one
+        run: |
+          $roots = @($env:RUNNER_TEMP, (Join-Path $env:USERPROFILE 'AppData/Local/Temp'))
+          $filesystems = @($roots | ForEach-Object { (Get-Volume -DriveLetter ([IO.Path]::GetPathRoot($_).Substring(0, 1))).FileSystem })
+          if ('ReFS' -in $filesystems) { return }
+          # Only an owned dynamically allocated 2 GiB VHD is modified. Never
+          # select a host disk by number until its image identity, bus, size
+          # and empty partition state have all been independently verified.
+          $vhd = Join-Path $env:RUNNER_TEMP ("bun-native-refs-" + [guid]::NewGuid() + '.vhd')
+          if ($vhd -match '["\r\n]') { throw 'Unsafe VHD path' }
+          "REFS_TEST_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $commands = Join-Path $env:RUNNER_TEMP 'refs-vhd-create.txt'
+          @("create vdisk file=`"$vhd`" maximum=2048 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk') | Set-Content -Encoding ascii $commands
+          & diskpart.exe /s $commands | Out-File (Join-Path $env:REFS_CONTROL 'vhd-create.log')
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $vhd)) { throw 'Isolated VHD creation failed' }
+          $image = Get-DiskImage -ImagePath $vhd
+          $disks = @($image | Get-Disk)
+          if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 2GB -or $disks[0].PartitionStyle -ne 'RAW' -or $disks[0].BusType.ToString() -notin @('File Backed Virtual', 'FileBackedVirtual', 'Virtual')) { throw 'The attached image is not the expected empty virtual disk' }
+          $disk = Initialize-Disk -Number $disks[0].Number -PartitionStyle GPT -PassThru
+          $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+          if (-not $partition.DriveLetter) { throw 'No drive letter was assigned to the isolated VHD' }
+          $volume = Format-Volume -DriveLetter $partition.DriveLetter -FileSystem ReFS -NewFileSystemLabel 'BNRefsControl' -Confirm:$false -Force
+          if ($volume.FileSystem -ne 'ReFS') { throw 'The isolated test volume is not ReFS' }
+          "REFS_TEST_ROOT=$($partition.DriveLetter):\" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Compare recursive deletion on both filesystems
         run: |
           Get-Volume | Select-Object DriveLetter,FileSystem,FileSystemLabel | ConvertTo-Json | Out-File (Join-Path $env:REFS_CONTROL 'volumes.json')
           $cases = @(@{label='runner'; root=$env:RUNNER_TEMP}, @{label='user'; root=(Join-Path $env:USERPROFILE 'AppData/Local/Temp')})
+          if ($env:REFS_TEST_ROOT) { $cases += @{label='isolated-refs'; root=$env:REFS_TEST_ROOT} }
           $failures = @()
           $filesystems = @()
           foreach ($case in $cases) {
@@ -188,6 +213,15 @@ jobs:
             } finally {
               $handle.Dispose()
             }
+          }
+      - name: Detach the owned test volume
+        if: ${{ always() }}
+        run: |
+          if ($env:REFS_TEST_VHD -and (Test-Path -LiteralPath $env:REFS_TEST_VHD)) {
+            $image = Get-DiskImage -ImagePath $env:REFS_TEST_VHD
+            if ($image.Attached) { $image | Dismount-DiskImage }
+            if ((Get-DiskImage -ImagePath $env:REFS_TEST_VHD).Attached) { throw 'Isolated VHD remained attached' }
+            Remove-Item -LiteralPath $env:REFS_TEST_VHD -Force
           }
       - name: Retain comparison evidence
         if: ${{ always() }}
