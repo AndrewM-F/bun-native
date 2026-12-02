@@ -136,10 +136,15 @@ jobs:
           Get-Volume | Select-Object DriveLetter,FileSystem,FileSystemLabel | ConvertTo-Json | Out-File (Join-Path $env:REFS_CONTROL 'volumes.json')
           $cases = @(@{label='runner'; root=$env:RUNNER_TEMP}, @{label='user'; root=(Join-Path $env:USERPROFILE 'AppData/Local/Temp')})
           $failures = @()
+          $filesystems = @()
           foreach ($case in $cases) {
             $caseRoot = Join-Path $case.root ("bun-native-refs-" + [guid]::NewGuid())
             New-Item -ItemType Directory $caseRoot | Out-Null
             try {
+              $drive = [IO.Path]::GetPathRoot($caseRoot).Substring(0, 1)
+              $filesystem = (Get-Volume -DriveLetter $drive).FileSystem
+              $filesystems += $filesystem
+              "$($case.label) drive $drive filesystem $filesystem" | Add-Content (Join-Path $env:REFS_CONTROL 'case-volumes.txt')
               foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='candidate-aot'; exe=$env:CANDIDATE_AOT}, @{label='node'; exe='node'})) {
                 $dir = Join-Path $caseRoot $runtime.label
                 $runtimeArgs = if ($runtime.label -eq 'candidate-aot') { @($dir) } else { @('tests/native/windows-refs-control.mjs', $dir) }
@@ -153,6 +158,7 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $caseRoot)) { throw "Owned control cleanup failed: $caseRoot" }
             }
           }
+          if ('ReFS' -notin $filesystems -or 'NTFS' -notin $filesystems) { $failures += 'Both ReFS and NTFS control volumes are required' }
           if ($failures.Count) { throw ($failures -join '; ') }
       - name: Check locked-file failure semantics
         run: |
