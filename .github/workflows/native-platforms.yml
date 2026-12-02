@@ -130,13 +130,15 @@ jobs:
             $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter $name -File -Recurse)
             if ($baseline.Count -ne 1 -or $candidate.Count -ne 1 -or (Get-FileHash $baseline[0].FullName).Hash -ne (Get-FileHash $candidate[0].FullName).Hash) { throw "Mismatched source-build receipt: $name" }
           }
-      - name: Compile and inspect the candidate AOT control
+      - name: Compile and inspect both AOT controls
         run: |
-          $output = Join-Path $env:REFS_CONTROL 'refs-control.exe'
-          & $env:CANDIDATE_BUN -e 'import { compileApplication } from "./scripts/native/compile.ts"; console.log(JSON.stringify(compileApplication("tests/native/windows-refs-control.mjs", process.argv[1], process.cwd(), true)))' $output |
-            Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL 'aot-inspection.json')
-          if ($LASTEXITCODE -ne 0) { throw 'Candidate AOT compilation or inspection failed' }
-          "CANDIDATE_AOT=$output" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN})) {
+            $output = Join-Path $env:REFS_CONTROL "$($runtime.label)-control.exe"
+            & $runtime.exe -e 'import { compileApplication } from "./scripts/native/compile.ts"; console.log(JSON.stringify(compileApplication("tests/native/windows-refs-control.mjs", process.argv[1], process.cwd(), true)))' $output |
+              Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($runtime.label)-aot-inspection.json")
+            if ($LASTEXITCODE -ne 0) { throw "$($runtime.label) AOT compilation or inspection failed" }
+            "$($runtime.label.ToUpper())_AOT=$output" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
       - name: Prepare an isolated ReFS volume when the runner lacks one
         run: |
           $roots = @($env:RUNNER_TEMP, (Join-Path $env:USERPROFILE 'AppData/Local/Temp'))
@@ -176,14 +178,14 @@ jobs:
               $filesystem = (Get-Volume -DriveLetter $drive).FileSystem
               $filesystems += $filesystem
               "$($case.label) drive $drive filesystem $filesystem" | Add-Content (Join-Path $env:REFS_CONTROL 'case-volumes.txt')
-              foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='candidate-aot'; exe=$env:CANDIDATE_AOT}, @{label='node'; exe='node'})) {
+              foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='baseline-aot'; exe=$env:BASELINE_AOT}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='candidate-aot'; exe=$env:CANDIDATE_AOT}, @{label='node'; exe='node'})) {
                 $dir = Join-Path $caseRoot $runtime.label
-                $runtimeArgs = if ($runtime.label -eq 'candidate-aot') { @($dir) } else { @('tests/native/windows-refs-control.mjs', $dir) }
+                $runtimeArgs = if ($runtime.label -like '*-aot') { @($dir) } else { @('tests/native/windows-refs-control.mjs', $dir) }
                 & $runtime.exe @runtimeArgs | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json")
                 $code = $LASTEXITCODE
                 "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
-                if ($filesystem -eq 'ReFS' -and $runtime.label -eq 'baseline') {
-                  $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-baseline.json") | ConvertFrom-Json
+                if ($filesystem -eq 'ReFS' -and $runtime.label -in @('baseline', 'baseline-aot')) {
+                  $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
                   if ($code -eq 0 -or @($report.results | Where-Object { $_.shape -eq 'file' -and $_.error.code -eq 'EFAULT' }).Count -eq 0) { $failures += "$($case.label) baseline did not reproduce the ReFS EFAULT" }
                 }
                 if ($env:PARTIAL_CONTROL -eq 'true' -and $filesystem -eq 'ReFS' -and $runtime.label -in @('candidate', 'candidate-aot')) {
@@ -191,7 +193,7 @@ jobs:
                   $readonly = @($report.results | Where-Object { $_.shape -eq 'readonly' })
                   $other = @($report.results | Where-Object { $_.shape -ne 'readonly' })
                   if ($code -ne 1 -or $readonly.Count -ne 10 -or $other.Count -ne 50 -or @($readonly | Where-Object { -not $_.error -or -not $_.remains -or -not $_.sentinelIntact }).Count -ne 0 -or @($other | Where-Object { $_.error -or $_.remains -or -not $_.sentinelIntact }).Count -ne 0) { $failures += "$($case.label) $($runtime.label) did not match the qualified partial-fallback expectation" }
-                } elseif ($runtime.label -ne 'baseline' -and $code -ne 0) { $failures += "$($case.label) $($runtime.label) exited $code" }
+                } elseif ($runtime.label -notin @('baseline', 'baseline-aot') -and $code -ne 0) { $failures += "$($case.label) $($runtime.label) exited $code" }
               }
             } finally {
               node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $caseRoot
@@ -235,7 +237,7 @@ jobs:
           path: |
             ${{ runner.temp }}/refs-candidate-control/
             !${{ runner.temp }}/refs-candidate-control/**/bun.exe
-            !${{ runner.temp }}/refs-candidate-control/refs-control.exe
+            !${{ runner.temp }}/refs-candidate-control/*-control.exe
           if-no-files-found: warn
           retention-days: 30
   windows-rm-control:
