@@ -162,6 +162,7 @@ jobs:
             'read-dir': p => fs.readdirSync(p),
             'lstat-dir': p => fs.lstatSync(p),
             'rm-file': p => fs.rmSync(join(p, 'file'), { recursive: true, force: true }),
+            'rm-readonly-file': p => fs.rmSync(join(p, 'file'), { recursive: true, force: true }),
             'unlink-file': p => fs.unlinkSync(join(p, 'file')),
           };
           for (const [method, operation] of Object.entries(methods)) {
@@ -169,6 +170,7 @@ jobs:
               const target = join(root, `${method}-${i}`);
               fs.mkdirSync(target);
               if (method.endsWith('-file')) fs.writeFileSync(join(target, 'file'), 'control');
+              if (method === 'rm-readonly-file') fs.chmodSync(join(target, 'file'), 0o444);
               try { await operation(target); observations.push({method, i, ok:true}); }
               catch (e) { observations.push({method, i, ok:false, code:e.code, syscall:e.syscall, message:e.message}); }
             }
