@@ -281,6 +281,21 @@ def transform_weak_refs(data):
     return replace_once(data, before, after)
 
 
+def transform_null_parent_callers(visitor):
+    """Capture the enclosing native return PC for appends without a current cell.
+
+    This is diagnostic attribution, not proof that an append is a GC root.
+    The compiler may inline the visitor into the enclosing function.
+    """
+    for event, caller_event in ((2, 16), (3, 17)):
+        before = f"    if (cell) BNCollectorTraceRecord({event}, m_currentCell, cell);\n".encode()
+        after = before + (
+            f"    if (cell && !m_currentCell) BNCollectorTraceRecord({caller_event}, __builtin_return_address(0), cell);\n".encode()
+        )
+        visitor = replace_once(visitor, before, after)
+    return visitor
+
+
 def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise ValueError(
@@ -297,6 +312,7 @@ def main():
             "--unwind",
             "--compiled-unwind",
             "--compiled-weakrefs",
+            "--compiled-root-callers",
         )
     ):
         raise ValueError(
@@ -311,6 +327,7 @@ def main():
         "--unwind",
         "--compiled-unwind",
         "--compiled-weakrefs",
+        "--compiled-root-callers",
     )
     scan_origin = len(sys.argv) == 5 and sys.argv[4] in (
         "--scan-origin",
@@ -318,22 +335,30 @@ def main():
         "--unwind",
         "--compiled-unwind",
         "--compiled-weakrefs",
+        "--compiled-root-callers",
     )
-    weak_refs = len(sys.argv) == 5 and sys.argv[4] == "--compiled-weakrefs"
+    root_callers = len(sys.argv) == 5 and sys.argv[4] == "--compiled-root-callers"
+    weak_refs = len(sys.argv) == 5 and sys.argv[4] in (
+        "--compiled-weakrefs",
+        "--compiled-root-callers",
+    )
     compiled_unwind = len(sys.argv) == 5 and sys.argv[4] in (
         "--compiled-unwind",
         "--compiled-weakrefs",
+        "--compiled-root-callers",
     )
     unwind = len(sys.argv) == 5 and sys.argv[4] in (
         "--unwind",
         "--compiled-unwind",
         "--compiled-weakrefs",
+        "--compiled-root-callers",
     )
     clear_range = len(sys.argv) == 5 and sys.argv[4] in (
         "--clear-range",
         "--unwind",
         "--compiled-unwind",
         "--compiled-weakrefs",
+        "--compiled-root-callers",
     )
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
     runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -366,6 +391,12 @@ def main():
     adjusted = transform(*original, normal_edges=normal_edges, scan_slots=scan_slots)
     if compiled_unwind:
         adjusted = (transform_compiled_slots(adjusted[0]), adjusted[1], adjusted[2])
+    if root_callers:
+        adjusted = (
+            adjusted[0],
+            transform_null_parent_callers(adjusted[1]),
+            adjusted[2],
+        )
     if clear_range:
         adjusted = (adjusted[0], adjusted[1], transform_clear_bounds(adjusted[2]))
     if unwind:
@@ -408,7 +439,9 @@ def main():
         "originalSha256": list(map(sha, original)),
         "instrumentedSha256": list(map(sha, adjusted)),
         "headerSha256": sha(content),
-        "eventKinds": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        "eventKinds": list(range(1, 18))
+        if root_callers
+        else [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
         if weak_refs
         else [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
         if unwind

@@ -35,6 +35,26 @@ class CollectorTraceTests(unittest.TestCase):
                 source.replace(b"m_lastAccessVersion", b"changed")
             )
 
+    def test_null_parent_caller_trace_preserves_append_events(self):
+        source = (
+            b"    if (cell) BNCollectorTraceRecord(2, m_currentCell, cell);\n"
+            b"    if (cell) BNCollectorTraceRecord(3, m_currentCell, cell);\n"
+        )
+        result = INSTRUMENT.transform_null_parent_callers(source)
+        for event in (b"2", b"3"):
+            self.assertIn(
+                b"BNCollectorTraceRecord(" + event + b", m_currentCell, cell)", result
+            )
+        for event in (b"16", b"17"):
+            self.assertIn(
+                b"if (cell && !m_currentCell) BNCollectorTraceRecord("
+                + event
+                + b", __builtin_return_address(0), cell)",
+                result,
+            )
+        with self.assertRaises(ValueError):
+            INSTRUMENT.transform_null_parent_callers(source.replace(b"(3,", b"(4,"))
+
     def test_compiled_slots_track_narrow_words_and_frame_fields(self):
         # Reduced call-site shape from pinned WebKit ConservativeRoots.cpp.
         pointer = b"genericAddPointer<false>(pointer, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);"
