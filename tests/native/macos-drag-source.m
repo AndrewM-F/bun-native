@@ -400,10 +400,14 @@ static NSDictionary *command(NSString *line) {
             post_mouse(kCGEventLeftMouseDragged, CGPointMake(start.x + 4 * step, start.y));
             pause_ms(20);
         }
+        // Session creation and pasteboard population can outlast these posted
+        // events. Confirm AppKit has tracked a point inside the source before
+        // crossing into the destination, so the crossing is not lost.
+        NSInteger sourceReposts = drag_to(CGPointMake(start.x + 12, start.y));
         NSInteger reposts = drag_to(point);
         return @{@"entered": @YES, @"legacyFilenames": @(legacyFilenames),
             @"screenPoint": @[@(point.x), @(point.y)], @"sessionMoves": @(session_moves(NULL)),
-            @"reposts": @(reposts)};
+            @"sourceReposts": @(sourceReposts), @"reposts": @(reposts)};
     }
     if ([verb isEqualToString:@"move"]) {
         CGPoint point = target_point(rest);
