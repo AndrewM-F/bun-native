@@ -15,6 +15,8 @@ def verify(root):
         or receipt["commit"] != "16f35a2c881b815a2b6cdfd6687988e84f8447d8"
     ):
         raise ValueError("Unexpected XIM source identity")
+    if receipt["patches"] != {}:
+        raise ValueError("Unexpected XIM source patch")
     expected = set(receipt["files"]) | {
         "bun-native/upstream.json",
         "bun-native/README.md",
