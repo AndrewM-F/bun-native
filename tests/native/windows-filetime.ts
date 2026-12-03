@@ -45,6 +45,11 @@ type FiletimeRunner = (
   stdout: Uint8Array
 }
 
+/** Run the same bounded subprocess in the helper and its Windows control. */
+export function runFiletimeEvidence(command: string[], env: NodeJS.ProcessEnv) {
+  return Bun.spawnSync(command, { env, stdout: 'pipe', stderr: 'ignore', timeout: 15_000 })
+}
+
 /** Best effort: an unavailable diagnostic must never replace the original failure. */
 export function windowsFiletimeEvidence(
   path: string,
@@ -57,9 +62,7 @@ export function windowsFiletimeEvidence(
     const command = Buffer.from(readFiletime, 'utf16le').toString('base64')
     const argv = [powershell, '-NoProfile', '-NonInteractive', '-EncodedCommand', command]
     const env = { ...process.env, BUN_NATIVE_MTIME_EVIDENCE_PATH: path }
-    const result = run
-      ? run(argv, env)
-      : Bun.spawnSync(argv, { env, stdout: 'pipe', stderr: 'ignore', timeout: 15_000 })
+    const result = run ? run(argv, env) : runFiletimeEvidence(argv, env)
     if (!result.success || result.stdout.length > 64) return null
     return parseFiletimeEvidence(Buffer.from(result.stdout).toString())
   } catch {
