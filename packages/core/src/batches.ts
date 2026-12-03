@@ -30,9 +30,22 @@ type Member = { entry: BatchEntry; transaction?: Transaction } & (
   | { failed: true; error: unknown }
 )
 
+/** A finished entry cannot keep caller closures or its settled promise alive. */
+const consumedEntry = () => {
+  throw new NativeStateError('invalid_state', 'Batch entry has already settled')
+}
+
+export function settleEntry(entry: BatchEntry, failed: boolean, value: unknown): void {
+  const callback = failed ? entry.reject : entry.resolve
+  entry.update = consumedUpdate
+  entry.resolve = consumedEntry
+  entry.reject = consumedEntry
+  callback.call(entry, value)
+}
+
 function settle(member: Member): void {
-  if (member.failed) member.entry.reject(member.error)
-  else member.entry.resolve(member.value)
+  if (member.failed) settleEntry(member.entry, true, member.error)
+  else settleEntry(member.entry, false, member.value)
 }
 
 function isThenable(value: unknown): boolean {
