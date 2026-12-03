@@ -353,7 +353,7 @@ pub fn info(handle: BorrowedHandle<'_>) -> io::Result<Info> {
     Ok(Info {
         attributes: basic.FileAttributes,
         reparse_tag: tag.ReparseTag,
-        directory: standard.Directory,
+        directory: standard.Directory != 0,
         size: u64::try_from(standard.EndOfFile).unwrap_or(0),
         last_write: basic.LastWriteTime,
         disk,
@@ -492,7 +492,7 @@ pub fn delete(handle: BorrowedHandle<'_>) -> io::Result<()> {
         return Err(error);
     }
     // File systems without POSIX deletion remove the name when the last handle closes.
-    let legacy = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let legacy = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: as above.
     let ok = unsafe {
         SetFileInformationByHandle(
