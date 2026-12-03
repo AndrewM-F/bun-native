@@ -20,7 +20,12 @@ def inspect(
     weak_refs=False,
     root_callers=False,
     parent_stacks=False,
+    fast_edges=False,
 ):
+    if fast_edges and parent_stacks:
+        raise ValueError("Fast edge and parent stack modes are separate")
+    if fast_edges and not root_callers:
+        raise ValueError("Fast edge tracing requires root caller tracing")
     if parent_stacks and not root_callers:
         raise ValueError("Parent stack tracing requires root caller tracing")
     if root_callers and not weak_refs:
@@ -71,22 +76,26 @@ def inspect(
         epochs.add(epoch)
         hits = collections.Counter()
         kinds = collections.Counter()
+        allowed_kinds = (
+            set(range(1, 18)) | {21}
+            if fast_edges
+            else range(
+                1,
+                21
+                if parent_stacks
+                else 18
+                if root_callers
+                else 16
+                if weak_refs
+                else 14,
+            )
+        )
         for source, target, kind, reserved in struct.iter_unpack(
             "<QQII", memoryview(data)[40:]
         ):
             if (
                 not target
-                or kind
-                not in range(
-                    1,
-                    21
-                    if parent_stacks
-                    else 18
-                    if root_callers
-                    else 16
-                    if weak_refs
-                    else 14,
-                )
+                or kind not in allowed_kinds
                 or reserved
                 or (kind in (14, 15, 16, 17, 18, 19, 20) and not source)
             ):
@@ -148,6 +157,7 @@ def main():
     parser.add_argument("--weak-refs", action="store_true")
     parser.add_argument("--root-callers", action="store_true")
     parser.add_argument("--parent-stacks", action="store_true")
+    parser.add_argument("--fast-edges", action="store_true")
     args = parser.parse_args()
     result = inspect(
         json.loads(args.report.read_text()),
@@ -157,6 +167,7 @@ def main():
         args.weak_refs,
         args.root_callers,
         args.parent_stacks,
+        args.fast_edges,
     )
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))

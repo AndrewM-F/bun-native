@@ -23,7 +23,12 @@ def trace_paths(
     weak_refs=False,
     root_callers=False,
     parent_stacks=False,
+    fast_edges=False,
 ):
+    if fast_edges and parent_stacks:
+        raise ValueError("Fast edge and parent stack modes are separate")
+    if fast_edges and not root_callers:
+        raise ValueError("Fast edge tracing requires root caller tracing")
     if parent_stacks and not root_callers:
         raise ValueError("Parent stack tracing requires root caller tracing")
     if root_callers and not weak_refs:
@@ -66,36 +71,34 @@ def trace_paths(
     stack_pcs = collections.defaultdict(list)
     pc_images = collections.defaultdict(set)
     kinds = set()
+    allowed_kinds = (
+        set(range(1, 18)) | {21}
+        if fast_edges
+        else set(range(1, 21))
+        if parent_stacks
+        else set(range(1, 18))
+        if root_callers
+        else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+        if weak_refs
+        else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
+        if unwind
+        else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+        if clear_bounds
+        else {1, 2, 3, 4, 5, 6, 7, 8}
+        if scan_origins
+        else {1, 2, 3, 4, 5}
+        if scan_slots
+        else {1, 2, 3}
+    )
     for source, target, kind, reserved in struct.iter_unpack(
         "<QQII", memoryview(data)[40:]
     ):
-        if (
-            not target
-            or kind
-            not in (
-                set(range(1, 21))
-                if parent_stacks
-                else set(range(1, 18))
-                if root_callers
-                else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
-                if weak_refs
-                else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13}
-                if unwind
-                else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-                if clear_bounds
-                else {1, 2, 3, 4, 5, 6, 7, 8}
-                if scan_origins
-                else {1, 2, 3, 4, 5}
-                if scan_slots
-                else {1, 2, 3}
-            )
-            or reserved
-        ):
+        if not target or kind not in allowed_kinds or reserved:
             raise ValueError("Malformed trace record")
         kinds.add(kind)
         if kind == 1:
             roots.add(target)
-        elif kind in (2, 3) and source:
+        elif kind in (2, 3, 21) and source:
             incoming[target].add((source, kind))
         elif kind == 4:
             if not source:
@@ -229,7 +232,11 @@ def trace_paths(
                 path_records.append(
                     {
                         "address": hex(found),
-                        "event": "hidden" if kind == 2 else "ordinary",
+                        "event": "hidden"
+                        if kind == 2
+                        else "fast"
+                        if kind == 21
+                        else "ordinary",
                     }
                 )
         paths.append({"target": hex(target), "path": path_records})
@@ -284,6 +291,7 @@ def main():
     parser.add_argument("--weak-refs", action="store_true")
     parser.add_argument("--root-callers", action="store_true")
     parser.add_argument("--parent-stacks", action="store_true")
+    parser.add_argument("--fast-edges", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -297,6 +305,7 @@ def main():
                 weak_refs=args.weak_refs,
                 root_callers=args.root_callers,
                 parent_stacks=args.parent_stacks,
+                fast_edges=args.fast_edges,
             ),
             indent=2,
         )

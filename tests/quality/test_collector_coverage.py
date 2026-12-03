@@ -71,6 +71,30 @@ class CollectorCoverageTests(unittest.TestCase):
                 ]
             )
 
+    def test_fast_edge_records_require_explicit_mode(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            report = {
+                "mode": "aot",
+                "revision": "pinned",
+                "pid": 42,
+                "before": "0x123",
+                "after": "0x123",
+                "weakAddress": "0x456",
+            }
+            records = [(10, 0x123, 1, 0), (0x456, 0x123, 15, 0), (0, 0x123, 21, 0)]
+            (directory / "bn-gc-42-1.bin").write_bytes(
+                struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 1, 3, 3)
+                + b"".join(struct.pack("<QQII", *row) for row in records)
+            )
+            with self.assertRaises(ValueError):
+                CONTROL.inspect(report, directory, "aot", "pinned", True, True)
+            self.assertTrue(
+                CONTROL.inspect(
+                    report, directory, "aot", "pinned", True, True, False, True
+                )["weakRefObserved"]
+            )
+
     def test_mentions_are_reported_without_requiring_a_path(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)

@@ -69,6 +69,7 @@ def mode_settings(args):
         ["--aot-trimmed-trace"],
         ["--aot-trimmed-root-callers"],
         ["--aot-trimmed-parent-stacks"],
+        ["--aot-trimmed-fast-edges"],
         ["--aot-trimmed-calibration"],
     ):
         raise ValueError("Unexpected arguments")
@@ -82,6 +83,7 @@ def mode_settings(args):
         ["--aot-trimmed-trace"],
         ["--aot-trimmed-root-callers"],
         ["--aot-trimmed-parent-stacks"],
+        ["--aot-trimmed-fast-edges"],
         ["--aot-trimmed-calibration"],
     )
     calibration = args in (
@@ -111,7 +113,9 @@ def adapter_settings(args):
     return adapter, args
 
 
-def inspect_native_trace(directory, root_callers=False, parent_stacks=False):
+def inspect_native_trace(
+    directory, root_callers=False, parent_stacks=False, fast_edges=False
+):
     """Validate bounded trace records and bind each explicit collection to its epoch."""
     spec = importlib.util.spec_from_file_location(
         "headless_trace_validation",
@@ -131,6 +135,7 @@ def inspect_native_trace(directory, root_callers=False, parent_stacks=False):
         weak_refs=True,
         root_callers=root_callers,
         parent_stacks=parent_stacks,
+        fast_edges=fast_edges,
     )
     labels = [
         "mounted view after 20 warmup updates",
@@ -188,7 +193,7 @@ def main():
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
         24
-        if mode_args == ["--aot-trimmed-parent-stacks"]
+        if mode_args in (["--aot-trimmed-parent-stacks"], ["--aot-trimmed-fast-edges"])
         else 12
         if performance
         or mode_args
@@ -201,7 +206,10 @@ def main():
         else 3
     )
     parent_stacks = mode_args == ["--aot-trimmed-parent-stacks"]
-    root_callers = parent_stacks or mode_args == ["--aot-trimmed-root-callers"]
+    fast_edges = mode_args == ["--aot-trimmed-fast-edges"]
+    root_callers = (
+        parent_stacks or fast_edges or mode_args == ["--aot-trimmed-root-callers"]
+    )
     tracing = root_callers or mode_args == ["--aot-trimmed-trace"]
     host, module, baseline, candidate = [
         Path(x).resolve(strict=True) for x in sys.argv[1:5]
@@ -220,6 +228,7 @@ def main():
             ["--aot-trimmed-trace"],
             ["--aot-trimmed-root-callers"],
             ["--aot-trimmed-parent-stacks"],
+            ["--aot-trimmed-fast-edges"],
             ["--aot-trimmed-calibration"],
         )
         else "JIT-present compiled-program diagnostic"
@@ -316,7 +325,10 @@ def main():
                     )
             if tracing and name == "candidate":
                 record["collectorTraces"] = inspect_native_trace(
-                    trace_dir, root_callers=root_callers, parent_stacks=parent_stacks
+                    trace_dir,
+                    root_callers=root_callers,
+                    parent_stacks=parent_stacks,
+                    fast_edges=fast_edges,
                 )
             record.update(
                 exit=result.returncode,

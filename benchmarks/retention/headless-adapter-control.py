@@ -26,7 +26,12 @@ def inspect_collector_traces(
     weak_refs=False,
     root_callers=False,
     parent_stacks=False,
+    fast_edges=False,
 ):
+    if fast_edges and parent_stacks:
+        raise ValueError("Fast edge and parent stack modes are separate")
+    if fast_edges and not root_callers:
+        raise ValueError("Fast edge tracing requires root caller tracing")
     if parent_stacks and not root_callers:
         raise ValueError("Parent stack tracing requires root caller tracing")
     if root_callers and not weak_refs:
@@ -57,11 +62,14 @@ def inspect_collector_traces(
         allowed_kinds |= {16, 17}
     if parent_stacks:
         allowed_kinds |= {18, 19, 20}
+    if fast_edges:
+        allowed_kinds.add(21)
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("Instrumented process emitted no collector traces")
     results = []
     event_kinds = set()
+    has_fast_parent = False
     for path in files:
         with path.open("rb") as stream:
             header = stream.read(40)
@@ -101,6 +109,8 @@ def inspect_collector_traces(
                     ):
                         raise ValueError("Malformed collector trace record")
                     event_kinds.add(kind)
+                    if fast_edges and kind == 21 and source:
+                        has_fast_parent = True
                     if root_callers and kind in (2, 3) and not source:
                         null_parents.add((kind, target))
                     elif root_callers and kind in (16, 17):
@@ -134,6 +144,7 @@ def inspect_collector_traces(
         or (scan_origins and not event_kinds.intersection({6, 7, 8}))
         or (weak_refs and not event_kinds.intersection({14, 15}))
         or (root_callers and not event_kinds.intersection({16, 17}))
+        or (fast_edges and not has_fast_parent)
     ):
         raise ValueError("Collector trace did not exercise all requested paths")
     return results
@@ -300,6 +311,11 @@ def main():
     weak_refs = os.environ.get("BN_COLLECTOR_TRACE_WEAKREFS") == "1"
     root_callers = os.environ.get("BN_COLLECTOR_TRACE_ROOT_CALLERS") == "1"
     parent_stacks = os.environ.get("BN_COLLECTOR_TRACE_PARENT_STACKS") == "1"
+    fast_edges = os.environ.get("BN_COLLECTOR_TRACE_FAST_EDGES") == "1"
+    if fast_edges and parent_stacks:
+        raise ValueError("Fast edge and parent stack modes are separate")
+    if fast_edges and not root_callers:
+        raise ValueError("Fast edge tracing requires root caller tracing")
     if parent_stacks and not root_callers:
         raise ValueError("Parent stack tracing requires root caller tracing")
     if root_callers and not weak_refs:
@@ -356,6 +372,7 @@ def main():
         "collectorTraceWeakRefs": weak_refs,
         "collectorTraceRootCallers": root_callers,
         "collectorTraceParentStacks": parent_stacks,
+        "collectorTraceFastEdges": fast_edges,
         "stackPreloadSha256": digest(Path(stack_preload)) if stack_preload else None,
     }
     (output / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
@@ -377,6 +394,7 @@ def main():
             env.pop("BN_COLLECTOR_TRACE_WEAKREFS", None)
             env.pop("BN_COLLECTOR_TRACE_ROOT_CALLERS", None)
             env.pop("BN_COLLECTOR_TRACE_PARENT_STACKS", None)
+            env.pop("BN_COLLECTOR_TRACE_FAST_EDGES", None)
             env.pop("BN_COLLECTOR_TRACE_STACK_PRELOAD", None)
             env.pop("BN_COLLECTOR_TRACE_DIR", None)
             trace_directory = output / f"{trial:02}-{mode}-collector-trace"
@@ -449,6 +467,7 @@ def main():
                         weak_refs=weak_refs,
                         root_callers=root_callers,
                         parent_stacks=parent_stacks,
+                        fast_edges=fast_edges,
                     )
                     if trace_mode
                     else None

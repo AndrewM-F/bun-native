@@ -153,6 +153,37 @@ class CollectorPathTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ANALYZE.trace_paths(trace, [42], parent_stacks=True, **opts)
 
+    def test_fast_edges_join_paths_without_treating_null_parents_as_roots(self):
+        with tempfile.TemporaryDirectory() as temp:
+            trace = Path(temp) / "trace.bin"
+            records = [
+                (100, 1, 1, 0),
+                (1, 2, 3, 0),
+                (2, 3, 2, 0),
+                (120, 1, 4, 0),
+                (100, 200, 5, 0),
+                (100, 200, 6, 0),
+                (101, 110, 9, 0),
+                (110, 118, 10, 0),
+                (115, 1000, 12, 0),
+                (2, 42, 21, 0),
+                (0, 43, 21, 0),
+            ]
+            write_trace(trace, records)
+            opts = {
+                "scan_slots": True,
+                "scan_origins": True,
+                "clear_bounds": True,
+                "unwind": True,
+                "weak_refs": True,
+                "root_callers": True,
+            }
+            with self.assertRaises(ValueError):
+                ANALYZE.trace_paths(trace, [42], **opts)
+            result = ANALYZE.trace_paths(trace, [42, 43], fast_edges=True, **opts)
+            self.assertEqual(result["paths"][0]["path"][-1]["event"], "fast")
+            self.assertIsNone(result["paths"][1]["path"])
+
     def test_path_uses_only_recorded_edges(self):
         with tempfile.TemporaryDirectory() as temp:
             trace = Path(temp) / "trace.bin"

@@ -300,6 +300,28 @@ class RetentionScanDiagnosticTests(unittest.TestCase):
                 )[0]["records"],
                 14,
             )
+            fast_rows = [
+                (1, 2, kind, 0)
+                for kind in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 15, 17)
+            ] + [(0, 2, 3, 0), (0, 5, 21, 0), (7, 5, 21, 0)]
+            trace.write_bytes(
+                header(len(fast_rows), len(fast_rows))
+                + b"".join(struct.pack("<QQII", *row) for row in fast_rows)
+            )
+            self.assertEqual(
+                CONTROL.inspect_collector_traces(
+                    directory,
+                    weak_refs=True,
+                    root_callers=True,
+                    fast_edges=True,
+                    **options,
+                )[0]["records"],
+                len(fast_rows),
+            )
+            with self.assertRaises(ValueError):
+                CONTROL.inspect_collector_traces(
+                    directory, weak_refs=True, root_callers=True, **options
+                )
             stack_rows = [
                 (1, 2, kind, 0)
                 for kind in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 15, 17)
