@@ -224,6 +224,12 @@ fn leaf_deletion_preserves_siblings_and_the_committed_tree() {
     assert_eq!(prepared.tree.text_bytes, tree.text_bytes - 1);
     assert_eq!(tree.node(id(2)).unwrap().children(), &[id(3), id(4)]);
     assert!(tree.node(id(3)).is_some());
+    rejected(
+        &tree,
+        vec![delete(3), delete(3)],
+        4,
+        ErrorCode::InvalidHandle,
+    );
     rejected(&prepared.tree, vec![delete(3)], 4, ErrorCode::InvalidHandle);
 }
 
