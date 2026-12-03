@@ -98,6 +98,7 @@ class XimProvenance(unittest.TestCase):
             "Cargo.toml",
             "xim-ctext/src/lib.rs",
             f"bun-native/{PATCH}",
+            "bun-native/Cargo.toml.upstream",
         ):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 copy = Path(directory) / "xim"
@@ -106,6 +107,14 @@ class XimProvenance(unittest.TestCase):
                     stream.write(b"\n# unreviewed\n")
                 with self.assertRaises(ValueError):
                     verify(copy)
+
+    def test_rejects_unlisted_vendor_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            copy = Path(directory) / "xim"
+            shutil.copytree(PACKAGE, copy)
+            (copy / "unexpected.rs").write_text("// not in the upstream receipt\n")
+            with self.assertRaisesRegex(ValueError, "vendor inventory changed"):
+                verify(copy)
 
 
 if __name__ == "__main__":
