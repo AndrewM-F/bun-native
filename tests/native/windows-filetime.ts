@@ -1,6 +1,7 @@
 /** Independent Windows metadata read for a failed filesystem timestamp comparison. */
 const readFiletime = String.raw`
 $ErrorActionPreference = 'Stop'
+[Console]::Error.WriteLine('BN_FILETIME_STARTED')
 Add-Type -TypeDefinition @'
 using System;
 using System.ComponentModel;
@@ -23,7 +24,10 @@ public static class FiletimeEvidence {
   }
 }
 '@
-[Console]::Out.Write([FiletimeEvidence]::LastWrite($env:BUN_NATIVE_MTIME_EVIDENCE_PATH).ToString([Globalization.CultureInfo]::InvariantCulture))
+[Console]::Error.WriteLine('BN_FILETIME_TYPE_READY')
+$ticks = [FiletimeEvidence]::LastWrite($env:BUN_NATIVE_MTIME_EVIDENCE_PATH)
+[Console]::Error.WriteLine('BN_FILETIME_READ_DONE')
+[Console]::Out.Write($ticks.ToString([Globalization.CultureInfo]::InvariantCulture))
 `
 const writeFiletime = String.raw`
 $ErrorActionPreference = 'Stop'
@@ -47,7 +51,7 @@ type FiletimeRunner = (
 
 /** Run the same bounded subprocess in the helper and its Windows control. */
 export function runFiletimeEvidence(command: string[], env: NodeJS.ProcessEnv) {
-  return Bun.spawnSync(command, { env, stdout: 'pipe', stderr: 'ignore', timeout: 15_000 })
+  return Bun.spawnSync(command, { env, stdout: 'pipe', stderr: 'pipe', timeout: 15_000 })
 }
 
 /** Best effort: an unavailable diagnostic must never replace the original failure. */
