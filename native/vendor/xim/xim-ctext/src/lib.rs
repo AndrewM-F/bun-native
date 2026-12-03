@@ -120,16 +120,23 @@ macro_rules! decode {
 }
 
 pub fn compound_text_to_utf8(bytes: &[u8]) -> Result<String, DecodeError> {
-    let split = bytes.split(|&b| b == 0x1b);
-
+    let mut split = bytes.split(|&b| b == 0x1b);
+    // The initial segment has no preceding ESC and is always literal.
+    let first = split.next().unwrap_or_default();
+    let next = match split.next() {
+        Some(next) => next,
+        None => return Ok(encoding_rs::mem::decode_latin1(first).into_owned()),
+    };
     let mut result = String::new();
+    if !first.is_empty() {
+        result.push_str(&encoding_rs::mem::decode_latin1(first));
+    }
 
-    for chunk in split {
+    for chunk in core::iter::once(next).chain(split) {
         let mut iter = chunk.iter();
         match (iter.next(), iter.next()) {
             // ESC ( B designates ASCII into G0; it is not text.
-            // The first chunk has no preceding ESC and must remain literal.
-            (Some(0x28), Some(0x42)) if chunk.as_ptr() != bytes.as_ptr() => {
+            (Some(0x28), Some(0x42)) => {
                 let out = encoding_rs::mem::decode_latin1(iter.as_slice());
                 result.push_str(&out);
             }
@@ -310,6 +317,21 @@ mod tests {
             "onetwo"
         );
         assert_eq!(crate::compound_text_to_utf8(b"").unwrap(), "");
+    }
+
+    #[test]
+    fn initial_plain_text_does_not_become_a_designation() {
+        for input in ["%Gplain", "%@plain", "$(plain", "-Aplain", "(Bplain"] {
+            assert_eq!(
+                crate::compound_text_to_utf8(input.as_bytes()).unwrap(),
+                input
+            );
+        }
+        assert_eq!(
+            crate::compound_text_to_utf8(b"%Gplain\x1b(Bafter").unwrap(),
+            "%Gplainafter"
+        );
+        assert_eq!(crate::compound_text_to_utf8(b"\xe9").unwrap(), "é");
     }
 
     #[test]

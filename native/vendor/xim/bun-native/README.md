@@ -8,6 +8,7 @@ omitted. `upstream.json` records the original file hashes; the quality test
 checks the inventory, source bytes and the manifest adjustment. Two upstream
 whitespace-only defects are normalized for the repository's whitespace gate.
 `ascii-designation.patch` fixes the decoder treating the `ESC ( B` ASCII
-designation as text, including after Japanese input. The verifier reverses
-that reviewed patch before comparing the original upstream source hash.
+designation as text, including after Japanese input, and preserves literal
+initial text that resembles a designation. The verifier reverses that
+reviewed patch before comparing the original upstream source hash.
 Remove this local copy when a compatible GPUI/XIM revision supports the upgrade.

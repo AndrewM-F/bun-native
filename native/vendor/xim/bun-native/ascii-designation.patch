@@ -1,19 +1,30 @@
 --- a/xim-ctext/src/lib.rs
 +++ b/xim-ctext/src/lib.rs
-@@ -123 +123 @@
+@@ -123,2 +123,7 @@
 -    let split: Vec<&[u8]> = bytes.split(|&b| b == 0x1b).collect();
-+    let split = bytes.split(|&b| b == 0x1b);
-@@ -129,0 +130,6 @@
+-
++    let mut split = bytes.split(|&b| b == 0x1b);
++    // The initial segment has no preceding ESC and is always literal.
++    let first = split.next().unwrap_or_default();
++    let next = match split.next() {
++        Some(next) => next,
++        None => return Ok(encoding_rs::mem::decode_latin1(first).into_owned()),
++    };
+@@ -126,2 +131,5 @@
+-
+-    for chunk in split {
++    if !first.is_empty() {
++        result.push_str(&encoding_rs::mem::decode_latin1(first));
++    }
++
++    for chunk in core::iter::once(next).chain(split) {
+@@ -129,0 +138,5 @@
 +            // ESC ( B designates ASCII into G0; it is not text.
-+            // The first chunk has no preceding ESC and must remain literal.
-+            (Some(0x28), Some(0x42)) if chunk.as_ptr() != bytes.as_ptr() => {
++            (Some(0x28), Some(0x42)) => {
 +                let out = encoding_rs::mem::decode_latin1(iter.as_slice());
 +                result.push_str(&out);
 +            }
-@@ -288,0 +295,18 @@
-+    }
-+
-+    #[test]
+@@ -291,0 +305,33 @@
 +    fn ascii_designation_preserves_following_text() {
 +        assert_eq!(
 +            crate::compound_text_to_utf8(b"before\x1b(Bafter").unwrap(),
@@ -29,3 +40,21 @@
 +            "onetwo"
 +        );
 +        assert_eq!(crate::compound_text_to_utf8(b"").unwrap(), "");
++    }
++
++    #[test]
++    fn initial_plain_text_does_not_become_a_designation() {
++        for input in ["%Gplain", "%@plain", "$(plain", "-Aplain", "(Bplain"] {
++            assert_eq!(
++                crate::compound_text_to_utf8(input.as_bytes()).unwrap(),
++                input
++            );
++        }
++        assert_eq!(
++            crate::compound_text_to_utf8(b"%Gplain\x1b(Bafter").unwrap(),
++            "%Gplainafter"
++        );
++        assert_eq!(crate::compound_text_to_utf8(b"\xe9").unwrap(), "é");
++    }
++
++    #[test]
