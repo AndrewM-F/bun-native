@@ -234,11 +234,16 @@ def main():
     root.mkdir(parents=True, exist_ok=False)
     runtimes = {"baseline": baseline, "candidate": candidate}
     control_module = os.environ.get("BN_CONTROL_MODULE")
+    control_kind = os.environ.get("BN_CONTROL_KIND")
+    if bool(control_module) != bool(control_kind) or (
+        control_kind and control_kind not in ("parent-links", "error-handler")
+    ):
+        raise ValueError("Invalid Solid control identity")
     if control_module and (
         adapter != "solid"
         or mode_args not in (["--aot-trimmed-calibration"], ["--aot-trimmed-extended"])
     ):
-        raise ValueError("Parent control requires the Solid untraced AOT modes")
+        raise ValueError("Solid control requires the untraced Solid AOT modes")
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
     execution = (
         "JIT-removed AOT diagnostic"
@@ -265,7 +270,7 @@ def main():
                 "candidateModuleSha256": sha(Path(control_module).resolve(strict=True))
                 if control_module
                 else sha(module),
-                "comparisonKind": "source-matched Solid parent-link control"
+                "comparisonKind": f"source-matched Solid {control_kind} control"
                 if control_module
                 else "runtime control",
                 "runtimeSha256": {k: sha(v) for k, v in runtimes.items()},
