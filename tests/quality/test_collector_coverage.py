@@ -89,11 +89,11 @@ class CollectorCoverageTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 CONTROL.inspect(report, directory, "aot", "pinned", True, True)
-            self.assertTrue(
-                CONTROL.inspect(
-                    report, directory, "aot", "pinned", True, True, False, True
-                )["weakRefObserved"]
+            result = CONTROL.inspect(
+                report, directory, "aot", "pinned", True, True, False, True
             )
+            self.assertTrue(result["weakRefObserved"])
+            self.assertTrue(result["fastEdgeObserved"])
 
     def test_mentions_are_reported_without_requiring_a_path(self):
         with tempfile.TemporaryDirectory() as temp:
