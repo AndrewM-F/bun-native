@@ -252,7 +252,13 @@ def main():
     if bool(control_module) != bool(control_kind) or (
         control_kind
         and control_kind
-        not in ("parent-links", "error-handler", "fixture-references", "combined")
+        not in (
+            "parent-links",
+            "error-handler",
+            "fixture-references",
+            "cycle-reference",
+            "combined",
+        )
     ):
         raise ValueError("Invalid Solid control identity")
     if control_module and (
