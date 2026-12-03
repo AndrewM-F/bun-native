@@ -55,6 +55,28 @@ class CollectorTraceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             INSTRUMENT.transform_null_parent_callers(source.replace(b"(3,", b"(4,"))
 
+    def test_parent_stack_hook_only_follows_null_parent_events(self):
+        roots = b'extern "C" void BNCollectorTraceRecord(uint32_t kind, const void* source, const void* target) { BNTrace::record(kind, source, target); }\n'
+        visitor = (
+            b'extern "C" void BNCollectorTraceRecord(uint32_t, const void*, const void*);\n'
+            + b"".join(
+                f"    if (cell && !m_currentCell) BNCollectorTraceRecord({kind}, __builtin_return_address(0), cell);\n".encode()
+                for kind in (16, 17)
+            )
+        )
+        traced_roots, traced_visitor = INSTRUMENT.transform_parent_stacks(
+            roots, visitor
+        )
+        self.assertIn(b"BNCollectorTraceActive()", traced_roots)
+        self.assertEqual(
+            traced_visitor.count(
+                b"if (cell && !m_currentCell) BNCollectorTraceParentStack(cell);"
+            ),
+            2,
+        )
+        with self.assertRaises(ValueError):
+            INSTRUMENT.transform_parent_stacks(roots, visitor.replace(b"(17,", b"(18,"))
+
     def test_compiled_slots_track_narrow_words_and_frame_fields(self):
         # Reduced call-site shape from pinned WebKit ConservativeRoots.cpp.
         pointer = b"genericAddPointer<false>(pointer, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);"

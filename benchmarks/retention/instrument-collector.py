@@ -296,6 +296,34 @@ def transform_null_parent_callers(visitor):
     return visitor
 
 
+def transform_parent_stacks(roots, visitor):
+    """Record bounded Windows unwind frames for parentless appends."""
+    marker = b'extern "C" void BNCollectorTraceRecord(uint32_t kind, const void* source, const void* target) { BNTrace::record(kind, source, target); }\n'
+    roots = replace_once(
+        roots,
+        marker,
+        marker
+        + b'extern "C" bool BNCollectorTraceActive() { return BNTrace::epoch.load(std::memory_order_acquire) != 0; }\n',
+    )
+    marker = (
+        b'extern "C" void BNCollectorTraceRecord(uint32_t, const void*, const void*);\n'
+    )
+    visitor = replace_once(
+        visitor,
+        marker,
+        marker + b'extern "C" void BNCollectorTraceParentStack(const void*);\n',
+    )
+    for event in (16, 17):
+        marker = f"    if (cell && !m_currentCell) BNCollectorTraceRecord({event}, __builtin_return_address(0), cell);\n".encode()
+        visitor = replace_once(
+            visitor,
+            marker,
+            marker
+            + b"    if (cell && !m_currentCell) BNCollectorTraceParentStack(cell);\n",
+        )
+    return roots, visitor
+
+
 def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise ValueError(
@@ -313,6 +341,7 @@ def main():
             "--compiled-unwind",
             "--compiled-weakrefs",
             "--compiled-root-callers",
+            "--compiled-parent-stacks",
         )
     ):
         raise ValueError(
@@ -328,6 +357,7 @@ def main():
         "--compiled-unwind",
         "--compiled-weakrefs",
         "--compiled-root-callers",
+        "--compiled-parent-stacks",
     )
     scan_origin = len(sys.argv) == 5 and sys.argv[4] in (
         "--scan-origin",
@@ -336,22 +366,30 @@ def main():
         "--compiled-unwind",
         "--compiled-weakrefs",
         "--compiled-root-callers",
+        "--compiled-parent-stacks",
     )
-    root_callers = len(sys.argv) == 5 and sys.argv[4] == "--compiled-root-callers"
+    parent_stacks = len(sys.argv) == 5 and sys.argv[4] == "--compiled-parent-stacks"
+    root_callers = len(sys.argv) == 5 and sys.argv[4] in (
+        "--compiled-root-callers",
+        "--compiled-parent-stacks",
+    )
     weak_refs = len(sys.argv) == 5 and sys.argv[4] in (
         "--compiled-weakrefs",
         "--compiled-root-callers",
+        "--compiled-parent-stacks",
     )
     compiled_unwind = len(sys.argv) == 5 and sys.argv[4] in (
         "--compiled-unwind",
         "--compiled-weakrefs",
         "--compiled-root-callers",
+        "--compiled-parent-stacks",
     )
     unwind = len(sys.argv) == 5 and sys.argv[4] in (
         "--unwind",
         "--compiled-unwind",
         "--compiled-weakrefs",
         "--compiled-root-callers",
+        "--compiled-parent-stacks",
     )
     clear_range = len(sys.argv) == 5 and sys.argv[4] in (
         "--clear-range",
@@ -359,6 +397,7 @@ def main():
         "--compiled-unwind",
         "--compiled-weakrefs",
         "--compiled-root-callers",
+        "--compiled-parent-stacks",
     )
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
     runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -397,6 +436,9 @@ def main():
             transform_null_parent_callers(adjusted[1]),
             adjusted[2],
         )
+    if parent_stacks:
+        new_roots, new_visitor = transform_parent_stacks(adjusted[0], adjusted[1])
+        adjusted = (new_roots, new_visitor, adjusted[2])
     if clear_range:
         adjusted = (adjusted[0], adjusted[1], transform_clear_bounds(adjusted[2]))
     if unwind:
@@ -433,13 +475,19 @@ def main():
     unwind_content = (
         Path("benchmarks/retention/collector-unwind.h").read_bytes() if unwind else None
     )
+    if parent_stacks:
+        unwind_content += (
+            b"\n" + Path("benchmarks/retention/collector-parent-unwind.h").read_bytes()
+        )
     if unwind and unwind_path.exists():
         raise ValueError("Unwind trace header already exists")
     plan = {
         "originalSha256": list(map(sha, original)),
         "instrumentedSha256": list(map(sha, adjusted)),
         "headerSha256": sha(content),
-        "eventKinds": list(range(1, 18))
+        "eventKinds": list(range(1, 21))
+        if parent_stacks
+        else list(range(1, 18))
         if root_callers
         else [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
         if weak_refs
