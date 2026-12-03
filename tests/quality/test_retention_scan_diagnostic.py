@@ -284,6 +284,22 @@ class RetentionScanDiagnosticTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 CONTROL.inspect_collector_traces(directory, weak_refs=True, **options)
+            # Some modes never perform a hidden parentless append. Require at
+            # least one caller kind and account for each observed append.
+            trace.write_bytes(
+                header(14, 14)
+                + b"".join(
+                    struct.pack("<QQII", 1, 2, kind, 0)
+                    for kind in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 15, 17)
+                )
+                + struct.pack("<QQII", 0, 2, 3, 0)
+            )
+            self.assertEqual(
+                CONTROL.inspect_collector_traces(
+                    directory, weak_refs=True, root_callers=True, **options
+                )[0]["records"],
+                14,
+            )
             trace.write_bytes(header(2, 1) + bytes(24))
             with self.assertRaises(ValueError):
                 CONTROL.inspect_collector_traces(directory)

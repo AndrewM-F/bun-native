@@ -111,7 +111,7 @@ def inspect_collector_traces(
         not expected_kinds.issubset(event_kinds)
         or (scan_origins and not event_kinds.intersection({6, 7, 8}))
         or (weak_refs and not event_kinds.intersection({14, 15}))
-        or (root_callers and not {16, 17}.issubset(event_kinds))
+        or (root_callers and not event_kinds.intersection({16, 17}))
     ):
         raise ValueError("Collector trace did not exercise all requested paths")
     return results
