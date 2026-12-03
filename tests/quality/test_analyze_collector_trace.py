@@ -145,7 +145,10 @@ class CollectorPathTests(unittest.TestCase):
                     }
                 ],
             )
+            self.assertTrue(result["parentStacksFilteredToTargets"])
             self.assertIsNone(result["paths"][0]["path"])
+            filtered = ANALYZE.trace_paths(trace, [43], parent_stacks=True, **opts)
+            self.assertEqual(filtered["parentStacks"], [])
             write_trace(trace, records[:-1])
             with self.assertRaises(ValueError):
                 ANALYZE.trace_paths(trace, [42], parent_stacks=True, **opts)

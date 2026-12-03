@@ -252,7 +252,9 @@ def trace_paths(
                 ],
             }
             for identifier, target in sorted(stack_targets.items())
+            if target in targets
         ],
+        "parentStacksFilteredToTargets": bool(parent_stacks),
         "paths": paths,
         "clearRanges": [[hex(a), hex(b)] for a, b in sorted(clear_ranges)],
         "frameAnchors": [[hex(a), hex(b)] for a, b in sorted(frame_anchors)],
