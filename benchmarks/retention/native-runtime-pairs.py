@@ -237,7 +237,8 @@ def main():
     control_kind = os.environ.get("BN_CONTROL_KIND")
     if bool(control_module) != bool(control_kind) or (
         control_kind
-        and control_kind not in ("parent-links", "error-handler", "fixture-references")
+        and control_kind
+        not in ("parent-links", "error-handler", "fixture-references", "combined")
     ):
         raise ValueError("Invalid Solid control identity")
     if control_module and (

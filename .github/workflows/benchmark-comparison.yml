@@ -140,6 +140,10 @@ on:
         description: Compare Solid fixture-owned reference release with the unchanged fixture
         type: boolean
         default: false
+      solid-combined-control:
+        description: Compare all three disposable Solid cleanup controls together
+        type: boolean
+        default: false
       trials:
         description: Measured timed trials per artifact (3 to 30)
         default: '5'
@@ -1719,6 +1723,7 @@ jobs:
       SOLID_PARENT_CONTROL: ${{ inputs.solid-parent-control == true }}
       SOLID_ERROR_CONTROL: ${{ inputs.solid-error-control == true }}
       SOLID_FIXTURE_CONTROL: ${{ inputs.solid-fixture-control == true }}
+      SOLID_COMBINED_CONTROL: ${{ inputs.solid-combined-control == true }}
       COMBINED_POLL: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-main-compare' }}
       NOINLINE: ${{ contains(fromJSON('["runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare"]'), inputs.retention-diagnostic) }}
       TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-isolate-clear-weakref-compare", "runtime-trim-isolate-clear-root-callers-compare", "runtime-trim-isolate-clear-fast-edges-compare", "runtime-trim-isolate-clear-parent-stacks-compare", "runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
@@ -1853,6 +1858,7 @@ jobs:
           if ($env:SOLID_PARENT_CONTROL -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true')) { throw 'Parent control requires the Solid fast-edge diagnostic' }
           if ($env:SOLID_ERROR_CONTROL -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or $env:SOLID_PARENT_CONTROL -eq 'true')) { throw 'Error control requires the Solid fast-edge diagnostic and excludes the parent control' }
           if ($env:SOLID_FIXTURE_CONTROL -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or $env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true')) { throw 'Fixture control requires Solid and excludes other source controls' }
+          if ($env:SOLID_COMBINED_CONTROL -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or $env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_FIXTURE_CONTROL -eq 'true')) { throw 'Combined control requires Solid and excludes individual source controls' }
           $expectedRevision = if ($env:TRACE_ADAPTER -eq 'solid') { '76f38cc652d0b65e9258de9924a0a504692c970c' } elseif ($env:NOINLINE -eq 'true' -or $env:TRACE_COMBINED -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
           if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
           $sources = @{
@@ -1993,18 +1999,23 @@ jobs:
             $app = Join-Path $root "native-$($entry.name)-aot.exe"
             $entryModule = $module
             $entryRuntime = $entry.runtime
-            if ($entry.name -eq 'candidate' -and ($env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_FIXTURE_CONTROL -eq 'true')) {
-              if ($env:SOLID_PARENT_CONTROL -eq 'true') {
+            if ($entry.name -eq 'candidate' -and ($env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_FIXTURE_CONTROL -eq 'true' -or $env:SOLID_COMBINED_CONTROL -eq 'true')) {
+              if ($env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_COMBINED_CONTROL -eq 'true') {
                 python (Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/solid-parent-control.py') packages/renderer/src/root.ts (Join-Path $root 'solid-parent-control.json')
+                if ($LASTEXITCODE -ne 0) { throw 'Pinned parent control transformation failed' }
                 $env:BN_CONTROL_KIND = 'parent-links'
-              } elseif ($env:SOLID_ERROR_CONTROL -eq 'true') {
+              }
+              if ($env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_COMBINED_CONTROL -eq 'true') {
                 python (Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/solid-error-control.py') packages/solid/src/mount.ts (Join-Path $root 'solid-error-control.json')
+                if ($LASTEXITCODE -ne 0) { throw 'Pinned error control transformation failed' }
                 $env:BN_CONTROL_KIND = 'error-handler'
-              } else {
+              }
+              if ($env:SOLID_FIXTURE_CONTROL -eq 'true' -or $env:SOLID_COMBINED_CONTROL -eq 'true') {
                 python (Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/solid-fixture-control.py') benchmarks/solid/reactive.tsx (Join-Path $root 'solid-fixture-control.json')
+                if ($LASTEXITCODE -ne 0) { throw 'Pinned fixture control transformation failed' }
                 $env:BN_CONTROL_KIND = 'fixture-references'
               }
-              if ($LASTEXITCODE -ne 0) { throw 'Pinned Solid control transformation failed' }
+              if ($env:SOLID_COMBINED_CONTROL -eq 'true') { $env:BN_CONTROL_KIND = 'combined' }
               $env:CONTROL_OUT = Join-Path $root 'solid-control-bundle'
               bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"solid",entry:"benchmarks/solid/reactive.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
               if ($LASTEXITCODE -ne 0) { throw 'Solid control bundle failed' }
@@ -2026,7 +2037,7 @@ jobs:
           if ($env:TRACE_ADAPTER -eq 'solid') { $adapterArgs += @('--adapter', 'solid') }
           python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-calibration') --aot-trimmed-calibration @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace paint calibration was invalid' }
-          $nativeMode = if ($env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_FIXTURE_CONTROL -eq 'true') { '--aot-trimmed-extended' } elseif ($env:TRACE_FAST_EDGES -eq 'true') { '--aot-trimmed-fast-edges' } elseif ($env:TRACE_PARENT_STACKS -eq 'true') { '--aot-trimmed-parent-stacks' } elseif ($env:TRACE_CALLERS -eq 'true') { '--aot-trimmed-root-callers' } else { '--aot-trimmed-trace' }
+          $nativeMode = if ($env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_FIXTURE_CONTROL -eq 'true' -or $env:SOLID_COMBINED_CONTROL -eq 'true') { '--aot-trimmed-extended' } elseif ($env:TRACE_FAST_EDGES -eq 'true') { '--aot-trimmed-fast-edges' } elseif ($env:TRACE_PARENT_STACKS -eq 'true') { '--aot-trimmed-parent-stacks' } elseif ($env:TRACE_CALLERS -eq 'true') { '--aot-trimmed-root-callers' } else { '--aot-trimmed-trace' }
           python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-trace-pairs') $nativeMode @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace comparison was invalid' }
       - name: Retain inspections and all controls
