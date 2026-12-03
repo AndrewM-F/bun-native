@@ -89,7 +89,7 @@ def transform_clear_bounds(data):
     )
 
 
-def transform_unwind(data):
+def transform_unwind(data, clear_after=False):
     data = replace_once(
         data,
         b'#include "root.h"\n',
@@ -98,7 +98,12 @@ def transform_unwind(data):
     marker = b"        clearStackBelowCaller();\n"
     if data.count(marker) != 2:
         raise ValueError("Expected both pinned full-collection paths")
-    return data.replace(marker, marker + b"        BNCollectorTraceFrames();\n")
+    trace = marker + b"        BNCollectorTraceFrames();\n"
+    if clear_after:
+        # Unwinding itself uses stack space below the caller. Clear it again so
+        # the diagnostic does not leave its CONTEXT in the scanned dead stack.
+        trace += marker
+    return data.replace(marker, trace)
 
 
 def transform_compiled_slots(data):
@@ -488,7 +493,11 @@ def main():
     if clear_range:
         adjusted = (adjusted[0], adjusted[1], transform_clear_bounds(adjusted[2]))
     if unwind:
-        adjusted = (adjusted[0], adjusted[1], transform_unwind(adjusted[2]))
+        adjusted = (
+            adjusted[0],
+            adjusted[1],
+            transform_unwind(adjusted[2], clear_after=fast_edges),
+        )
     declaration_path = paths[0].with_suffix(".h")
     declaration = None
     machine_path = paths[0].parent / "MachineStackMarker.cpp"

@@ -259,6 +259,12 @@ class CollectorTraceTests(unittest.TestCase):
         result = INSTRUMENT.transform_unwind(source)
         self.assertIn(b'#include "BNCollectorUnwind.h"', result)
         self.assertEqual(result.count(b"BNCollectorTraceFrames();"), 2)
+        cleared = INSTRUMENT.transform_unwind(source, clear_after=True)
+        self.assertEqual(
+            cleared.count(b"BNCollectorTraceFrames();\n        clearStackBelowCaller();"),
+            2,
+        )
+        self.assertEqual(cleared.count(b"clearStackBelowCaller();"), 4)
         with self.assertRaises(ValueError):
             INSTRUMENT.transform_unwind(
                 source.replace(b"clearStackBelowCaller();", b"missing();", 1)
