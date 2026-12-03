@@ -40,7 +40,7 @@ export function settleEntry(entry: BatchEntry, failed: boolean, value: unknown):
   entry.update = consumedUpdate
   entry.resolve = consumedEntry
   entry.reject = consumedEntry
-  callback.call(entry, value)
+  callback(value)
 }
 
 function settle(member: Member): void {
