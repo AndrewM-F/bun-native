@@ -183,8 +183,9 @@ def trace_paths(
             node = queue.popleft()
             if node in unattributed and unattributed_found is None:
                 unattributed_found = node
-            if node in roots:
+            if node in roots and found is None:
                 found = node
+            if found is not None and unattributed_found is not None:
                 break
             for parent, kind in sorted(incoming[node]):
                 if parent not in visited:
