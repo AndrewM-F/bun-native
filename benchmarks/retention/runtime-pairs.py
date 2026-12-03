@@ -87,6 +87,7 @@ def main():
     parser.add_argument("--collector-unwind", action="store_true")
     parser.add_argument("--collector-weakrefs", action="store_true")
     parser.add_argument("--collector-root-callers", action="store_true")
+    parser.add_argument("--collector-parent-stacks", action="store_true")
     parser.add_argument("--collector-stack-limits", action="store_true")
     args = parser.parse_args()
     if args.control_kind != "cycle" and args.collector_trace:
@@ -117,6 +118,8 @@ def main():
         raise ValueError("Clear-bound tracing requires origin tracing")
     if args.collector_unwind and not args.collector_clear_bounds:
         raise ValueError("Unwind tracing requires clear-bound tracing")
+    if args.collector_parent_stacks and not args.collector_root_callers:
+        raise ValueError("Parent stack tracing requires root caller tracing")
     if args.collector_root_callers and not args.collector_weakrefs:
         raise ValueError("Root caller tracing requires WeakRef tracing")
     if args.collector_weakrefs and not args.collector_unwind:
@@ -171,6 +174,7 @@ def main():
         "collectorUnwind": args.collector_unwind,
         "collectorWeakRefs": args.collector_weakrefs,
         "collectorRootCallers": args.collector_root_callers,
+        "collectorParentStacks": args.collector_parent_stacks,
         "collectorStackLimits": args.collector_stack_limits,
     }
     (output / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
@@ -206,6 +210,7 @@ def main():
             env.pop("BN_COLLECTOR_TRACE_UNWIND", None)
             env.pop("BN_COLLECTOR_TRACE_WEAKREFS", None)
             env.pop("BN_COLLECTOR_TRACE_ROOT_CALLERS", None)
+            env.pop("BN_COLLECTOR_TRACE_PARENT_STACKS", None)
             env.pop("BN_COLLECTOR_TRACE_STACK_PRELOAD", None)
             if args.collector_trace and variant == "candidate":
                 env["BN_COLLECTOR_TRACE_REQUESTED"] = "1"
@@ -225,6 +230,8 @@ def main():
                     env["BN_COLLECTOR_TRACE_WEAKREFS"] = "1"
                 if args.collector_root_callers:
                     env["BN_COLLECTOR_TRACE_ROOT_CALLERS"] = "1"
+                if args.collector_parent_stacks:
+                    env["BN_COLLECTOR_TRACE_PARENT_STACKS"] = "1"
                 if args.collector_stack_limits:
                     env["BN_COLLECTOR_TRACE_STACK_PRELOAD"] = str(
                         Path("benchmarks/retention/windows-stack-limits.ts").resolve(

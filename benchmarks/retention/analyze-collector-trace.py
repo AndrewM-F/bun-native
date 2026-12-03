@@ -22,7 +22,10 @@ def trace_paths(
     unwind=False,
     weak_refs=False,
     root_callers=False,
+    parent_stacks=False,
 ):
+    if parent_stacks and not root_callers:
+        raise ValueError("Parent stack tracing requires root caller tracing")
     if root_callers and not weak_refs:
         raise ValueError("Root caller tracing requires WeakRef tracing")
     if weak_refs and not unwind:
@@ -59,6 +62,9 @@ def trace_paths(
     frame_images = collections.defaultdict(set)
     weak_events = []
     caller_events = []
+    stack_targets = {}
+    stack_pcs = collections.defaultdict(list)
+    pc_images = collections.defaultdict(set)
     kinds = set()
     for source, target, kind, reserved in struct.iter_unpack(
         "<QQII", memoryview(data)[40:]
@@ -67,7 +73,9 @@ def trace_paths(
             not target
             or kind
             not in (
-                set(range(1, 18))
+                set(range(1, 21))
+                if parent_stacks
+                else set(range(1, 18))
                 if root_callers
                 else {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
                 if weak_refs
@@ -131,6 +139,18 @@ def trace_paths(
             caller_events.append(
                 {"pc": hex(source), "target": hex(target), "hidden": kind == 16}
             )
+        elif kind == 18:
+            if not source or source in stack_targets:
+                raise ValueError("Invalid parent stack identity")
+            stack_targets[source] = target
+        elif kind == 19:
+            if not source:
+                raise ValueError("Missing parent stack identity")
+            stack_pcs[source].append(target)
+        elif kind == 20:
+            if not source:
+                raise ValueError("Missing parent stack PC")
+            pc_images[source].add(target)
     expected = {1, 2, 3, 4, 5} if scan_slots else {1, 2, 3}
     if clear_bounds:
         expected |= {9, 10}
@@ -140,6 +160,11 @@ def trace_paths(
         scan_origins and not kinds.intersection({6, 7, 8})
     ):
         raise ValueError("Trace lacks one or more requested event kinds")
+    if parent_stacks and (
+        set(stack_targets) != set(stack_pcs)
+        or any(not any(pc in pc_images for pc in pcs) for pcs in stack_pcs.values())
+    ):
+        raise ValueError("Incomplete or unbound parent stack")
     paths = []
     for target in targets:
         queue = collections.deque([target])
@@ -214,6 +239,20 @@ def trace_paths(
         "records": written,
         "weakRefEvents": weak_events,
         "nullParentCallerEvents": caller_events,
+        "parentStacks": [
+            {
+                "id": hex(identifier),
+                "target": hex(target),
+                "frames": [
+                    {
+                        "pc": hex(pc),
+                        "imageBases": [hex(base) for base in sorted(pc_images[pc])],
+                    }
+                    for pc in stack_pcs[identifier]
+                ],
+            }
+            for identifier, target in sorted(stack_targets.items())
+        ],
         "paths": paths,
         "clearRanges": [[hex(a), hex(b)] for a, b in sorted(clear_ranges)],
         "frameAnchors": [[hex(a), hex(b)] for a, b in sorted(frame_anchors)],
@@ -242,6 +281,7 @@ def main():
     parser.add_argument("--unwind", action="store_true")
     parser.add_argument("--weak-refs", action="store_true")
     parser.add_argument("--root-callers", action="store_true")
+    parser.add_argument("--parent-stacks", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -254,6 +294,7 @@ def main():
                 unwind=args.unwind,
                 weak_refs=args.weak_refs,
                 root_callers=args.root_callers,
+                parent_stacks=args.parent_stacks,
             ),
             indent=2,
         )

@@ -105,6 +105,51 @@ class CollectorPathTests(unittest.TestCase):
             )
             self.assertTrue(all(path["path"] is None for path in result["paths"]))
 
+    def test_parent_stacks_bind_pcs_and_images_to_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            trace = Path(temp) / "trace.bin"
+            records = [
+                (100, 1, 1, 0),
+                (1, 2, 3, 0),
+                (2, 3, 2, 0),
+                (120, 1, 4, 0),
+                (100, 200, 5, 0),
+                (100, 200, 6, 0),
+                (101, 110, 9, 0),
+                (110, 118, 10, 0),
+                (115, 1000, 12, 0),
+                (1234, 42, 16, 0),
+                (7, 42, 18, 0),
+                (7, 0x1234, 19, 0),
+                (0x1234, 0x1000, 20, 0),
+            ]
+            write_trace(trace, records)
+            opts = {
+                "scan_slots": True,
+                "scan_origins": True,
+                "clear_bounds": True,
+                "unwind": True,
+                "weak_refs": True,
+                "root_callers": True,
+            }
+            with self.assertRaises(ValueError):
+                ANALYZE.trace_paths(trace, [42], **opts)
+            result = ANALYZE.trace_paths(trace, [42], parent_stacks=True, **opts)
+            self.assertEqual(
+                result["parentStacks"],
+                [
+                    {
+                        "id": "0x7",
+                        "target": "0x2a",
+                        "frames": [{"pc": "0x1234", "imageBases": ["0x1000"]}],
+                    }
+                ],
+            )
+            self.assertIsNone(result["paths"][0]["path"])
+            write_trace(trace, records[:-1])
+            with self.assertRaises(ValueError):
+                ANALYZE.trace_paths(trace, [42], parent_stacks=True, **opts)
+
     def test_path_uses_only_recorded_edges(self):
         with tempfile.TemporaryDirectory() as temp:
             trace = Path(temp) / "trace.bin"

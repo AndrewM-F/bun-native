@@ -53,6 +53,29 @@ class RuntimePairsTests(unittest.TestCase):
         ):
             PAIRS.main()
 
+    def test_parent_stacks_require_root_caller_trace(self):
+        options = [
+            "--collector-trace",
+            "--collector-aot",
+            "--collector-normal-edges",
+            "--collector-scan-slots",
+            "--collector-scan-origins",
+            "--collector-clear-bounds",
+            "--collector-unwind",
+            "--collector-weakrefs",
+            "--collector-parent-stacks",
+        ]
+        with (
+            patch(
+                "sys.argv",
+                ["runtime-pairs", "peer", "baseline", "candidate", "out", *options],
+            ),
+            self.assertRaisesRegex(
+                ValueError, "Parent stack tracing requires root caller tracing"
+            ),
+        ):
+            PAIRS.main()
+
     def test_aot_reference_override_is_explicit_and_not_inherited(self):
         inherited = {
             "CONTROL_AOT_REFERENCE_COMPILER": "unexpected",

@@ -25,7 +25,10 @@ def inspect_collector_traces(
     unwind=False,
     weak_refs=False,
     root_callers=False,
+    parent_stacks=False,
 ):
+    if parent_stacks and not root_callers:
+        raise ValueError("Parent stack tracing requires root caller tracing")
     if root_callers and not weak_refs:
         raise ValueError("Root caller tracing requires WeakRef tracing")
     if weak_refs and not unwind:
@@ -52,6 +55,8 @@ def inspect_collector_traces(
         allowed_kinds |= {14, 15}
     if root_callers:
         allowed_kinds |= {16, 17}
+    if parent_stacks:
+        allowed_kinds |= {18, 19, 20}
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("Instrumented process emitted no collector traces")
@@ -77,6 +82,9 @@ def inspect_collector_traces(
             raise ValueError("Invalid or overflowed collector trace")
         null_parents = set()
         callers = set()
+        stacks = {}
+        stack_pcs = {}
+        image_pcs = set()
         with path.open("rb") as stream:
             stream.seek(40)
             while block := stream.read(24 * 4096):
@@ -89,7 +97,7 @@ def inspect_collector_traces(
                         not target
                         or kind not in allowed_kinds
                         or reserved
-                        or (kind in (14, 15, 16, 17) and not source)
+                        or (kind in (14, 15, 16, 17, 18, 19, 20) and not source)
                     ):
                         raise ValueError("Malformed collector trace record")
                     event_kinds.add(kind)
@@ -97,8 +105,22 @@ def inspect_collector_traces(
                         null_parents.add((kind, target))
                     elif root_callers and kind in (16, 17):
                         callers.add((kind - 14, target))
+                    elif parent_stacks and kind == 18:
+                        if source in stacks:
+                            raise ValueError("Duplicate parent stack identity")
+                        stacks[source] = target
+                    elif parent_stacks and kind == 19:
+                        stack_pcs.setdefault(source, set()).add(target)
+                    elif parent_stacks and kind == 20:
+                        image_pcs.add(source)
         if root_callers and callers != null_parents:
             raise ValueError("Null-parent appends and caller records disagree")
+        if parent_stacks and (
+            set(stacks) != set(stack_pcs)
+            or set(stacks.values()) != {target for _, target in null_parents}
+            or any(not pcs.intersection(image_pcs) for pcs in stack_pcs.values())
+        ):
+            raise ValueError("Missing or unbound parent stack evidence")
         results.append(
             {
                 "file": path.name,
@@ -277,6 +299,9 @@ def main():
     unwind = os.environ.get("BN_COLLECTOR_TRACE_UNWIND") == "1"
     weak_refs = os.environ.get("BN_COLLECTOR_TRACE_WEAKREFS") == "1"
     root_callers = os.environ.get("BN_COLLECTOR_TRACE_ROOT_CALLERS") == "1"
+    parent_stacks = os.environ.get("BN_COLLECTOR_TRACE_PARENT_STACKS") == "1"
+    if parent_stacks and not root_callers:
+        raise ValueError("Parent stack tracing requires root caller tracing")
     if root_callers and not weak_refs:
         raise ValueError("Root caller tracing requires WeakRef tracing")
     if weak_refs and not unwind:
@@ -330,6 +355,7 @@ def main():
         "collectorTraceUnwind": unwind,
         "collectorTraceWeakRefs": weak_refs,
         "collectorTraceRootCallers": root_callers,
+        "collectorTraceParentStacks": parent_stacks,
         "stackPreloadSha256": digest(Path(stack_preload)) if stack_preload else None,
     }
     (output / "plan.json").write_text(json.dumps(plan, indent=2) + "\n")
@@ -350,6 +376,7 @@ def main():
             env.pop("BN_COLLECTOR_TRACE_UNWIND", None)
             env.pop("BN_COLLECTOR_TRACE_WEAKREFS", None)
             env.pop("BN_COLLECTOR_TRACE_ROOT_CALLERS", None)
+            env.pop("BN_COLLECTOR_TRACE_PARENT_STACKS", None)
             env.pop("BN_COLLECTOR_TRACE_STACK_PRELOAD", None)
             env.pop("BN_COLLECTOR_TRACE_DIR", None)
             trace_directory = output / f"{trial:02}-{mode}-collector-trace"
@@ -421,6 +448,7 @@ def main():
                         unwind=unwind,
                         weak_refs=weak_refs,
                         root_callers=root_callers,
+                        parent_stacks=parent_stacks,
                     )
                     if trace_mode
                     else None
