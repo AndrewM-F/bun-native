@@ -15,6 +15,13 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def monitored_samples(log):
+    records = re.findall(r'"monitoredSamples"\s*:\s*(\d+)', log)
+    if len(records) != 1 or int(records[0]) < 1:
+        raise ValueError("Missing unique process sampler evidence")
+    return int(records[0])
+
+
 def paint_identity(report, nonce):
     identities = []
     for key in ("initialNativePaint", "finalNativePaint"):
@@ -233,6 +240,11 @@ def main():
     root = Path(sys.argv[5]).resolve()
     root.mkdir(parents=True, exist_ok=False)
     runtimes = {"baseline": baseline, "candidate": candidate}
+    monitor = os.environ.get("BN_MONITOR_CONTROLLER")
+    if monitor and (adapter != "solid" or not aot or baseline != candidate):
+        raise ValueError("Monitor control requires the same Solid AOT executable")
+    if monitor:
+        monitor = str(Path(monitor).resolve(strict=True))
     control_module = os.environ.get("BN_CONTROL_MODULE")
     control_kind = os.environ.get("BN_CONTROL_KIND")
     if bool(control_module) != bool(control_kind) or (
@@ -278,7 +290,9 @@ def main():
                 "candidateModuleSha256": sha(Path(control_module).resolve(strict=True))
                 if control_module
                 else sha(module),
-                "comparisonKind": f"source-matched Solid {control_kind} control"
+                "comparisonKind": "same-executable Windows process sampler control"
+                if monitor
+                else f"source-matched Solid {control_kind} control"
                 if control_module
                 else "runtime control",
                 "runtimeSha256": {k: sha(v) for k, v in runtimes.items()},
@@ -323,6 +337,8 @@ def main():
         ]
         if calibration:
             command.append("--calibration")
+        if monitor and name == "candidate":
+            command = ["bun", monitor, *command]
         env = dict(os.environ)
         env.pop("BN_COLLECTOR_TRACE_DIR", None)
         if tracing and name == "candidate":
@@ -354,6 +370,10 @@ def main():
                     check=False,
                 )
             data = json.loads(report.read_text())
+            if monitor and name == "candidate":
+                record["monitoredSamples"] = monitored_samples(
+                    (dest / "output.log").read_text(errors="replace")
+                )
             retention = data.get("retentionObservation")
             cleanup = data.get("cleanup") or {}
             if calibration:

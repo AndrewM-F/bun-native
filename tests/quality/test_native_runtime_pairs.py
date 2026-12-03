@@ -30,6 +30,14 @@ def report(nonce="same"):
 
 
 class NativeRuntimePairsTest(unittest.TestCase):
+    def test_monitor_evidence_requires_one_positive_sample_count(self):
+        self.assertEqual(
+            PAIRS.monitored_samples('noise\n{"monitoredSamples": 42}\n'), 42
+        )
+        for invalid in ("", '{"monitoredSamples":0}', '{"monitoredSamples":2}' * 2):
+            with self.assertRaises(ValueError):
+                PAIRS.monitored_samples(invalid)
+
     def test_non_react_adapters_require_jit_present_aot(self):
         self.assertEqual(
             PAIRS.adapter_settings(["--aot-jit-present", "--adapter=core"]),
