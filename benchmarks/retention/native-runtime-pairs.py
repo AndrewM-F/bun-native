@@ -1,4 +1,4 @@
-"""Compare exact development runtimes with the unchanged native React workload."""
+"""Compare source-pinned runtimes with unchanged native adapter workloads."""
 
 import hashlib
 import importlib.util
@@ -72,7 +72,7 @@ def mode_settings(args):
         ["--aot-trimmed-fast-edges"],
         ["--aot-trimmed-calibration"],
     ):
-        raise ValueError("Unexpected arguments")
+        raise ValueError(f"Unexpected arguments: {args!r}")
     aot = args in (
         ["--aot-jit-present"],
         ["--aot-jit-present-calibration"],
@@ -99,7 +99,10 @@ def mode_settings(args):
 
 def adapter_settings(args):
     adapter = "react"
-    if args and args[-1].startswith("--adapter="):
+    if len(args) >= 2 and args[-2] == "--adapter":
+        adapter = args[-1]
+        args = args[:-2]
+    elif args and args[-1].startswith("--adapter="):
         adapter = args[-1].split("=", 1)[1]
         args = args[:-1]
     if adapter not in ("react", "core", "solid"):

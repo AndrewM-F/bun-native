@@ -1982,7 +1982,8 @@ jobs:
           $baseline = Join-Path $root 'native-baseline-aot.exe'
           $candidate = Join-Path $root 'native-candidate-aot.exe'
           Copy-Item -LiteralPath $candidate -Destination (Join-Path $root 'native-candidate-aot.bin')
-          $adapterArgs = if ($env:TRACE_ADAPTER -eq 'solid') { @('--adapter=solid') } else { @() }
+          $adapterArgs = @()
+          if ($env:TRACE_ADAPTER -eq 'solid') { $adapterArgs += @('--adapter', 'solid') }
           python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-calibration') --aot-trimmed-calibration @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace paint calibration was invalid' }
           $nativeMode = if ($env:TRACE_FAST_EDGES -eq 'true') { '--aot-trimmed-fast-edges' } elseif ($env:TRACE_PARENT_STACKS -eq 'true') { '--aot-trimmed-parent-stacks' } elseif ($env:TRACE_CALLERS -eq 'true') { '--aot-trimmed-root-callers' } else { '--aot-trimmed-trace' }

@@ -45,6 +45,9 @@ class NativeRuntimePairsTest(unittest.TestCase):
             self.assertEqual(
                 PAIRS.adapter_settings([mode, "--adapter=solid"]), ("solid", [mode])
             )
+            self.assertEqual(
+                PAIRS.adapter_settings([mode, "--adapter", "solid"]), ("solid", [mode])
+            )
         for args in (
             ["--adapter=core"],
             ["--aot-trimmed-fast-edges", "--adapter=core"],
