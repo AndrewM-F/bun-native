@@ -27,6 +27,7 @@ def inspect_collector_traces(
     root_callers=False,
     parent_stacks=False,
     fast_edges=False,
+    require_fast_parent=True,
 ):
     if fast_edges and parent_stacks:
         raise ValueError("Fast edge and parent stack modes are separate")
@@ -144,7 +145,7 @@ def inspect_collector_traces(
         or (scan_origins and not event_kinds.intersection({6, 7, 8}))
         or (weak_refs and not event_kinds.intersection({14, 15}))
         or (root_callers and not event_kinds.intersection({16, 17}))
-        or (fast_edges and not has_fast_parent)
+        or (fast_edges and require_fast_parent and not has_fast_parent)
     ):
         raise ValueError("Collector trace did not exercise all requested paths")
     return results
@@ -468,6 +469,7 @@ def main():
                         root_callers=root_callers,
                         parent_stacks=parent_stacks,
                         fast_edges=fast_edges,
+                        require_fast_parent=mode == "aot",
                     )
                     if trace_mode
                     else None

@@ -300,6 +300,26 @@ class RetentionScanDiagnosticTests(unittest.TestCase):
                 )[0]["records"],
                 14,
             )
+            # Development may not exercise the compiled-image fast appender.
+            self.assertEqual(
+                CONTROL.inspect_collector_traces(
+                    directory,
+                    weak_refs=True,
+                    root_callers=True,
+                    fast_edges=True,
+                    require_fast_parent=False,
+                    **options,
+                )[0]["records"],
+                14,
+            )
+            with self.assertRaises(ValueError):
+                CONTROL.inspect_collector_traces(
+                    directory,
+                    weak_refs=True,
+                    root_callers=True,
+                    fast_edges=True,
+                    **options,
+                )
             fast_rows = [
                 (1, 2, kind, 0)
                 for kind in (1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 15, 17)
