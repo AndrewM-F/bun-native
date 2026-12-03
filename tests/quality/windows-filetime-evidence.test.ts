@@ -8,11 +8,12 @@ import {
 
 test('bounded evidence runner returns raw subprocess success and failure', () => {
   const success = runFiletimeEvidence(
-    [process.execPath, '-e', "process.stdout.write('123')"],
+    [process.execPath, '-e', "process.stdout.write('123'); process.stderr.write('marker')"],
     process.env
   )
   expect(success.success).toBe(true)
   expect(Buffer.from(success.stdout).toString()).toBe('123')
+  expect(Buffer.from(success.stderr).toString()).toBe('marker')
   const failure = runFiletimeEvidence([process.execPath, '-e', 'process.exit(7)'], process.env)
   expect(failure.success).toBe(false)
   expect(failure.exitCode).toBe(7)
@@ -91,7 +92,13 @@ test.skipIf(process.platform !== 'win32')(
       const expectedMs = 1_700_000_000_000
       utimesSync(path, new Date(expectedMs), new Date(expectedMs))
       let subprocess:
-        | { success: boolean; exitCode: number; signalCode: string | null; stdoutBytes: number }
+        | {
+            success: boolean
+            exitCode: number | null
+            signalCode: string | null
+            stdoutBytes: number
+            milestones: string[]
+          }
         | { threw: true }
         | undefined
       const start = performance.now()
@@ -103,6 +110,14 @@ test.skipIf(process.platform !== 'win32')(
             exitCode: result.exitCode,
             signalCode: result.signalCode === undefined ? null : String(result.signalCode),
             stdoutBytes: result.stdout.length,
+            milestones: Buffer.from(result.stderr)
+              .toString()
+              .split(/\r?\n/)
+              .filter((line) =>
+                ['BN_FILETIME_STARTED', 'BN_FILETIME_TYPE_READY', 'BN_FILETIME_READ_DONE'].includes(
+                  line
+                )
+              ),
           }
           return result
         } catch (error) {
