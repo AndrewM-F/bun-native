@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.37.8](https://github.com/AndrewM-F/bun-native/compare/v0.37.7...v0.37.8) (2026-12-03)
+
+
+### Bug Fixes
+
+* **benchmark:** report failures and correct measurement metadata ([#782](https://github.com/AndrewM-F/bun-native/issues/782)) ([9ab6184](https://github.com/AndrewM-F/bun-native/commit/9ab6184b16ce9ef95a1eebbe2467baae7e21b9ea))
+* **core:** release completed batch callbacks ([#783](https://github.com/AndrewM-F/bun-native/issues/783)) ([76f38cc](https://github.com/AndrewM-F/bun-native/commit/76f38cc652d0b65e9258de9924a0a504692c970c))
+
 ## [0.37.7](https://github.com/AndrewM-F/bun-native/compare/v0.37.6...v0.37.7) (2026-12-02)
 
 
