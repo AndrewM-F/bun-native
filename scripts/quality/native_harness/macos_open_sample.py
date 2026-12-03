@@ -53,7 +53,7 @@ def watch(app, host, output, nonce, stop):
             )
             (output / "open-stall-sample.txt").write_bytes(result.stdout[:262144])
             metadata = {
-                "status": "sampled",
+                "status": "sampled" if result.returncode == 0 else "sample_failed",
                 "pid": row["pid"],
                 "requestId": pending[1],
                 "exitCode": result.returncode,
