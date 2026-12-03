@@ -1,0 +1,70 @@
+"""Best-effort owned-host stack sample for a stalled macOS window open."""
+
+import json
+import subprocess
+import time
+from pathlib import Path
+
+from . import native_diagnostics_linux as diagnostics
+from . import native_fault_macos as fault
+
+
+def pending_open(events):
+    """Return the last open request only while its native call has not returned."""
+    pending = None
+    for event in events:
+        if event.get("source") != "native":
+            continue
+        phase = event.get("phase")
+        if phase == "open_window_enter":
+            pending = (event.get("pid"), event.get("request_id"))
+        elif phase == "open_window_returned" and pending == (
+            event.get("pid"),
+            event.get("request_id"),
+        ):
+            pending = None
+    return pending
+
+
+def watch(app, host, output, nonce, stop):
+    """Sample only a still-pending open and the exact owned host; never alter the test result."""
+    output = Path(output)
+    event_log = output / "native.jsonl"
+    observed, pending, since = {}, None, 0.0
+    try:
+        while not stop.wait(0.1) and app.poll() is None:
+            current = pending_open(diagnostics.DRIVER.read_events(event_log, nonce, 0))
+            if current != pending:
+                pending, since = current, time.monotonic()
+            if pending is None or time.monotonic() - since < 2.5:
+                continue
+            row = fault.host_row(app, host, observed)
+            if row["pid"] != pending[0]:
+                raise RuntimeError("Pending request did not belong to the owned host")
+            # Check ownership and process start time again immediately before sampling.
+            latest = fault.host_row(app, host, observed)
+            if any(latest[key] != row[key] for key in ("pid", "started", "executable")):
+                raise RuntimeError("Owned host identity changed before sampling")
+            result = subprocess.run(
+                ["/usr/bin/sample", str(row["pid"]), "1"],
+                capture_output=True,
+                timeout=4,
+                check=False,
+            )
+            (output / "open-stall-sample.txt").write_bytes(result.stdout[:262144])
+            metadata = {
+                "status": "sampled",
+                "pid": row["pid"],
+                "requestId": pending[1],
+                "exitCode": result.returncode,
+                "stdoutBytes": len(result.stdout),
+                "stderrBytes": len(result.stderr),
+            }
+            (output / "open-stall-sample.json").write_text(json.dumps(metadata) + "\n")
+            return
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        # The sampler is diagnostic only; retain a bounded type, never suppress smoke failure.
+        (output / "open-stall-sample.json").write_text(
+            json.dumps({"status": "unavailable", "errorType": type(error).__name__})
+            + "\n"
+        )

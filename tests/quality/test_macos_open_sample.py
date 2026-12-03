@@ -1,0 +1,94 @@
+"""The opt-in open-stall sampler must target only the fixture's own host."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from scripts.quality.native_harness import macos_open_sample as sample
+
+
+class OpenSampleTests(unittest.TestCase):
+    def test_matches_native_enter_and_return_by_host_and_request(self):
+        enter = {
+            "source": "native",
+            "phase": "open_window_enter",
+            "pid": 12,
+            "request_id": 2,
+        }
+        done = {**enter, "phase": "open_window_returned"}
+        self.assertEqual(sample.pending_open([enter]), (12, 2))
+        self.assertIsNone(sample.pending_open([enter, done]))
+        self.assertEqual(
+            sample.pending_open([enter, {**done, "request_id": 3}]), (12, 2)
+        )
+        self.assertIsNone(sample.pending_open([{**enter, "source": "transport"}]))
+
+    def exercise(self, owned_pid):
+        enter = {
+            "source": "native",
+            "phase": "open_window_enter",
+            "pid": 12,
+            "request_id": 2,
+        }
+        row = {
+            "pid": owned_pid,
+            "ppid": 11,
+            "state": "S",
+            "started": "start",
+            "executable": "/host",
+        }
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(wait=lambda _: False)
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(
+                    sample.diagnostics.DRIVER, "read_events", return_value=[enter]
+                ),
+                patch.object(sample.time, "monotonic", side_effect=[0.0, 3.0]),
+                patch.object(
+                    sample.fault, "host_row", side_effect=[row, {**row, "state": "R"}]
+                ),
+                patch.object(
+                    sample.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(
+                        returncode=0, stdout=b"stack", stderr=b""
+                    ),
+                ) as run,
+            ):
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            metadata = json.loads(
+                (Path(directory) / "open-stall-sample.json").read_text()
+            )
+            output = Path(directory) / "open-stall-sample.txt"
+            return metadata, output.read_bytes() if output.exists() else None, run
+
+    def test_samples_only_matching_owned_host(self):
+        metadata, output, run = self.exercise(12)
+        self.assertEqual(metadata["status"], "sampled")
+        self.assertEqual(output, b"stack")
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/sample", "12", "1"])
+
+    def test_refuses_a_different_owned_host(self):
+        metadata, output, run = self.exercise(13)
+        self.assertEqual(
+            metadata, {"status": "unavailable", "errorType": "RuntimeError"}
+        )
+        self.assertIsNone(output)
+        run.assert_not_called()
+
+    def test_shutdown_stops_watcher_without_sampling(self):
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(wait=lambda _: True)
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(sample.subprocess, "run") as run:
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
