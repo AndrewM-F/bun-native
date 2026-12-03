@@ -662,7 +662,12 @@ impl Tree {
             );
             siblings.remove(position(siblings, node_id)?);
         }
-        let mut pending = vec![node_id];
+        let node = self.nodes.remove(node_id).ok_or_else(invalid_handle)?;
+        self.text_bytes -= node.element.text_bytes();
+        // A leaf has no descendants to queue. Avoid allocating a traversal
+        // buffer for the common single-node removal.
+        let mut pending = Vec::new();
+        pending.extend(node.children.iter().copied());
         while let Some(id) = pending.pop() {
             let node = self.nodes.remove(id).ok_or_else(invalid_handle)?;
             self.text_bytes -= node.element.text_bytes();

@@ -210,6 +210,18 @@ fn subtree_deletion_revokes_every_handle_and_ids_cannot_be_reused() {
 }
 
 #[test]
+fn leaf_deletion_preserves_siblings_and_the_committed_tree() {
+    let tree = populated();
+    let prepared = tree.prepare(1, vec![delete(3)], 4).unwrap();
+    assert_eq!(prepared.tree.node(id(2)).unwrap().children(), &[id(4)]);
+    assert!(prepared.tree.node(id(3)).is_none());
+    assert_eq!(prepared.tree.text_bytes, tree.text_bytes - 1);
+    assert_eq!(tree.node(id(2)).unwrap().children(), &[id(3), id(4)]);
+    assert!(tree.node(id(3)).is_some());
+    rejected(&prepared.tree, vec![delete(3)], 4, ErrorCode::InvalidHandle);
+}
+
+#[test]
 fn foreign_window_handles_and_out_of_order_session_ids_are_rejected() {
     let first = populated();
     let second = Tree::new(id(5));
