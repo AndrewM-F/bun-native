@@ -1860,7 +1860,7 @@ jobs:
           if ($env:TRACE_WEAKREFS -eq 'true') { $traceArgs += '--collector-weakrefs' }
           if ($env:TRACE_CALLERS -eq 'true') { $traceArgs += '--collector-root-callers' }
           if ($env:TRACE_PARENT_STACKS -eq 'true') { $traceArgs += '--collector-parent-stacks' }
-          $pairs = if ($env:FIRST_OBSERVATION_EXTENDED -eq 'true') { 10 } elseif ($env:TRACE_MAIN -eq 'true' -and $env:TRACE_UNCLEARED -ne 'true') { 5 } else { 3 }
+          $pairs = if ($env:FIRST_OBSERVATION_EXTENDED -eq 'true' -or $env:TRACE_PARENT_STACKS -eq 'true') { 10 } elseif ($env:TRACE_MAIN -eq 'true' -and $env:TRACE_UNCLEARED -ne 'true') { 5 } else { 3 }
           python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs $pairs @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
       - name: Bind trace files to explicit collection phases
@@ -1868,7 +1868,7 @@ jobs:
         run: |
           Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
-          $pairs = if ($env:TRACE_UNCLEARED -eq 'true') { 3 } else { 5 }
+          $pairs = if ($env:TRACE_PARENT_STACKS -eq 'true') { 10 } elseif ($env:TRACE_UNCLEARED -eq 'true') { 3 } else { 5 }
           python benchmarks/retention/verify-gc-phases.py (Join-Path $root 'pairs') (Join-Path $root 'gc-phases.json') $pairs
           if ($LASTEXITCODE -ne 0) { throw 'Collector phase identity was not verified' }
       - name: Retain images for failed and pinned AOT traces

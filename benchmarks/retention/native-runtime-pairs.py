@@ -187,7 +187,9 @@ def main():
     adapter, mode_args = adapter_settings(sys.argv[6:])
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
-        12
+        24
+        if mode_args == ["--aot-trimmed-parent-stacks"]
+        else 12
         if performance
         or mode_args
         in (
@@ -195,7 +197,6 @@ def main():
             ["--aot-trimmed-extended"],
             ["--aot-trimmed-trace"],
             ["--aot-trimmed-root-callers"],
-            ["--aot-trimmed-parent-stacks"],
         )
         else 3
     )
