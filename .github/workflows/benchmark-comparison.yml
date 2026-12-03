@@ -123,6 +123,11 @@ on:
       trace-baseline-sha256:
         description: Independently verified SHA-256 of its untraced buffer-clear control
         default: ''
+      trace-adapter:
+        description: Native adapter for the fast-edge trace diagnostic
+        type: choice
+        options: [react, solid]
+        default: react
       trials:
         description: Measured timed trials per artifact (3 to 30)
         default: '5'
@@ -1698,6 +1703,7 @@ jobs:
       TRACE_CALLERS: ${{ contains(fromJSON('["runtime-trim-isolate-clear-root-callers-compare", "runtime-trim-isolate-clear-fast-edges-compare", "runtime-trim-isolate-clear-parent-stacks-compare"]'), inputs.retention-diagnostic) }}
       TRACE_PARENT_STACKS: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-parent-stacks-compare' }}
       TRACE_FAST_EDGES: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-fast-edges-compare' }}
+      TRACE_ADAPTER: ${{ inputs.trace-adapter || 'react' }}
       COMBINED_POLL: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-main-compare' }}
       NOINLINE: ${{ contains(fromJSON('["runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare"]'), inputs.retention-diagnostic) }}
       TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-isolate-clear-weakref-compare", "runtime-trim-isolate-clear-root-callers-compare", "runtime-trim-isolate-clear-fast-edges-compare", "runtime-trim-isolate-clear-parent-stacks-compare", "runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
@@ -1720,7 +1726,7 @@ jobs:
         if: env.TRACE_MAIN == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ contains(fromJSON('["runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare", "runtime-trim-isolate-clear-weakref-compare", "runtime-trim-isolate-clear-root-callers-compare", "runtime-trim-isolate-clear-fast-edges-compare", "runtime-trim-isolate-clear-parent-stacks-compare"]'), inputs.retention-diagnostic) && 'c801653a1dd37d738122b7e99f5af8923efc377f' || 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }}
+          ref: ${{ inputs.trace-adapter == 'solid' && '76f38cc652d0b65e9258de9924a0a504692c970c' || (contains(fromJSON('["runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare", "runtime-trim-isolate-clear-weakref-compare", "runtime-trim-isolate-clear-root-callers-compare", "runtime-trim-isolate-clear-fast-edges-compare", "runtime-trim-isolate-clear-parent-stacks-compare"]'), inputs.retention-diagnostic) && 'c801653a1dd37d738122b7e99f5af8923efc377f' || 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef') }}
           path: main-source
           persist-credentials: false
       - uses: ./.github/actions/native-toolchain
@@ -1828,12 +1834,19 @@ jobs:
         run: |
           $main = Join-Path $env:GITHUB_WORKSPACE 'main-source'
           $revision = git -C $main rev-parse HEAD
-          $expectedRevision = if ($env:NOINLINE -eq 'true' -or $env:TRACE_COMBINED -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
+          if ($env:TRACE_ADAPTER -eq 'solid' -and $env:TRACE_FAST_EDGES -ne 'true') { throw 'Solid tracing requires the fast-edge comparison' }
+          $expectedRevision = if ($env:TRACE_ADAPTER -eq 'solid') { '76f38cc652d0b65e9258de9924a0a504692c970c' } elseif ($env:NOINLINE -eq 'true' -or $env:TRACE_COMBINED -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
           if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
           $sources = @{
             'packages/core/src/application.ts' = 'c4169633cf81c76e0163e7eaef67585cd55781c08ce51c615a3f1beb2a4c9600'
             'packages/core/src/batches.ts' = '60725d766db72490aff5008c87d012d9992a2a1a66254781b67ee9cf72493c61'
             'benchmarks/solid/react.tsx' = 'ce636a55012d21d54cecc89ad0664d76d3ef9fc0a83211ca27bd301d350745a1'
+          }
+          if ($env:TRACE_ADAPTER -eq 'solid') {
+            $sources['packages/core/src/application.ts'] = 'a1c955eff1c9d08f65454f87d83f4147e9f2787fc798c41472985289288237c3'
+            $sources['packages/core/src/batches.ts'] = '3008c10b6c1625d251a9eb73a370042bb000b4adc21e61cae9c0f1580b353a45'
+            $sources['benchmarks/solid/react.tsx'] = '9c6c6006d7327a081888f2d603ff71754dbe5b11511471e396b7ab10065acfe0'
+            $sources['benchmarks/solid/reactive.tsx'] = 'ffa87a9e3f09fc2744d9a678fac09a51278e890b90d0192a91e7b6aa305d3704'
           }
           foreach ($source in $sources.GetEnumerator()) {
             if ((Get-FileHash -Algorithm SHA256 (Join-Path $main $source.Key)).Hash -ne $source.Value) { throw "Unexpected main fixture input: $($source.Key)" }
@@ -1856,6 +1869,7 @@ jobs:
           git diff --quiet
           if ($LASTEXITCODE -ne 0) { throw 'Tracked main inputs changed during setup' }
       - name: Compare inspected development and AOT controls
+        if: env.TRACE_ADAPTER != 'solid'
         run: |
           if ($env:TRACE_MAIN -eq 'true') { Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source') }
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
@@ -1871,7 +1885,7 @@ jobs:
           python benchmarks/retention/runtime-pairs.py (Join-Path $root 'peer.exe') $baseline $env:SOURCE_RUNTIME (Join-Path $root 'pairs') --pairs $pairs @traceArgs
           if ($LASTEXITCODE -ne 0) { throw 'A runtime, AOT inspection, or retention control was invalid' }
       - name: Bind trace files to explicit collection phases
-        if: env.TRACE_MAIN == 'true' && env.TRACE_TRIM == 'true' && env.FIRST_OBSERVATION != 'true'
+        if: env.TRACE_MAIN == 'true' && env.TRACE_TRIM == 'true' && env.FIRST_OBSERVATION != 'true' && env.TRACE_ADAPTER != 'solid'
         run: |
           Set-Location (Join-Path $env:GITHUB_WORKSPACE 'main-source')
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
@@ -1879,7 +1893,7 @@ jobs:
           python benchmarks/retention/verify-gc-phases.py (Join-Path $root 'pairs') (Join-Path $root 'gc-phases.json') $pairs
           if ($LASTEXITCODE -ne 0) { throw 'Collector phase identity was not verified' }
       - name: Retain images for failed and pinned AOT traces
-        if: ${{ !cancelled() && env.TRACE_TRIM == 'true' && env.FIRST_OBSERVATION != 'true' }}
+        if: ${{ !cancelled() && env.TRACE_TRIM == 'true' && env.FIRST_OBSERVATION != 'true' && env.TRACE_ADAPTER != 'solid' }}
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'native-trim-comparison'
           python benchmarks/retention/retain-trace-binaries.py (Join-Path $root 'pairs') (Join-Path $root 'trace-images')
@@ -1953,7 +1967,7 @@ jobs:
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           Get-FileHash -Algorithm SHA256 $hostBinary | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'native-host-hash.json')
           $env:CONTROL_OUT = Join-Path $root 'native-bundle'
-          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; const framework=process.env.TRACE_ADAPTER; const entry=framework === "solid" ? "benchmarks/solid/reactive.tsx" : "benchmarks/solid/react.tsx"; await bundleApplication({framework,entry,outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
           if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic bundle failed' }
           $module = Join-Path $env:CONTROL_OUT 'application.js'
           $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
@@ -1968,10 +1982,11 @@ jobs:
           $baseline = Join-Path $root 'native-baseline-aot.exe'
           $candidate = Join-Path $root 'native-candidate-aot.exe'
           Copy-Item -LiteralPath $candidate -Destination (Join-Path $root 'native-candidate-aot.bin')
-          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-calibration') --aot-trimmed-calibration
+          $adapterArgs = if ($env:TRACE_ADAPTER -eq 'solid') { @('--adapter=solid') } else { @() }
+          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-calibration') --aot-trimmed-calibration @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace paint calibration was invalid' }
           $nativeMode = if ($env:TRACE_FAST_EDGES -eq 'true') { '--aot-trimmed-fast-edges' } elseif ($env:TRACE_PARENT_STACKS -eq 'true') { '--aot-trimmed-parent-stacks' } elseif ($env:TRACE_CALLERS -eq 'true') { '--aot-trimmed-root-callers' } else { '--aot-trimmed-trace' }
-          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-trace-pairs') $nativeMode
+          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-trace-pairs') $nativeMode @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace comparison was invalid' }
       - name: Retain inspections and all controls
         if: ${{ always() }}

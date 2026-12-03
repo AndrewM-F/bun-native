@@ -104,12 +104,20 @@ def adapter_settings(args):
         args = args[:-1]
     if adapter not in ("react", "core", "solid"):
         raise ValueError("Unknown adapter")
-    if adapter != "react" and args not in (
-        ["--aot-jit-present"],
-        ["--aot-jit-present-calibration"],
-        ["--aot-jit-present-extended"],
+    if (
+        adapter != "react"
+        and args
+        not in (
+            ["--aot-jit-present"],
+            ["--aot-jit-present-calibration"],
+            ["--aot-jit-present-extended"],
+        )
+        and not (
+            adapter == "solid"
+            and args in (["--aot-trimmed-fast-edges"], ["--aot-trimmed-calibration"])
+        )
     ):
-        raise ValueError("Non-React adapter is limited to JIT-present AOT diagnostics")
+        raise ValueError("Unsupported adapter and diagnostic mode")
     return adapter, args
 
 
