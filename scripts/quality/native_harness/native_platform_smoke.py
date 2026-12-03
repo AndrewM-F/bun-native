@@ -434,6 +434,8 @@ def main():
     }
     app = None
     threads = []
+    open_sampler = None
+    stop_open_sampler = threading.Event()
     input_driver = None
     input_errors = (OS_INPUT.InputUnavailable,)
     helper_fingerprint = None
@@ -461,6 +463,18 @@ def main():
             stderr=subprocess.PIPE,
             env=environment,
         )
+        if (
+            platform.system() == "Darwin"
+            and os.environ.get("BUN_NATIVE_MACOS_OPEN_SAMPLE") == "1"
+        ):
+            from . import macos_open_sample
+
+            open_sampler = threading.Thread(
+                target=macos_open_sample.watch,
+                args=(app, host, output, nonce, stop_open_sampler),
+                daemon=True,
+            )
+            open_sampler.start()
         for name, stream in (("stdout", app.stdout), ("stderr", app.stderr)):
             stats = {"written_bytes": 0, "discarded_bytes": 0}
             report["logs"][name] = stats
@@ -593,6 +607,9 @@ def main():
         LOGGER.exception("Native platform smoke failed")
         report["error"] = {"type": type(error).__name__, "message": str(error)}
     finally:
+        stop_open_sampler.set()
+        if open_sampler is not None:
+            open_sampler.join(timeout=5)
         # The trusted fixture checks abort while awaiting every private command,
         # then joins the runtime's bounded native shutdown and child exit.
         (output / "abort").touch()
