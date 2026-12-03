@@ -183,6 +183,10 @@ class CollectorPathTests(unittest.TestCase):
             result = ANALYZE.trace_paths(trace, [42, 43], fast_edges=True, **opts)
             self.assertEqual(result["paths"][0]["path"][-1]["event"], "fast")
             self.assertIsNone(result["paths"][1]["path"])
+            self.assertEqual(
+                result["paths"][1]["unattributedPath"][0]["event"],
+                "unattributed-append",
+            )
 
     def test_path_uses_only_recorded_edges(self):
         with tempfile.TemporaryDirectory() as temp:

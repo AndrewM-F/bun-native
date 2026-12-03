@@ -56,6 +56,7 @@ def trace_paths(
     ):
         raise ValueError("Invalid or overflowed trace")
     roots = set()
+    unattributed = collections.defaultdict(set)
     incoming = collections.defaultdict(set)
     slots = collections.defaultdict(set)
     spans = set()
@@ -98,8 +99,11 @@ def trace_paths(
         kinds.add(kind)
         if kind == 1:
             roots.add(target)
-        elif kind in (2, 3, 21) and source:
-            incoming[target].add((source, kind))
+        elif kind in (2, 3, 21):
+            if source:
+                incoming[target].add((source, kind))
+            else:
+                unattributed[target].add(kind)
         elif kind == 4:
             if not source:
                 raise ValueError("Missing scan slot")
@@ -174,8 +178,11 @@ def trace_paths(
         visited = {target}
         child = {}
         found = None
+        unattributed_found = None
         while queue:
             node = queue.popleft()
+            if node in unattributed and unattributed_found is None:
+                unattributed_found = node
             if node in roots:
                 found = node
                 break
@@ -239,7 +246,35 @@ def trace_paths(
                         else "ordinary",
                     }
                 )
-        paths.append({"target": hex(target), "path": path_records})
+        unattributed_path = None
+        if unattributed_found is not None:
+            node = unattributed_found
+            unattributed_path = [
+                {
+                    "address": hex(node),
+                    "event": "unattributed-append",
+                    "kinds": sorted(unattributed[node]),
+                }
+            ]
+            while node != target:
+                node, kind = child[node]
+                unattributed_path.append(
+                    {
+                        "address": hex(node),
+                        "event": "hidden"
+                        if kind == 2
+                        else "fast"
+                        if kind == 21
+                        else "ordinary",
+                    }
+                )
+        paths.append(
+            {
+                "target": hex(target),
+                "path": path_records,
+                "unattributedPath": unattributed_path,
+            }
+        )
     return {
         "file": str(path),
         "epoch": epoch,
