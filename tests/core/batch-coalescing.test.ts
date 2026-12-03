@@ -12,7 +12,12 @@ import {
   type Operation,
 } from '@bun-native/protocol'
 import { NativeCommandError } from '@bun-native/runtime'
-import { runBatches, type BatchEntry, type BatchWindow } from '../../packages/core/src/batches.ts'
+import {
+  runBatches,
+  settleEntry,
+  type BatchEntry,
+  type BatchWindow,
+} from '../../packages/core/src/batches.ts'
 import {
   BATCH_ENVELOPE_BYTES,
   CommittedText,
@@ -124,6 +129,46 @@ const OPERATION_BYTES = (() => {
 const native = (message: string) => new NativeCommandError('invalid_state', 1, message)
 
 describe('coalesced batch groups', () => {
+  test('completed and rejected entries release their update closures', async () => {
+    const target = window()
+    const success = () => 'completed'
+    const failure = () => {
+      throw new Error('callback failed')
+    }
+    const entries: BatchEntry[] = [success, failure].map((update) => ({
+      update,
+      resolve() {},
+      reject() {},
+    }))
+    const resolutions = entries.map((entry) => entry.resolve)
+    const rejections = entries.map((entry) => entry.reject)
+    const release = await runBatches(target, entries, target.limits)
+    release()
+    for (let index = 0; index < entries.length; index++) {
+      expect(entries[index]!.resolve).not.toBe(resolutions[index])
+      expect(entries[index]!.reject).not.toBe(rejections[index])
+    }
+    expect(entries[0]!.update).not.toBe(success)
+    expect(entries[1]!.update).not.toBe(failure)
+    expect(() => entries[0]!.update({} as NativeBatch)).toThrow('Batch callback has already run')
+    expect(() => entries[1]!.update({} as NativeBatch)).toThrow('Batch callback has already run')
+  })
+
+  test('a group rejected before execution releases all callbacks and preserves rejection', () => {
+    const error = new Error('queue stopped')
+    const rejected: unknown[] = []
+    const update = () => 'never executed'
+    const entry: BatchEntry = { update, resolve() {}, reject: (reason) => rejected.push(reason) }
+    const resolve = entry.resolve
+    const reject = entry.reject
+    settleEntry(entry, true, error)
+    expect(rejected).toEqual([error])
+    expect(entry.update).not.toBe(update)
+    expect(entry.resolve).not.toBe(resolve)
+    expect(entry.reject).not.toBe(reject)
+    expect(() => entry.reject(error)).toThrow('Batch entry has already settled')
+  })
+
   test('callbacks run in order over the candidate before them and share one native batch', async () => {
     const target = window()
     let first: NativeNode<'text'> | undefined
