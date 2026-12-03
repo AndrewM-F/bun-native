@@ -76,6 +76,29 @@ class RuntimePairsTests(unittest.TestCase):
         ):
             PAIRS.main()
 
+    def test_fast_edges_require_root_caller_trace(self):
+        options = [
+            "--collector-trace",
+            "--collector-aot",
+            "--collector-normal-edges",
+            "--collector-scan-slots",
+            "--collector-scan-origins",
+            "--collector-clear-bounds",
+            "--collector-unwind",
+            "--collector-weakrefs",
+            "--collector-fast-edges",
+        ]
+        with (
+            patch(
+                "sys.argv",
+                ["runtime-pairs", "peer", "baseline", "candidate", "out", *options],
+            ),
+            self.assertRaisesRegex(
+                ValueError, "Fast edge tracing requires root caller tracing"
+            ),
+        ):
+            PAIRS.main()
+
     def test_aot_reference_override_is_explicit_and_not_inherited(self):
         inherited = {
             "CONTROL_AOT_REFERENCE_COMPILER": "unexpected",
