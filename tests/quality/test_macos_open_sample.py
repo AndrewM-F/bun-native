@@ -26,7 +26,7 @@ class OpenSampleTests(unittest.TestCase):
         )
         self.assertIsNone(sample.pending_open([{**enter, "source": "transport"}]))
 
-    def exercise(self, owned_pid):
+    def exercise(self, owned_pid, exit_code=0):
         enter = {
             "source": "native",
             "phase": "open_window_enter",
@@ -55,7 +55,7 @@ class OpenSampleTests(unittest.TestCase):
                     sample.subprocess,
                     "run",
                     return_value=SimpleNamespace(
-                        returncode=0, stdout=b"stack", stderr=b""
+                        returncode=exit_code, stdout=b"stack", stderr=b""
                     ),
                 ) as run,
             ):
@@ -79,6 +79,12 @@ class OpenSampleTests(unittest.TestCase):
         )
         self.assertIsNone(output)
         run.assert_not_called()
+
+    def test_records_sample_command_failure(self):
+        metadata, output, _ = self.exercise(12, exit_code=1)
+        self.assertEqual(metadata["status"], "sample_failed")
+        self.assertEqual(metadata["exitCode"], 1)
+        self.assertEqual(output, b"stack")
 
     def test_shutdown_stops_watcher_without_sampling(self):
         app = SimpleNamespace(pid=11, poll=lambda: None)
