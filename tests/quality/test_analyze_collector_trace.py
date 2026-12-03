@@ -188,6 +188,19 @@ class CollectorPathTests(unittest.TestCase):
                 "unattributed-append",
             )
 
+    def test_conservative_and_unattributed_paths_are_both_reported(self):
+        with tempfile.TemporaryDirectory() as temp:
+            trace = Path(temp) / "trace.bin"
+            write_trace(
+                trace, [(100, 1, 1, 0), (1, 42, 3, 0), (0, 3, 2, 0), (3, 42, 3, 0)]
+            )
+            result = ANALYZE.trace_paths(trace, [42])["paths"][0]
+            self.assertEqual(result["path"][0]["event"], "conservative-match")
+            self.assertEqual(
+                result["unattributedPath"][0]["event"], "unattributed-append"
+            )
+            self.assertEqual(result["unattributedPath"][-1]["address"], "0x2a")
+
     def test_path_uses_only_recorded_edges(self):
         with tempfile.TemporaryDirectory() as temp:
             trace = Path(temp) / "trace.bin"
