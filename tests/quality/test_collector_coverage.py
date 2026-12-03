@@ -94,6 +94,16 @@ class CollectorCoverageTests(unittest.TestCase):
             )
             self.assertTrue(result["weakRefObserved"])
             self.assertTrue(result["fastEdgeObserved"])
+            only_fast = [(0x456, 0x123, 15, 0), (0, 0x123, 21, 0)]
+            (directory / "bn-gc-42-1.bin").write_bytes(
+                struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 1, 2, 2)
+                + b"".join(struct.pack("<QQII", *row) for row in only_fast)
+            )
+            self.assertTrue(
+                CONTROL.inspect(
+                    report, directory, "aot", "pinned", True, True, False, True
+                )["observed"]
+            )
 
     def test_mentions_are_reported_without_requiring_a_path(self):
         with tempfile.TemporaryDirectory() as temp:

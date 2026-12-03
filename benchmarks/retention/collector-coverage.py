@@ -146,6 +146,7 @@ def inspect(
         "observed": any(
             (mention["position"] == "target" and mention["kind"] in (1, 2, 3, 4))
             or (mention["position"] == "source" and mention["kind"] in (2, 3))
+            or (fast_edges and mention["kind"] == 21)
             for result in results
             for mention in result["addressMentions"]
         ),
