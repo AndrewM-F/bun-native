@@ -81,10 +81,20 @@ class CollectorCoverageTests(unittest.TestCase):
                 "before": "0x123",
                 "after": "0x123",
                 "weakAddress": "0x456",
+                "edgeOwnerAddress": "0x999",
+                "edgeTargets": [hex(0x1000 + x) for x in range(64)],
             }
-            records = [(10, 0x123, 1, 0), (0x456, 0x123, 15, 0), (0, 0x123, 21, 0)]
+            records = [
+                (10, 0x123, 1, 0),
+                (0x456, 0x123, 15, 0),
+                (0, 0x123, 21, 0),
+                (0x999, 0x1000, 21, 0),
+                (0x998, 0x1001, 21, 0),
+            ]
             (directory / "bn-gc-42-1.bin").write_bytes(
-                struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 1, 3, 3)
+                struct.pack(
+                    "<8sIIQQQ", b"BNGCTRC1", 1, 24, 1, len(records), len(records)
+                )
                 + b"".join(struct.pack("<QQII", *row) for row in records)
             )
             with self.assertRaises(ValueError):
@@ -94,6 +104,13 @@ class CollectorCoverageTests(unittest.TestCase):
             )
             self.assertTrue(result["weakRefObserved"])
             self.assertTrue(result["fastEdgeObserved"])
+            self.assertEqual(result["ownedFastEdgeTargetsObserved"], 1)
+            report["edgeTargets"][0] = report["edgeTargets"][1]
+            with self.assertRaises(ValueError):
+                CONTROL.inspect(
+                    report, directory, "aot", "pinned", True, True, False, True
+                )
+            report["edgeTargets"][0] = "0x1000"
             only_fast = [(0x456, 0x123, 15, 0), (0, 0x123, 21, 0)]
             (directory / "bn-gc-42-1.bin").write_bytes(
                 struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 1, 2, 2)

@@ -48,6 +48,23 @@ def inspect(
     ):
         raise ValueError("Invalid WeakRef positive-control address")
     weak_identity = int(weak_address, 16) if weak_refs else None
+    edge_owner = report.get("edgeOwnerAddress")
+    edge_targets = report.get("edgeTargets")
+    if fast_edges and (
+        not isinstance(edge_owner, str)
+        or not re.fullmatch(r"0x[1-9a-f][0-9a-f]*", edge_owner)
+        or not isinstance(edge_targets, list)
+        or len(edge_targets) != 64
+        or any(
+            not isinstance(x, str) or not re.fullmatch(r"0x[1-9a-f][0-9a-f]*", x)
+            for x in edge_targets
+        )
+        or len(set(edge_targets)) != len(edge_targets)
+    ):
+        raise ValueError("Invalid fast-edge positive-control identities")
+    edge_owner_id = int(edge_owner, 16) if fast_edges else None
+    edge_target_ids = {int(x, 16) for x in edge_targets} if fast_edges else set()
+    observed_children = set()
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("No collector trace files")
@@ -101,6 +118,8 @@ def inspect(
             ):
                 raise ValueError("Malformed collector trace record")
             kinds[kind] += 1
+            if kind == 21 and source == edge_owner_id and target in edge_target_ids:
+                observed_children.add(target)
             if source == address:
                 hits[("source", kind)] += 1
             if target == address:
@@ -136,6 +155,7 @@ def inspect(
         )
         if fast_edges
         else None,
+        "ownedFastEdgeTargetsObserved": len(observed_children) if fast_edges else None,
         "weakRefObserved": any(
             mention["position"] == "weakref-target" and mention["kind"] in (14, 15)
             for result in results
