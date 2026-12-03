@@ -129,6 +129,13 @@ def inspect(
         "revision": revision,
         "pid": report["pid"],
         "address": report["before"],
+        "fastEdgeObserved": any(
+            mention["position"] == "target" and mention["kind"] == 21
+            for result in results
+            for mention in result["addressMentions"]
+        )
+        if fast_edges
+        else None,
         "weakRefObserved": any(
             mention["position"] == "weakref-target" and mention["kind"] in (14, 15)
             for result in results
