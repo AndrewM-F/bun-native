@@ -240,13 +240,15 @@ def main():
     root = Path(sys.argv[5]).resolve()
     root.mkdir(parents=True, exist_ok=False)
     runtimes = {"baseline": baseline, "candidate": candidate}
-    monitor = os.environ.get("BN_MONITOR_CONTROLLER")
-    if monitor and (adapter != "solid" or not aot or baseline != candidate):
-        raise ValueError("Monitor control requires the same Solid AOT executable")
-    if monitor:
-        monitor = str(Path(monitor).resolve(strict=True))
     control_module = os.environ.get("BN_CONTROL_MODULE")
     control_kind = os.environ.get("BN_CONTROL_KIND")
+    monitor = os.environ.get("BN_MONITOR_CONTROLLER")
+    if monitor and (
+        adapter != "solid" or not aot or (baseline != candidate and not control_module)
+    ):
+        raise ValueError("Monitor comparison requires matching Solid AOT sources")
+    if monitor:
+        monitor = str(Path(monitor).resolve(strict=True))
     if bool(control_module) != bool(control_kind) or (
         control_kind
         and control_kind
@@ -290,7 +292,9 @@ def main():
                 "candidateModuleSha256": sha(Path(control_module).resolve(strict=True))
                 if control_module
                 else sha(module),
-                "comparisonKind": "same-executable Windows process sampler control"
+                "comparisonKind": f"source-matched Solid {control_kind} control; both sampled"
+                if monitor and control_module
+                else "same-executable Windows process sampler control"
                 if monitor
                 else f"source-matched Solid {control_kind} control"
                 if control_module
@@ -337,7 +341,8 @@ def main():
         ]
         if calibration:
             command.append("--calibration")
-        if monitor and name == "candidate":
+        monitored = monitor and (name == "candidate" or control_module)
+        if monitored:
             command = ["bun", monitor, *command]
         env = dict(os.environ)
         env.pop("BN_COLLECTOR_TRACE_DIR", None)
@@ -370,7 +375,7 @@ def main():
                     check=False,
                 )
             data = json.loads(report.read_text())
-            if monitor and name == "candidate":
+            if monitored:
                 record["monitoredSamples"] = monitored_samples(
                     (dest / "output.log").read_text(errors="replace")
                 )

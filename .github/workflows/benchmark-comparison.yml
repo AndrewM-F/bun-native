@@ -1870,7 +1870,7 @@ jobs:
           if ($env:SOLID_FIXTURE_CONTROL -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or $env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true')) { throw 'Fixture control requires Solid and excludes other source controls' }
           if ($env:SOLID_COMBINED_CONTROL -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or $env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_FIXTURE_CONTROL -eq 'true')) { throw 'Combined control requires Solid and excludes individual source controls' }
           $sourceControl = @($env:SOLID_PARENT_CONTROL, $env:SOLID_ERROR_CONTROL, $env:SOLID_FIXTURE_CONTROL, $env:SOLID_COMBINED_CONTROL) -contains 'true'
-          if ($env:SOLID_MONITOR_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $sourceControl)) { throw 'Monitor control requires only the distributed runtime' }
+          if ($env:SOLID_MONITOR_CONTROL -eq 'true' -and $env:SOLID_DISTRIBUTED_RUNTIME -ne 'true') { throw 'Monitor control requires the distributed runtime' }
           if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or (-not $sourceControl -and $env:SOLID_MONITOR_CONTROL -ne 'true'))) { throw 'Distributed control requires one Solid source or monitor control' }
           $expectedRevision = if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') { '17f3a9490386a459c78cd897ee22fcf562bf3747' } elseif ($env:TRACE_ADAPTER -eq 'solid') { '76f38cc652d0b65e9258de9924a0a504692c970c' } elseif ($env:NOINLINE -eq 'true' -or $env:TRACE_COMBINED -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
           if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
@@ -2054,8 +2054,9 @@ jobs:
           }
           $baseline = Join-Path $root 'native-baseline-aot.exe'
           $candidate = Join-Path $root 'native-candidate-aot.exe'
+          $sourceControl = @($env:SOLID_PARENT_CONTROL, $env:SOLID_ERROR_CONTROL, $env:SOLID_FIXTURE_CONTROL, $env:SOLID_COMBINED_CONTROL) -contains 'true'
           if ($env:SOLID_MONITOR_CONTROL -eq 'true') {
-            $candidate = $baseline
+            if (-not $sourceControl) { $candidate = $baseline }
             $env:BN_MONITOR_CONTROLLER = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/monitored-launch.ts'
           }
           Copy-Item -LiteralPath $candidate -Destination (Join-Path $root 'native-candidate-aot.bin')
