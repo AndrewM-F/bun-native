@@ -77,6 +77,29 @@ class CollectorTraceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             INSTRUMENT.transform_parent_stacks(roots, visitor.replace(b"(17,", b"(18,"))
 
+    def test_fast_edges_include_normal_and_precise_cells(self):
+        source = (
+            b"WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN\n"
+            + b"ALWAYS_INLINE void FastMarkAppender::appendCell(JSCell* cell)\n{\n" * 2
+            + b"    if (cell->isPreciseAllocation()) [[unlikely]] {\n        m_cursor.store();\n        appendOutOfLine(m_visitor, cell);\n"
+            + b"        appendOutOfLine(m_visitor, value.asCell());\n"
+        )
+        traced = INSTRUMENT.transform_fast_edges(source)
+        self.assertEqual(
+            traced.count(b"BNCollectorTraceRecord(21, m_currentCell, cell);"), 3
+        )
+        self.assertIn(
+            b"BNCollectorTraceRecord(21, m_currentCell, value.asCell());", traced
+        )
+        self.assertLess(
+            traced.index(b"BNCollectorTraceRecord(21, m_currentCell, value.asCell());"),
+            traced.index(b"appendOutOfLine(m_visitor, value.asCell());"),
+        )
+        with self.assertRaises(ValueError):
+            INSTRUMENT.transform_fast_edges(
+                source.replace(b"value.asCell()", b"missing")
+            )
+
     def test_compiled_slots_track_narrow_words_and_frame_fields(self):
         # Reduced call-site shape from pinned WebKit ConservativeRoots.cpp.
         pointer = b"genericAddPointer<false>(pointer, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);"

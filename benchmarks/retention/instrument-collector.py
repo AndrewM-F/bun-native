@@ -324,6 +324,34 @@ def transform_parent_stacks(roots, visitor):
     return roots, visitor
 
 
+def transform_fast_edges(source):
+    """Record the fast appender's own current cell on every visited JS edge."""
+    source = replace_once(
+        source,
+        b"WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN\n",
+        b'extern "C" void BNCollectorTraceRecord(uint32_t, const void*, const void*);\n\nWTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN\n',
+    )
+    marker = b"ALWAYS_INLINE void FastMarkAppender::appendCell(JSCell* cell)\n{\n"
+    if source.count(marker) != 2:
+        raise ValueError("Unexpected fast appender implementations")
+    source = source.replace(
+        marker, marker + b"    BNCollectorTraceRecord(21, m_currentCell, cell);\n"
+    )
+    for value in (b"cell", b"value.asCell()"):
+        marker = b"        appendOutOfLine(m_visitor, " + value + b");\n"
+        # The cell form also appears in markAndPush; only the precise branch
+        # is preceded by this cursor save.
+        if value == b"cell":
+            marker = (
+                b"    if (cell->isPreciseAllocation()) [[unlikely]] {\n        m_cursor.store();\n"
+                + marker
+            )
+        call = b"        appendOutOfLine(m_visitor, " + value + b");\n"
+        record = b"        BNCollectorTraceRecord(21, m_currentCell, " + value + b");\n"
+        source = replace_once(source, marker, marker.replace(call, record + call))
+    return source
+
+
 def main():
     if os.name != "nt" or os.environ.get("GITHUB_ACTIONS") != "true":
         raise ValueError(
@@ -342,6 +370,7 @@ def main():
             "--compiled-weakrefs",
             "--compiled-root-callers",
             "--compiled-parent-stacks",
+            "--compiled-fast-edges",
         )
     ):
         raise ValueError(
@@ -358,6 +387,7 @@ def main():
         "--compiled-weakrefs",
         "--compiled-root-callers",
         "--compiled-parent-stacks",
+        "--compiled-fast-edges",
     )
     scan_origin = len(sys.argv) == 5 and sys.argv[4] in (
         "--scan-origin",
@@ -367,22 +397,27 @@ def main():
         "--compiled-weakrefs",
         "--compiled-root-callers",
         "--compiled-parent-stacks",
+        "--compiled-fast-edges",
     )
     parent_stacks = len(sys.argv) == 5 and sys.argv[4] == "--compiled-parent-stacks"
+    fast_edges = len(sys.argv) == 5 and sys.argv[4] == "--compiled-fast-edges"
     root_callers = len(sys.argv) == 5 and sys.argv[4] in (
         "--compiled-root-callers",
         "--compiled-parent-stacks",
+        "--compiled-fast-edges",
     )
     weak_refs = len(sys.argv) == 5 and sys.argv[4] in (
         "--compiled-weakrefs",
         "--compiled-root-callers",
         "--compiled-parent-stacks",
+        "--compiled-fast-edges",
     )
     compiled_unwind = len(sys.argv) == 5 and sys.argv[4] in (
         "--compiled-unwind",
         "--compiled-weakrefs",
         "--compiled-root-callers",
         "--compiled-parent-stacks",
+        "--compiled-fast-edges",
     )
     unwind = len(sys.argv) == 5 and sys.argv[4] in (
         "--unwind",
@@ -390,6 +425,7 @@ def main():
         "--compiled-weakrefs",
         "--compiled-root-callers",
         "--compiled-parent-stacks",
+        "--compiled-fast-edges",
     )
     clear_range = len(sys.argv) == 5 and sys.argv[4] in (
         "--clear-range",
@@ -398,6 +434,7 @@ def main():
         "--compiled-weakrefs",
         "--compiled-root-callers",
         "--compiled-parent-stacks",
+        "--compiled-fast-edges",
     )
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
     runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -418,6 +455,15 @@ def main():
     original = tuple(path.read_bytes() for path in paths)
     if tuple(map(sha, original)) != expected:
         raise ValueError("Upstream collector sources differ from pinned revisions")
+    fast_path = webkit / "Source/JavaScriptCore/heap/FastMarkAppender.h"
+    fast_original = fast_path.read_bytes() if fast_edges else None
+    if (
+        fast_edges
+        and sha(fast_original)
+        != "4673d0889a83e84ff37808c552f71ca3e507638254ebf8b57fdc759f4291d1b7"
+    ):
+        raise ValueError("Fast appender source differs from pinned revision")
+    fast_adjusted = transform_fast_edges(fast_original) if fast_edges else None
     weak_path = webkit / "Source/JavaScriptCore/runtime/JSWeakObjectRef.cpp"
     weak_original = weak_path.read_bytes() if weak_refs else None
     if (
@@ -471,6 +517,12 @@ def main():
     if header.exists() or manifest.exists():
         raise ValueError("Trace header or manifest already exists")
     content = Path("benchmarks/retention/collector-trace-buffer.h").read_bytes()
+    if fast_edges:
+        content = replace_once(
+            content,
+            b"#define BN_TRACE_CAPACITY 2097152u",
+            b"#define BN_TRACE_CAPACITY 4194304u",
+        )
     unwind_path = paths[2].parent / "BNCollectorUnwind.h"
     unwind_content = (
         Path("benchmarks/retention/collector-unwind.h").read_bytes() if unwind else None
@@ -485,7 +537,9 @@ def main():
         "originalSha256": list(map(sha, original)),
         "instrumentedSha256": list(map(sha, adjusted)),
         "headerSha256": sha(content),
-        "eventKinds": list(range(1, 21))
+        "eventKinds": list(range(1, 18)) + [21]
+        if fast_edges
+        else list(range(1, 21))
         if parent_stacks
         else list(range(1, 18))
         if root_callers
@@ -512,6 +566,14 @@ def main():
         "compiledSlots": compiled_unwind,
         **(
             {
+                "fastOriginalSha256": sha(fast_original),
+                "fastInstrumentedSha256": sha(fast_adjusted),
+            }
+            if fast_edges
+            else {}
+        ),
+        **(
+            {
                 "weakRefOriginalSha256": sha(weak_original),
                 "weakRefInstrumentedSha256": sha(weak_adjusted),
             }
@@ -525,6 +587,8 @@ def main():
         path.write_bytes(data)
     if weak_refs:
         weak_path.write_bytes(weak_adjusted)
+    if fast_edges:
+        fast_path.write_bytes(fast_adjusted)
     if declaration is not None:
         declaration_path.write_bytes(declaration)
     if machine is not None:
