@@ -26,7 +26,7 @@ class OpenSampleTests(unittest.TestCase):
         )
         self.assertIsNone(sample.pending_open([{**enter, "source": "transport"}]))
 
-    def exercise(self, owned_pid, exit_code=0):
+    def exercise(self, owned_pid, exit_code=0, changed_start=False):
         enter = {
             "source": "native",
             "phase": "open_window_enter",
@@ -49,7 +49,16 @@ class OpenSampleTests(unittest.TestCase):
                 ),
                 patch.object(sample.time, "monotonic", side_effect=[0.0, 3.0]),
                 patch.object(
-                    sample.fault, "host_row", side_effect=[row, {**row, "state": "R"}]
+                    sample.fault,
+                    "host_row",
+                    side_effect=[
+                        row,
+                        {
+                            **row,
+                            "state": "R",
+                            "started": "other" if changed_start else "start",
+                        },
+                    ],
                 ),
                 patch.object(
                     sample.subprocess,
@@ -85,6 +94,14 @@ class OpenSampleTests(unittest.TestCase):
         self.assertEqual(metadata["status"], "sample_failed")
         self.assertEqual(metadata["exitCode"], 1)
         self.assertEqual(output, b"stack")
+
+    def test_refuses_reused_host_identity(self):
+        metadata, output, run = self.exercise(12, changed_start=True)
+        self.assertEqual(
+            metadata, {"status": "unavailable", "errorType": "RuntimeError"}
+        )
+        self.assertIsNone(output)
+        run.assert_not_called()
 
     def test_shutdown_stops_watcher_without_sampling(self):
         app = SimpleNamespace(pid=11, poll=lambda: None)
