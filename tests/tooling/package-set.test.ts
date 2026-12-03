@@ -38,6 +38,8 @@ describe('standalone package source contracts (inert fixtures; no install, app b
       '@babel/helper-module-imports@7.29.7'
     )
     expect(Object.keys(subset.packages)).not.toContain('code-foundry')
+    const reactTypes = dependencyClosure(lock, { '@types/react': '19.3.3' })
+    expect(reactTypes.packages['@types/react']).toEqual(lock.packages['@types/react'])
     expect(subset.packages['debug']![2]['optionalPeers']).toEqual(['supports-color'])
     expect(subset.packages['supports-color']).toBeUndefined()
     const seeded = seedConsumerLock(subset, {
