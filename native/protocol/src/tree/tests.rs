@@ -196,8 +196,14 @@ fn cycles_roots_and_leaf_parents_are_rejected_without_partial_changes() {
 
 #[test]
 fn subtree_deletion_revokes_every_handle_and_ids_cannot_be_reused() {
-    let tree = populated().prepare(1, vec![delete(2)], 4).unwrap().tree;
+    let original = populated()
+        .prepare(1, vec![set(4, input("bc"), Some(0))], 4)
+        .unwrap()
+        .tree;
+    let tree = original.prepare(2, vec![delete(2)], 4).unwrap().tree;
     assert_eq!(tree.nodes().count(), 1);
+    assert_eq!(tree.text_bytes, 0);
+    assert_eq!(original.text_bytes, 3);
     for stale in [2, 3, 4] {
         rejected(&tree, vec![delete(stale)], 4, ErrorCode::InvalidHandle);
         rejected(
