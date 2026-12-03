@@ -5,7 +5,7 @@ edition = "2024"
 license = "MIT"
 publish = false
 
-# Already in the lockfile through GPUI; only the API families below are used.
+# Only the Win32 API families used at this boundary are enabled.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.101.0", features = [
   "Wdk_Foundation",
