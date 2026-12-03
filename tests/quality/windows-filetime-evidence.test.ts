@@ -6,6 +6,18 @@ import {
   windowsFiletimeEvidence,
 } from '../native/windows-filetime.ts'
 
+test('bounded evidence runner returns raw subprocess success and failure', () => {
+  const success = runFiletimeEvidence(
+    [process.execPath, '-e', "process.stdout.write('123')"],
+    process.env
+  )
+  expect(success.success).toBe(true)
+  expect(Buffer.from(success.stdout).toString()).toBe('123')
+  const failure = runFiletimeEvidence([process.execPath, '-e', 'process.exit(7)'], process.env)
+  expect(failure.success).toBe(false)
+  expect(failure.exitCode).toBe(7)
+})
+
 test('Windows FILETIME evidence accepts only bounded unsigned decimal ticks', () => {
   expect(parseFiletimeEvidence(' 116444736000000000\n')).toBe('116444736000000000')
   expect(parseFiletimeEvidence('18446744073709551615')).toBe('18446744073709551615')
