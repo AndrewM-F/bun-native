@@ -117,7 +117,12 @@ def adapter_settings(args):
         )
         and not (
             adapter == "solid"
-            and args in (["--aot-trimmed-fast-edges"], ["--aot-trimmed-calibration"])
+            and args
+            in (
+                ["--aot-trimmed-fast-edges"],
+                ["--aot-trimmed-calibration"],
+                ["--aot-trimmed-extended"],
+            )
         )
     ):
         raise ValueError("Unsupported adapter and diagnostic mode")
@@ -228,6 +233,12 @@ def main():
     root = Path(sys.argv[5]).resolve()
     root.mkdir(parents=True, exist_ok=False)
     runtimes = {"baseline": baseline, "candidate": candidate}
+    control_module = os.environ.get("BN_CONTROL_MODULE")
+    if control_module and (
+        adapter != "solid"
+        or mode_args not in (["--aot-trimmed-calibration"], ["--aot-trimmed-extended"])
+    ):
+        raise ValueError("Parent control requires the Solid untraced AOT modes")
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
     execution = (
         "JIT-removed AOT diagnostic"
@@ -251,6 +262,12 @@ def main():
             {
                 "hostSha256": sha(host),
                 "moduleSha256": sha(module),
+                "candidateModuleSha256": sha(Path(control_module).resolve(strict=True))
+                if control_module
+                else sha(module),
+                "comparisonKind": "source-matched Solid parent-link control"
+                if control_module
+                else "runtime control",
                 "runtimeSha256": {k: sha(v) for k, v in runtimes.items()},
                 "pairs": pair_count,
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"

@@ -128,6 +128,10 @@ on:
         type: choice
         options: [react, solid]
         default: react
+      solid-parent-control:
+        description: Compare disposable Solid parent-link cleanup with the unchanged source
+        type: boolean
+        default: false
       trials:
         description: Measured timed trials per artifact (3 to 30)
         default: '5'
@@ -1704,6 +1708,7 @@ jobs:
       TRACE_PARENT_STACKS: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-parent-stacks-compare' }}
       TRACE_FAST_EDGES: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-fast-edges-compare' }}
       TRACE_ADAPTER: ${{ inputs.trace-adapter || 'react' }}
+      SOLID_PARENT_CONTROL: ${{ inputs.solid-parent-control == true }}
       COMBINED_POLL: ${{ inputs.retention-diagnostic == 'runtime-trim-isolate-clear-main-compare' }}
       NOINLINE: ${{ contains(fromJSON('["runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare"]'), inputs.retention-diagnostic) }}
       TRACE_MAIN: ${{ contains(fromJSON('["runtime-trim-uncleared-unwind-compare", "runtime-trim-symbolized-unwind-compare", "runtime-trim-weakref-compare", "runtime-trim-isolate-clear-weakref-compare", "runtime-trim-isolate-clear-root-callers-compare", "runtime-trim-isolate-clear-fast-edges-compare", "runtime-trim-isolate-clear-parent-stacks-compare", "runtime-trim-noinline-main-compare", "runtime-trim-isolate-clear-main-compare", "runtime-trim-cleared-main-compare", "runtime-trim-cleared-first-observation", "runtime-trim-cleared-first-observation-extended"]'), inputs.retention-diagnostic) }}
@@ -1835,6 +1840,7 @@ jobs:
           $main = Join-Path $env:GITHUB_WORKSPACE 'main-source'
           $revision = git -C $main rev-parse HEAD
           if ($env:TRACE_ADAPTER -eq 'solid' -and $env:TRACE_FAST_EDGES -ne 'true') { throw 'Solid tracing requires the fast-edge comparison' }
+          if ($env:SOLID_PARENT_CONTROL -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true')) { throw 'Parent control requires the Solid fast-edge diagnostic' }
           $expectedRevision = if ($env:TRACE_ADAPTER -eq 'solid') { '76f38cc652d0b65e9258de9924a0a504692c970c' } elseif ($env:NOINLINE -eq 'true' -or $env:TRACE_COMBINED -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
           if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
           $sources = @{
@@ -1973,7 +1979,20 @@ jobs:
           $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
           foreach ($entry in @(@{name='baseline'; runtime=$env:BASELINE_RUNTIME}, @{name='candidate'; runtime=$env:SOURCE_RUNTIME})) {
             $app = Join-Path $root "native-$($entry.name)-aot.exe"
-            & $entry.runtime --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "native-$($entry.name)-compile.log")
+            $entryModule = $module
+            $entryRuntime = $entry.runtime
+            if ($entry.name -eq 'candidate' -and $env:SOLID_PARENT_CONTROL -eq 'true') {
+              python (Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/solid-parent-control.py') packages/renderer/src/root.ts (Join-Path $root 'solid-parent-control.json')
+              if ($LASTEXITCODE -ne 0) { throw 'Pinned parent control transformation failed' }
+              $env:CONTROL_OUT = Join-Path $root 'parent-control-bundle'
+              bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"solid",entry:"benchmarks/solid/reactive.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+              if ($LASTEXITCODE -ne 0) { throw 'Parent control bundle failed' }
+              $entryModule = Join-Path $env:CONTROL_OUT 'application.js'
+              $entryRuntime = $env:BASELINE_RUNTIME
+              $env:BN_CONTROL_MODULE = $entryModule
+              Get-FileHash -Algorithm SHA256 $entryModule | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'parent-control-module-hash.json')
+            }
+            & $entryRuntime --no-install compile --no-script --production --explain=json $entryModule --outfile $app *> (Join-Path $root "native-$($entry.name)-compile.log")
             if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic compilation failed' }
             bun -e $inspect $app *> (Join-Path $root "native-$($entry.name)-inspection.json")
             if ($LASTEXITCODE -ne 0) { throw 'Native AOT inspection failed' }
@@ -1986,7 +2005,7 @@ jobs:
           if ($env:TRACE_ADAPTER -eq 'solid') { $adapterArgs += @('--adapter', 'solid') }
           python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-calibration') --aot-trimmed-calibration @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace paint calibration was invalid' }
-          $nativeMode = if ($env:TRACE_FAST_EDGES -eq 'true') { '--aot-trimmed-fast-edges' } elseif ($env:TRACE_PARENT_STACKS -eq 'true') { '--aot-trimmed-parent-stacks' } elseif ($env:TRACE_CALLERS -eq 'true') { '--aot-trimmed-root-callers' } else { '--aot-trimmed-trace' }
+          $nativeMode = if ($env:SOLID_PARENT_CONTROL -eq 'true') { '--aot-trimmed-extended' } elseif ($env:TRACE_FAST_EDGES -eq 'true') { '--aot-trimmed-fast-edges' } elseif ($env:TRACE_PARENT_STACKS -eq 'true') { '--aot-trimmed-parent-stacks' } elseif ($env:TRACE_CALLERS -eq 'true') { '--aot-trimmed-root-callers' } else { '--aot-trimmed-trace' }
           python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-trace-pairs') $nativeMode @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace comparison was invalid' }
       - name: Retain inspections and all controls

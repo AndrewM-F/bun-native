@@ -41,7 +41,11 @@ class NativeRuntimePairsTest(unittest.TestCase):
             ),
             ("solid", ["--aot-jit-present-calibration"]),
         )
-        for mode in ("--aot-trimmed-fast-edges", "--aot-trimmed-calibration"):
+        for mode in (
+            "--aot-trimmed-fast-edges",
+            "--aot-trimmed-calibration",
+            "--aot-trimmed-extended",
+        ):
             self.assertEqual(
                 PAIRS.adapter_settings([mode, "--adapter=solid"]), ("solid", [mode])
             )
