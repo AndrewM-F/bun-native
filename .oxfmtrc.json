@@ -8,6 +8,7 @@
     ".github/.code-foundry",
     ".github/actions/",
     "node_modules/**",
+    "native/vendor/xim/**",
     "native/target/**",
     "dist/**",
     ".bun-native/**"
