@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
 test('comparison outcomes retain the report and fail the process for any failed launch', async () => {
-  for (const failed of [[], ['react-aot-2']]) {
+  for (const failed of [[], ['react-aot-2'], ['solid-aot-2', 'react-development-1']]) {
     const script = `
       import { setComparisonOutcome } from './benchmarks/comparison/outcome.ts'
       const report = {}
