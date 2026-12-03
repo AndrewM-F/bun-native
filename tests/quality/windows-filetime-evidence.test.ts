@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import {
   parseFiletimeEvidence,
+  runFiletimeEvidence,
   setWindowsFiletime,
   windowsFiletimeEvidence,
 } from '../native/windows-filetime.ts'
@@ -77,7 +78,31 @@ test.skipIf(process.platform !== 'win32')(
       writeFileSync(path, 'fixture')
       const expectedMs = 1_700_000_000_000
       utimesSync(path, new Date(expectedMs), new Date(expectedMs))
-      const ticks = windowsFiletimeEvidence(path)
+      let subprocess:
+        | { success: boolean; exitCode: number; signalCode: string | null; stdoutBytes: number }
+        | { threw: true }
+        | undefined
+      const start = performance.now()
+      const ticks = windowsFiletimeEvidence(path, 'win32', (command, env) => {
+        try {
+          const result = runFiletimeEvidence(command, env)
+          subprocess = {
+            success: result.success,
+            exitCode: result.exitCode,
+            signalCode: result.signalCode === undefined ? null : String(result.signalCode),
+            stdoutBytes: result.stdout.length,
+          }
+          return result
+        } catch (error) {
+          subprocess = { threw: true }
+          throw error
+        }
+      })
+      if (ticks === null)
+        console.error('FILETIME subprocess evidence', {
+          subprocess,
+          elapsedMs: performance.now() - start,
+        })
       expect(ticks).not.toBeNull()
       const actualMs = (BigInt(ticks!) - 116_444_736_000_000_000n) / 10_000n
       expect(actualMs).toBe(BigInt(expectedMs))
