@@ -9,6 +9,7 @@
     ".github/actions/",
     "node_modules/**",
     "native/target/**",
+    "native/vendor/xim-rs/**",
     "dist/**",
     ".bun-native/**"
   ],
