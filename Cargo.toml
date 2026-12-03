@@ -92,3 +92,6 @@ wgpu-hal = { path = "native/vendor/wgpu-hal" }
 gpui_macos = { path = "native/vendor/gpui_macos" }
 gpui_linux = { path = "native/vendor/gpui_linux" }
 gpui_wgpu = { path = "native/vendor/gpui_wgpu" }
+
+[patch."https://github.com/zed-industries/xim-rs.git"]
+zed-xim = { path = "native/vendor/xim-rs" }
