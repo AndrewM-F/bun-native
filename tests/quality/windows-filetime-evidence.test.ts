@@ -52,6 +52,12 @@ test('failure evidence passes the path as data and never masks the original fail
   expect(
     windowsFiletimeEvidence(path, 'win32', () => ({ success: true, stdout: Buffer.alloc(65) }))
   ).toBeNull()
+  expect(
+    windowsFiletimeEvidence(path, 'win32', () => ({
+      success: true,
+      stdout: Buffer.from('not ticks'),
+    }))
+  ).toBeNull()
 })
 
 test('boundary timestamp setting passes file and ticks as data and rejects invalid inputs', () => {
