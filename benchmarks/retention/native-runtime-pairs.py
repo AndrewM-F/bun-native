@@ -243,7 +243,13 @@ def main():
         raise ValueError("Invalid Solid control identity")
     if control_module and (
         adapter != "solid"
-        or mode_args not in (["--aot-trimmed-calibration"], ["--aot-trimmed-extended"])
+        or mode_args
+        not in (
+            ["--aot-trimmed-calibration"],
+            ["--aot-trimmed-extended"],
+            ["--aot-jit-present-calibration"],
+            ["--aot-jit-present-extended"],
+        )
     ):
         raise ValueError("Solid control requires the untraced Solid AOT modes")
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
@@ -260,7 +266,7 @@ def main():
             ["--aot-trimmed-fast-edges"],
             ["--aot-trimmed-calibration"],
         )
-        else "JIT-present compiled-program diagnostic"
+        else "compiled-program diagnostic; JIT status requires separate inspection"
         if aot
         else "development"
     )
