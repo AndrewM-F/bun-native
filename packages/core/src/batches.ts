@@ -5,7 +5,7 @@ import { NativeStateError, type NativeBatch } from './types.ts'
 
 /** One caller's batch callback, queued behind the transaction in flight. */
 export interface BatchEntry {
-  readonly update: (batch: NativeBatch) => unknown
+  update: (batch: NativeBatch) => unknown
   resolve(value: unknown): void
   reject(error: unknown): void
 }
@@ -30,9 +30,22 @@ type Member = { entry: BatchEntry; transaction?: Transaction } & (
   | { failed: true; error: unknown }
 )
 
+/** A finished entry cannot keep caller closures or its settled promise alive. */
+const consumedEntry = () => {
+  throw new NativeStateError('invalid_state', 'Batch entry has already settled')
+}
+
+export function settleEntry(entry: BatchEntry, failed: boolean, value: unknown): void {
+  const callback = failed ? entry.reject : entry.resolve
+  entry.update = consumedUpdate
+  entry.resolve = consumedEntry
+  entry.reject = consumedEntry
+  callback(value)
+}
+
 function settle(member: Member): void {
-  if (member.failed) member.entry.reject(member.error)
-  else member.entry.resolve(member.value)
+  if (member.failed) settleEntry(member.entry, true, member.error)
+  else settleEntry(member.entry, false, member.value)
 }
 
 function isThenable(value: unknown): boolean {
@@ -41,6 +54,11 @@ function isThenable(value: unknown): boolean {
     (typeof value === 'object' || typeof value === 'function') &&
     typeof (value as { then?: unknown }).then === 'function'
   )
+}
+
+/** A completed entry cannot run again or retain its caller's closure. */
+const consumedUpdate = () => {
+  throw new NativeStateError('invalid_state', 'Batch callback has already run')
 }
 
 /** Run one callback in its own transaction; a failure is that caller's alone. */
@@ -62,6 +80,7 @@ function build(window: BatchWindow, entry: BatchEntry, base: Transaction | undef
   } catch (error) {
     return { entry, failed: true, error }
   } finally {
+    entry.update = consumedUpdate
     transaction?.finish()
   }
 }

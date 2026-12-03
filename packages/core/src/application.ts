@@ -96,7 +96,7 @@ import {
   type MessageDialogOptions,
   type MessageDialogResult,
 } from './message-dialogs.ts'
-import { runBatches, type BatchEntry } from './batches.ts'
+import { runBatches, settleEntry, type BatchEntry } from './batches.ts'
 import { CommittedText, makeNode, own, Transaction, type NodeState } from './tree.ts'
 import {
   NativeStateError,
@@ -337,7 +337,7 @@ class Application implements NativeApplication {
       },
       (error: unknown) => {
         this.queued -= group.entries.length - 1
-        for (const queued of group.entries) queued.reject(error)
+        for (const queued of group.entries) settleEntry(queued, true, error)
       }
     )
     this.openGroup = group
