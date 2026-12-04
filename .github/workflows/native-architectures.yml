@@ -8,6 +8,11 @@ name: Native Architectures
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      macos-open-sample:
+        description: Capture a stalled macOS x64 open for diagnosis
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -210,7 +215,7 @@ jobs:
         env:
           BUN_NATIVE_STARTUP_TRACE: '1'
           BUN_NATIVE_STARTUP_LOG: '1'
-          BUN_NATIVE_MACOS_OPEN_SAMPLE: '1'
+          BUN_NATIVE_MACOS_OPEN_SAMPLE: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-open-sample && '1' || '0' }}
         run: |
           python3 scripts/quality/native-platform-smoke.py `
             --output (Join-Path $env:NATIVE_EVIDENCE 'development') `
