@@ -1,0 +1,41 @@
+"""Prepare native-only controls; never change the production assertion."""
+
+import sys
+from pathlib import Path
+
+
+def replace_once(source, before, after):
+    if source.count(before) != 1:
+        raise ValueError("Expected exactly one diagnostic marker")
+    return source.replace(before, after, 1)
+
+
+def omit_first(source):
+    before = (
+        "      const firstReachable = probes.flatMap((probe, index) =>\n"
+        "        probe.deref() === undefined ? [] : [index]\n"
+        "      )\n"
+    )
+    return replace_once(source, before, "      const firstReachable: number[] = []\n")
+
+
+def pin_listener(source):
+    before = "  if (!content.current) throw new Error('React content ref was not attached at native readiness')\n"
+    return replace_once(
+        source,
+        before,
+        before
+        + "  ;(globalThis as unknown as { __retentionControlPin?: object }).__retentionControlPin = listener\n",
+    )
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] not in ("omit-first", "pin-listener"):
+        raise ValueError("Expected mode, source and output")
+    source = Path(sys.argv[2]).read_text(encoding="utf-8")
+    output = omit_first(source) if sys.argv[1] == "omit-first" else pin_listener(source)
+    Path(sys.argv[3]).write_text(output, encoding="utf-8", newline="\n")
+
+
+if __name__ == "__main__":
+    main()

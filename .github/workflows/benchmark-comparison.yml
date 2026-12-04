@@ -27,6 +27,7 @@ on:
             'native-safe-fixture',
             'shutdown',
             'first-observation',
+            'native-react-first-observation',
             'timer-collection',
             'runtime-preflight',
             'runtime-cross-preflight',
@@ -3546,6 +3547,102 @@ jobs:
           path: |
             ${{ runner.temp }}/fixture-core-matrix/
             !${{ runner.temp }}/fixture-core-matrix/**/*.exe
+          retention-days: 30
+
+  native-react-first-observation:
+    name: Compare first observation in real Windows React development
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'native-react-first-observation'
+    runs-on: windows-2022
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Build the native host and source-matched controls
+        run: |
+          if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
+          if ((bun -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected Bun revision' }
+          $root = Join-Path $env:RUNNER_TEMP 'native-react-first-observation'
+          New-Item -ItemType Directory $root | Out-Null
+          "NATIVE_FIRST_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $workload = 'benchmarks/solid/workload.ts'
+          $fixture = 'benchmarks/solid/react.tsx'
+          Copy-Item $workload (Join-Path $root 'workload-original.ts')
+          Copy-Item $fixture (Join-Path $root 'fixture-original.tsx')
+          $transform = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-first-observation.py'
+          $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          try {
+            foreach ($variant in @('baseline', 'omit-first', 'pin-listener')) {
+              Copy-Item (Join-Path $root 'workload-original.ts') $workload -Force
+              Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
+              if ($variant -eq 'omit-first') {
+                python $transform omit-first (Join-Path $root 'workload-original.ts') $workload
+                if ($LASTEXITCODE -ne 0) { throw 'First-observation transform failed' }
+              }
+              if ($variant -eq 'pin-listener') {
+                python $transform pin-listener (Join-Path $root 'fixture-original.tsx') $fixture
+                if ($LASTEXITCODE -ne 0) { throw 'Listener pin transform failed' }
+              }
+              $env:CONTROL_OUT = Join-Path $root $variant
+              bun -e $bundle
+              if ($LASTEXITCODE -ne 0) { throw "$variant bundle failed" }
+              Get-FileHash -Algorithm SHA256 $workload, $fixture, (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $root "$variant-hashes.json")
+            }
+          } finally {
+            Copy-Item (Join-Path $root 'workload-original.ts') $workload -Force
+            Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
+          }
+          Get-FileHash -Algorithm SHA256 -Path @((Resolve-Path 'target/release/bun-native-host.exe').Path, (Get-Command bun.exe).Source) | ConvertTo-Json | Set-Content (Join-Path $root 'runtime-hashes.json')
+      - name: Verify a deliberately pinned listener remains observable
+        run: |
+          $root = $env:NATIVE_FIRST_ROOT
+          $runtime = (Get-Command bun.exe).Source
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $nonce = [guid]::NewGuid().ToString()
+          $report = Join-Path $root 'pinned-result.json'
+          & $runtime (Join-Path $root 'pin-listener/application.js') --host $hostBinary --output $report --nonce $nonce --mode development --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $root 'pinned-output.log')
+          $code = $LASTEXITCODE
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
+          $result = Get-Content -Raw $report | ConvertFrom-Json
+          if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains 299 -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned listener positive control was not observed' }
+          foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
+      - name: Compare original and omitted first observation
+        run: |
+          $root = $env:NATIVE_FIRST_ROOT
+          $runtime = (Get-Command bun.exe).Source
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
+          $env:BN_CONTROL_MODULE = Join-Path $root 'omit-first/application.js'
+          $env:BN_CONTROL_KIND = 'first-observation'
+          python $driver $hostBinary (Join-Path $root 'baseline/application.js') $runtime $runtime (Join-Path $root 'calibration') --react-first-calibration
+          if ($LASTEXITCODE -ne 0) { throw 'Native calibration was invalid' }
+          python $driver $hostBinary (Join-Path $root 'baseline/application.js') $runtime $runtime (Join-Path $root 'pairs') --react-first-observation
+          if ($LASTEXITCODE -ne 0) { throw 'Native comparison was invalid' }
+      - name: Retain every control and failure
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-react-first-observation
+          path: ${{ runner.temp }}/native-react-first-observation/
+          if-no-files-found: warn
           retention-days: 30
 
   windows-listener-control:

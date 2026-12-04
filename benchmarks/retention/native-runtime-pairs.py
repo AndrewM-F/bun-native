@@ -96,6 +96,8 @@ def mode_settings(args):
         ["--performance"],
         ["--solid-development-calibration"],
         ["--solid-development-extended"],
+        ["--react-first-calibration"],
+        ["--react-first-observation"],
         ["--aot-jit-present"],
         ["--aot-jit-present-extended"],
         ["--aot-jit-present-calibration"],
@@ -125,6 +127,7 @@ def mode_settings(args):
     calibration = args in (
         ["--calibration"],
         ["--solid-development-calibration"],
+        ["--react-first-calibration"],
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed-calibration"],
     )
@@ -134,7 +137,7 @@ def mode_settings(args):
         1000
         if performance
         or (aot and not calibration)
-        or args == ["--solid-development-extended"]
+        or args in (["--solid-development-extended"], ["--react-first-observation"])
         else 20
     )
     return aot, calibration, performance, mounts, iterations
@@ -253,7 +256,9 @@ def main():
     adapter, mode_args = adapter_settings(sys.argv[6:])
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
-        24
+        30
+        if mode_args == ["--react-first-observation"]
+        else 24
         if mode_args in (["--aot-trimmed-parent-stacks"], ["--aot-trimmed-fast-edges"])
         else 12
         if performance
@@ -305,19 +310,29 @@ def main():
             "fixture-references",
             "cycle-reference",
             "combined",
+            "first-observation",
         )
     ):
         raise ValueError("Invalid Solid control identity")
-    if control_module and (
-        adapter != "solid"
-        or mode_args
-        not in (
-            ["--aot-trimmed-calibration"],
-            ["--aot-trimmed-extended"],
-            ["--aot-jit-present-calibration"],
-            ["--aot-jit-present-extended"],
-            ["--solid-development-calibration"],
-            ["--solid-development-extended"],
+    if control_module and not (
+        (
+            adapter == "react"
+            and control_kind == "first-observation"
+            and mode_args
+            in (["--react-first-calibration"], ["--react-first-observation"])
+        )
+        or (
+            adapter == "solid"
+            and control_kind != "first-observation"
+            and mode_args
+            in (
+                ["--aot-trimmed-calibration"],
+                ["--aot-trimmed-extended"],
+                ["--aot-jit-present-calibration"],
+                ["--aot-jit-present-extended"],
+                ["--solid-development-calibration"],
+                ["--solid-development-extended"],
+            )
         )
     ):
         raise ValueError("Solid control requires an untraced Solid mode")
@@ -354,7 +369,7 @@ def main():
                 if monitor and control_module
                 else "same-executable Windows process sampler control"
                 if monitor
-                else f"source-matched Solid {control_kind} control"
+                else f"source-matched {adapter} {control_kind} control"
                 if control_module
                 else "runtime control",
                 "runtimeSha256": {k: sha(v) for k, v in runtimes.items()},
@@ -363,7 +378,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args == ['--solid-development-extended'] else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -412,7 +427,12 @@ def main():
         if (
             not performance
             and not aot
-            and mode_args != ["--solid-development-extended"]
+            and mode_args
+            not in (
+                ["--solid-development-extended"],
+                ["--react-first-calibration"],
+                ["--react-first-observation"],
+            )
         ):
             env["BUN_JSC_useDFGJIT"] = "0"
         env.pop("BUN_NATIVE_EVIDENCE_LOG", None)

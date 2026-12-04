@@ -46,6 +46,14 @@ class NativeRuntimePairsTest(unittest.TestCase):
 
     def test_development_control_runs_the_selected_module(self):
         self.assertEqual(
+            PAIRS.mode_settings(["--react-first-calibration"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--react-first-observation"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--solid-development-calibration"]),
             (False, True, False, 2, 20),
         )
