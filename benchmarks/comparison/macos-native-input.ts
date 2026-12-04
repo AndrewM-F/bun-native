@@ -67,6 +67,8 @@ const result: Record<string, unknown> = {
   pid: child.pid,
   mode: 'aot',
   calibration: !values.reference,
+  timingScope:
+    'Click-helper start to completed owned-window capture and decode; includes observer overhead and is not physical presentation',
 }
 const save = () =>
   writeFileSync(join(output, 'result.json'), JSON.stringify(result, null, 2) + '\n')

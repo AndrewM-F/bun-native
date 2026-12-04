@@ -61,6 +61,8 @@ const result: Record<string, unknown> = {
   launcherPid: child.pid,
   launchMode: values.direct ? 'direct-bundled-bun' : 'bundle-launcher',
   scenario: values.trial ? 'trial' : 'calibration',
+  timingScope:
+    'Click-helper start to completed owned-window capture and decode; includes observer overhead and is not physical presentation',
 }
 let verifiedInput: { pid: number; command: string; started: string } | undefined
 const save = () =>
