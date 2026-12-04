@@ -1,7 +1,8 @@
 // List only onscreen windows belonging to explicitly supplied owned processes.
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 
 int main(int argc, const char *argv[]) {
@@ -25,7 +26,15 @@ int main(int argc, const char *argv[]) {
             NSDictionary *bounds = item[(__bridge NSString *)kCGWindowBounds];
             NSNumber *number = item[(__bridge NSString *)kCGWindowNumber];
             if (!bounds || !number) return 4;
+            CGRect frame = CGRectZero;
+            if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)bounds, &frame)) return 4;
+            NSRect content = [NSWindow contentRectForFrameRect:NSMakeRect(0, 0, frame.size.width, frame.size.height)
+                styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable];
+            double top = frame.size.height - NSMaxY(content);
+            if (!isfinite(top) || top < 0 || top >= frame.size.height) return 4;
             [result addObject:@{ @"pid": owner, @"id": number, @"bounds": bounds,
+                @"contentTop": @(top),
                 @"title": item[(__bridge NSString *)kCGWindowName] ?: NSNull.null }];
         }
         NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];

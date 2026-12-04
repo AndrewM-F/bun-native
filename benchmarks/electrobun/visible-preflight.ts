@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { decodePng } from '../../tests/native/png.ts'
+import { calibratePixels } from '../comparison/pixel-observer.ts'
 
 const { values } = parseArgs({
   options: {
@@ -10,6 +11,10 @@ const { values } = parseArgs({
     helper: { type: 'string' },
     output: { type: 'string' },
     direct: { type: 'boolean', default: false },
+    trial: { type: 'boolean', default: false },
+    reference: { type: 'string' },
+    accessibility: { type: 'string' },
+    input: { type: 'string' },
   },
   strict: true,
 })
@@ -21,6 +26,16 @@ if (
   ![values.launcher, values.helper, values.output].every(isAbsolute)
 )
   throw new Error('Expected macOS and absolute launcher, helper and output paths')
+if (
+  !values.input ||
+  !isAbsolute(values.input) ||
+  (values.trial &&
+    (!values.reference ||
+      !isAbsolute(values.reference) ||
+      !values.accessibility ||
+      !isAbsolute(values.accessibility)))
+)
+  throw new Error('Expected absolute input helper and trial reference/accessibility paths')
 if (existsSync(values.output)) throw new Error('Output already exists')
 mkdirSync(values.output, { recursive: true })
 const output = values.output
@@ -37,13 +52,14 @@ const child = Bun.spawn(command, {
     ...process.env,
     EB_OUTPUT: reportFile,
     EB_INPUT_READY: readyFile,
-    EB_INPUT_MODE: 'calibration',
+    EB_INPUT_MODE: values.trial ? 'trial' : 'calibration',
   },
 })
 const result: Record<string, unknown> = {
   status: 'running',
   launcherPid: child.pid,
   launchMode: values.direct ? 'direct-bundled-bun' : 'bundle-launcher',
+  scenario: values.trial ? 'trial' : 'calibration',
 }
 let verifiedInput: { pid: number; command: string; started: string } | undefined
 const save = () =>
@@ -125,7 +141,11 @@ try {
       ready.port > 0 &&
       ready.port < 65536
   )
-  assert(ready.mode === 'calibration' && typeof ready.nonce === 'string' && ready.nonce.length > 0)
+  assert(
+    ready.mode === (values.trial ? 'trial' : 'calibration') &&
+      typeof ready.nonce === 'string' &&
+      ready.nonce.length > 0
+  )
   const rows = processRows()
   verifiedInput = identity(ready.pid)
   let owned = descendants(ready.pid, rows)
@@ -149,10 +169,19 @@ try {
     )
     if (!response.ok) throw new Error('Input view status failed')
     const state = (await response.json()) as { ready?: boolean; label?: string; clicks?: number }
-    viewReady = state.ready === true && state.label === 'Clicked' && state.clicks === 0
+    viewReady =
+      state.ready === true &&
+      state.label === (values.trial ? 'Initial' : 'Clicked') &&
+      state.clicks === 0
     if (!viewReady) await Bun.sleep(100)
   }
-  let windows: { pid: number; id: number; title: string | null; bounds: unknown }[] = []
+  let windows: {
+    pid: number
+    id: number
+    title: string | null
+    bounds: { X: number; Y: number; Width: number; Height: number }
+    contentTop: number
+  }[] = []
   while (!windows.length) {
     if (performance.now() > deadline) throw new Error('No owned onscreen window')
     assert.deepEqual(identity(ready.pid), verifiedInput, 'Input process identity changed')
@@ -171,22 +200,43 @@ try {
   assert.equal(windows.length, 1, 'Expected exactly one owned onscreen window')
   const window = windows[0]!
   assert(
-    owned.some((row) => row.pid === window.pid) && Number.isSafeInteger(window.id) && window.id > 0
+    window.pid === ready.pid &&
+      owned.some((row) => row.pid === window.pid) &&
+      Number.isSafeInteger(window.id) &&
+      window.id > 0
   )
-  const screenshot = join(output, 'window.png')
+  assert.equal(window.title, 'Bun Native matched renderer workload')
   assert.deepEqual(
     identity(ready.pid),
     verifiedInput,
     'Input process identity changed before capture'
   )
-  const capture = Bun.spawnSync(['screencapture', '-x', '-o', `-l${window.id}`, screenshot], {
-    stdout: 'pipe',
-    stderr: 'pipe',
-    timeout: 10000,
-  })
-  if (capture.exitCode !== 0)
-    throw new Error('Owned window capture failed: ' + capture.stderr.toString())
-  const image = decodePng(readFileSync(screenshot))
+  function helper(command: string, args: string[]) {
+    const response = Bun.spawnSync([command, ...args], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 10000,
+    })
+    if (response.exitCode !== 0)
+      throw new Error('Input helper failed: ' + response.stderr.toString())
+    return JSON.parse(response.stdout.toString())
+  }
+  result['activation'] = helper(values.input!, ['activate', String(window.pid)])
+  function capture(name: string) {
+    const started = performance.now()
+    const path = join(output, name)
+    const response = Bun.spawnSync(['screencapture', '-x', '-o', `-l${window.id}`, path], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+      timeout: 10000,
+    })
+    if (response.exitCode !== 0)
+      throw new Error('Owned window capture failed: ' + response.stderr.toString())
+    const image = decodePng(readFileSync(path))
+    return { image, durationMs: performance.now() - started }
+  }
+  const first = capture(values.trial ? 'initial-1.png' : 'window.png')
+  const image = first.image
   const colors = new Set<number>()
   for (let y = 0; y < image.height; y += Math.max(1, Math.floor(image.height / 30)))
     for (let x = 0; x < image.width; x += Math.max(1, Math.floor(image.width / 30)))
@@ -197,11 +247,98 @@ try {
     processes: owned,
     image: { width: image.width, height: image.height, sampledColors: colors.size },
   })
+  if (values.trial) {
+    const second = capture('initial-2.png')
+    const reference = decodePng(readFileSync(values.reference!))
+    const scale = image.width / window.bounds.Width
+    assert(scale >= 1 && Math.abs(image.height - window.bounds.Height * scale) <= 1)
+    const region = {
+      x: Math.round(8 * scale),
+      y: Math.round((window.contentTop + 12) * scale),
+      width: Math.round(160 * scale),
+      height: Math.round(28 * scale),
+    }
+    const observer = calibratePixels(image, second.image, reference, region)
+    result['calibration'] = {
+      region,
+      noise: observer.noise,
+      separation: observer.separation,
+      captureMs: [first.durationMs, second.durationMs],
+    }
+    const hit = helper(values.accessibility!, [
+      'act',
+      String(window.pid),
+      window.title!,
+      'AXButton',
+      'Benchmark fixture',
+      'hit',
+    ])
+    assert.equal(hit.role, 'AXButton', 'Accessibility hit must identify the fixture button')
+    assert(
+      Number.isFinite(hit.x) &&
+        Number.isFinite(hit.y) &&
+        hit.x >= window.bounds.X &&
+        hit.x < window.bounds.X + window.bounds.Width &&
+        hit.y >= window.bounds.Y &&
+        hit.y < window.bounds.Y + window.bounds.Height
+    )
+    assert.deepEqual(
+      identity(ready.pid),
+      verifiedInput,
+      'Input process identity changed before click'
+    )
+    const recheck = helper(
+      values.helper!,
+      owned.map((row) => String(row.pid))
+    ) as typeof windows
+    assert(
+      recheck.some((item) => item.id === window.id && item.pid === window.pid),
+      'Owned window changed'
+    )
+    const started = performance.now()
+    result['click'] = helper(values.input!, [
+      'click',
+      String(window.pid),
+      String(hit.x),
+      String(hit.y),
+    ])
+    const samples = []
+    let observed = false
+    while (performance.now() - started < 10000 && samples.length < 30) {
+      const shot = capture(`observed-${samples.length}.png`)
+      const classification = observer.classify(shot.image)
+      samples.push({
+        elapsedMs: performance.now() - started,
+        captureMs: shot.durationMs,
+        ...classification,
+      })
+      result['observations'] = samples
+      if (classification.state === 'clicked') {
+        observed = true
+        break
+      }
+    }
+    assert(observed, 'The clicked label was not observed in the owned window')
+    result['commandStartToObservedMs'] = samples.at(-1)!.elapsedMs
+    const clickDeadline = performance.now() + 5000
+    for (;;) {
+      const response = await fetch(
+        `http://127.0.0.1:${ready.port}/input/status?nonce=${encodeURIComponent(ready.nonce)}`
+      )
+      if (!response.ok) throw new Error('Input status failed after click')
+      const state = (await response.json()) as { clicks?: number; label?: string }
+      if (state.clicks === 1 && state.label === 'Clicked') break
+      if (state.clicks && state.clicks > 1) throw new Error('Multiple clicks reached the fixture')
+      if (performance.now() > clickDeadline)
+        throw new Error('Click was not reported by the fixture')
+      await Bun.sleep(50)
+    }
+  }
   const finish = await fetch(
     `http://127.0.0.1:${ready.port}/input/finish?nonce=${encodeURIComponent(ready.nonce)}`,
     { method: 'POST' }
   )
-  assert.equal(finish.status, 200, 'Calibration must finish with no clicks')
+  assert.equal(finish.status, 200, 'Input scenario must finish with the expected click count')
   const exit = await Promise.race([child.exited, Bun.sleep(30000).then(() => null)])
   const afterFinish = processRows()
   result['afterFinish'] = {
@@ -212,7 +349,11 @@ try {
   }
   assert.equal(exit, 0, 'Fixture must exit cleanly')
   const report = JSON.parse(readFileSync(reportFile, 'utf8'))
-  assert.deepEqual(report.input, { clicks: 0, label: 'Clicked', calibration: true })
+  assert.deepEqual(report.input, {
+    clicks: values.trial ? 1 : 0,
+    label: 'Clicked',
+    calibration: !values.trial,
+  })
   Object.assign(result, {
     status: 'passed',
     inputPid: ready.pid,
