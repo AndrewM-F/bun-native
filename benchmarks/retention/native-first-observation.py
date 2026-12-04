@@ -73,6 +73,17 @@ def pin_listener(source):
     )
 
 
+def time_first_gc(source):
+    before = "      Bun.gc(true)\n      const firstReachable = probes.flatMap"
+    after = (
+        "      const firstRetentionGcStarted = performance.now()\n"
+        "      Bun.gc(true)\n"
+        "      result['firstRetentionGcMs'] = performance.now() - firstRetentionGcStarted\n"
+        "      const firstReachable = probes.flatMap"
+    )
+    return replace_once(source, before, after)
+
+
 def main():
     if len(sys.argv) != 4 or sys.argv[1] not in (
         "omit-first",
@@ -81,6 +92,7 @@ def main():
         "allocate-only",
         "pin-listener",
         "pin-solid-root",
+        "time-first-gc",
     ):
         raise ValueError("Expected mode, source and output")
     source = Path(sys.argv[2]).read_text(encoding="utf-8")
@@ -91,6 +103,7 @@ def main():
         "allocate-only": allocate_only,
         "pin-listener": pin_listener,
         "pin-solid-root": pin_solid_root,
+        "time-first-gc": time_first_gc,
     }[sys.argv[1]](source)
     Path(sys.argv[3]).write_text(output, encoding="utf-8", newline="\n")
 

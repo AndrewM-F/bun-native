@@ -47,6 +47,7 @@ on:
             'canary-plan-count-build',
             'canary-sync-plans-native',
             'canary-plan-count-native',
+            'canary-sync-gc-duration',
             'canary-sync-plans-aot-probe',
             'canary-sync-plans-aot-explicit-trim',
             'canary-trim-base-build',
@@ -4009,7 +4010,7 @@ jobs:
 
   canary-sync-plans-native:
     name: ${{ inputs.retention-diagnostic == 'canary-plan-count-native' && 'Compare JIT plan counts' || 'Compare explicit-GC JIT plan control' }} (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-sync-plans-native", "canary-plan-count-native"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-sync-plans-native", "canary-plan-count-native", "canary-sync-gc-duration"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -4027,6 +4028,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       CONTROL_RUN: ${{ inputs.runtime-build-run }}
       PLAN_COUNT: ${{ inputs.retention-diagnostic == 'canary-plan-count-native' }}
+      GC_TIMING: ${{ inputs.retention-diagnostic == 'canary-sync-gc-duration' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4084,10 +4086,17 @@ jobs:
           $fixture = if ($env:ADAPTER -eq 'solid') { 'benchmarks/solid/reactive.tsx' } else { 'benchmarks/solid/react.tsx' }
           $saved = Join-Path $env:SYNC_ROOT 'fixture-original.tsx'
           Copy-Item $fixture $saved
+          $workload = 'benchmarks/solid/workload.ts'
+          $savedWorkload = Join-Path $env:SYNC_ROOT 'workload-original.ts'
+          Copy-Item $workload $savedWorkload
           $env:CONTROL_FRAMEWORK = $env:ADAPTER
           $env:CONTROL_ENTRY = $fixture
           $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:process.env.CONTROL_FRAMEWORK,entry:process.env.CONTROL_ENTRY,outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
           try {
+            if ($env:GC_TIMING -eq 'true') {
+              python diagnostic/benchmarks/retention/native-first-observation.py time-first-gc $savedWorkload $workload
+              if ($LASTEXITCODE -ne 0) { throw 'GC timing fixture transform failed' }
+            }
             foreach ($variant in @('original', 'pinned')) {
               Copy-Item $saved $fixture -Force
               if ($variant -eq 'pinned') {
@@ -4098,9 +4107,9 @@ jobs:
               $env:CONTROL_OUT = Join-Path $env:SYNC_ROOT $variant
               bun -e $bundle
               if ($LASTEXITCODE -ne 0) { throw 'Fixture build failed' }
-              Get-FileHash $fixture, (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $env:SYNC_ROOT "$variant-hashes.json")
+              Get-FileHash $fixture, $workload, (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $env:SYNC_ROOT "$variant-hashes.json")
             }
-          } finally { Copy-Item $saved $fixture -Force }
+          } finally { Copy-Item $saved $fixture -Force; Copy-Item $savedWorkload $workload -Force }
       - name: Verify positive retention under both runtimes
         run: |
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
@@ -4133,6 +4142,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Calibration comparison was invalid' }
           python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_CANDIDATE (Join-Path $env:SYNC_ROOT 'original-pairs') $original @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Full workload comparison was invalid' }
+          if ($env:GC_TIMING -eq 'true') {
+            python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_BASE (Join-Path $env:SYNC_ROOT 'calibration-aa') $calibration @adapterArgs
+            if ($LASTEXITCODE -ne 0) { throw 'Calibration A/A comparison was invalid' }
+            python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_BASE (Join-Path $env:SYNC_ROOT 'original-aa') $original @adapterArgs
+            if ($LASTEXITCODE -ne 0) { throw 'Full workload A/A comparison was invalid' }
+            $reports = @(Get-ChildItem $env:SYNC_ROOT -Filter result.json -Recurse)
+            if ($reports.Count -ne 520) { throw "Expected 520 reports, found $($reports.Count)" }
+            foreach ($report in $reports) {
+              $data = Get-Content -Raw $report.FullName | ConvertFrom-Json -AsHashtable
+              if (-not $data.ContainsKey('firstRetentionGcMs') -or -not [double]::IsFinite([double]$data.firstRetentionGcMs) -or $data.firstRetentionGcMs -lt 0) { throw "Missing first-GC timing: $($report.FullName)" }
+            }
+          }
           if ($env:PLAN_COUNT -eq 'true') {
             $logs = @(Get-ChildItem $env:SYNC_ROOT -Filter output.log -Recurse | Where-Object { $_.Directory.Name -match '-candidate$' })
             if ($logs.Count -ne 130) { throw "Expected 130 candidate logs, found $($logs.Count)" }

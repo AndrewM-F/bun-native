@@ -17,6 +17,19 @@ SPEC.loader.exec_module(CONTROL)
 
 
 class NativeFirstObservationTest(unittest.TestCase):
+    def test_times_only_first_retention_collection(self):
+        source = (
+            "      Bun.gc(true)\n"
+            "      const firstReachable = probes.flatMap((probe, index) => [])\n"
+            "      assert.equal(stillReachable.length, 0)\n"
+        )
+        result = CONTROL.time_first_gc(source)
+        self.assertEqual(result.count("Bun.gc(true)"), 1)
+        self.assertIn("firstRetentionGcMs", result)
+        self.assertIn("assert.equal(stillReachable.length, 0)", result)
+        with self.assertRaises(ValueError):
+            CONTROL.time_first_gc(source + source)
+
     def test_omits_only_first_dereference_and_keeps_original_assertion(self):
         source = (
             "      const firstReachable = probes.flatMap((probe, index) =>\n"
