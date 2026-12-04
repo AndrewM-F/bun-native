@@ -39,6 +39,7 @@ on:
             'canary-fast-trace-build',
             'canary-source-baseline-build',
             'canary-sync-plans-build',
+            'canary-sync-plans-native',
             'canary-native-trace',
             'canary-native-trace-preflight',
             'canary-native-trace-preview',
@@ -3938,6 +3939,136 @@ jobs:
             bun-source/build/release-local/bun-profile.pdb
             ${{ runner.temp }}/canary-*-adjustments.json
             ${{ runner.temp }}/canary-runtime-hash.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  canary-sync-plans-native:
+    name: Compare explicit-GC JIT plan control (${{ matrix.adapter }})
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-sync-plans-native'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [react, solid]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      ADAPTER: ${{ matrix.adapter }}
+      GH_TOKEN: ${{ github.token }}
+      CONTROL_RUN: ${{ inputs.runtime-build-run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Verify exact source-built runtimes
+        run: |
+          if ($env:CONTROL_RUN -notmatch '^\d+$') { throw 'Expected source-build run ID' }
+          $run = gh run view $env:CONTROL_RUN --json conclusion,headSha | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.headSha -cne '359c635b787fd6372012fc0f57994061a7c06f93') { throw 'Unexpected diagnostic source build' }
+          if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
+          $root = Join-Path $env:RUNNER_TEMP "sync-plan-$env:ADAPTER"
+          New-Item -ItemType Directory $root | Out-Null
+          "SYNC_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          gh run download 47292513975 --repo $env:GITHUB_REPOSITORY --name windows-canary-source-baseline-runtime --dir (Join-Path $root 'base')
+          if ($LASTEXITCODE -ne 0) { throw 'Source-matched baseline unavailable' }
+          gh run download $env:CONTROL_RUN --repo $env:GITHUB_REPOSITORY --name windows-canary-sync-plans-runtime --dir (Join-Path $root 'candidate')
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate unavailable' }
+          $base = @(Get-ChildItem (Join-Path $root 'base') -Filter bun.exe -File -Recurse)
+          $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter bun.exe -File -Recurse)
+          $baseAdjust = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-build-adjustments.json -File -Recurse)
+          $candidateAdjust = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-build-adjustments.json -File -Recurse)
+          $patch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-sync-plan-adjustments.json -File -Recurse)
+          $candidateHash = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-runtime-hash.json -File -Recurse)
+          if ($base.Count -ne 1 -or $candidate.Count -ne 1 -or $baseAdjust.Count -ne 1 -or $candidateAdjust.Count -ne 1 -or $patch.Count -ne 1 -or $candidateHash.Count -ne 1) { throw 'Ambiguous runtime evidence' }
+          if ((Get-FileHash $base[0].FullName).Hash -ne 'B97A3BB29EE82C0764E0589B6D3C2099280616A3CD89D347A75311A71DEF7987') { throw 'Baseline runtime mismatch' }
+          if ((Get-FileHash $candidate[0].FullName).Hash -ne (Get-Content -Raw $candidateHash[0].FullName | ConvertFrom-Json).Hash) { throw 'Candidate runtime mismatch' }
+          if ((Get-FileHash $baseAdjust[0].FullName).Hash -ne (Get-FileHash $candidateAdjust[0].FullName).Hash) { throw 'Build adjustments differ' }
+          $manifest = Get-Content -Raw $patch[0].FullName | ConvertFrom-Json
+          if ($manifest.originalSha256 -cne '03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032' -or $manifest.adjustedSha256 -cne 'fd7e5079410eafe6653f7d4d1882ec15dcd5fab44b269326baecc40f9793e0b2') { throw 'Unexpected diagnostic patch' }
+          foreach ($runtime in @($base[0].FullName, $candidate[0].FullName)) { if ((& $runtime -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected runtime revision' } }
+          "SYNC_BASE=$($base[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "SYNC_CANDIDATE=$($candidate[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build host and identical native fixtures
+        run: |
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $fixture = if ($env:ADAPTER -eq 'solid') { 'benchmarks/solid/reactive.tsx' } else { 'benchmarks/solid/react.tsx' }
+          $saved = Join-Path $env:SYNC_ROOT 'fixture-original.tsx'
+          Copy-Item $fixture $saved
+          $env:CONTROL_FRAMEWORK = $env:ADAPTER
+          $env:CONTROL_ENTRY = $fixture
+          $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:process.env.CONTROL_FRAMEWORK,entry:process.env.CONTROL_ENTRY,outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          try {
+            foreach ($variant in @('original', 'pinned')) {
+              Copy-Item $saved $fixture -Force
+              if ($variant -eq 'pinned') {
+                $pinMode = if ($env:ADAPTER -eq 'solid') { 'pin-solid-root' } else { 'pin-listener' }
+                python diagnostic/benchmarks/retention/native-first-observation.py $pinMode $saved $fixture
+                if ($LASTEXITCODE -ne 0) { throw 'Pinned fixture transform failed' }
+              }
+              $env:CONTROL_OUT = Join-Path $env:SYNC_ROOT $variant
+              bun -e $bundle
+              if ($LASTEXITCODE -ne 0) { throw 'Fixture build failed' }
+              Get-FileHash $fixture, (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $env:SYNC_ROOT "$variant-hashes.json")
+            }
+          } finally { Copy-Item $saved $fixture -Force }
+      - name: Verify positive retention under both runtimes
+        run: |
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          foreach ($name in @('base', 'candidate')) {
+            $runtime = if ($name -eq 'base') { $env:SYNC_BASE } else { $env:SYNC_CANDIDATE }
+            $nonce = [guid]::NewGuid().ToString()
+            $report = Join-Path $env:SYNC_ROOT "pinned-$name.json"
+            & $runtime (Join-Path $env:SYNC_ROOT 'pinned/application.js') --host $hostBinary --output $report --nonce $nonce --mode development --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $env:SYNC_ROOT "pinned-$name.log")
+            $code = $LASTEXITCODE
+            if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
+            $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
+            $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
+            if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned target was not observed' }
+            foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
+          }
+          $global:LASTEXITCODE = 0
+      - name: Compare unchanged calibration and full workload
+        run: |
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $module = Join-Path $env:SYNC_ROOT 'original/application.js'
+          $calibration = if ($env:ADAPTER -eq 'solid') { '--solid-sync-calibration' } else { '--react-sync-calibration' }
+          $original = if ($env:ADAPTER -eq 'solid') { '--solid-original-extended' } else { '--react-original-extended' }
+          $adapterArgs = if ($env:ADAPTER -eq 'solid') { @('--adapter=solid') } else { @() }
+          python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_CANDIDATE (Join-Path $env:SYNC_ROOT 'calibration') $calibration @adapterArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Calibration comparison was invalid' }
+          python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_CANDIDATE (Join-Path $env:SYNC_ROOT 'original-pairs') $original @adapterArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Full workload comparison was invalid' }
+      - name: Retain every control and failure
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sync-plan-${{ matrix.adapter }}
+          path: |
+            ${{ runner.temp }}/sync-plan-${{ matrix.adapter }}/
+            !${{ runner.temp }}/sync-plan-${{ matrix.adapter }}/base/**/bun.exe
+            !${{ runner.temp }}/sync-plan-${{ matrix.adapter }}/candidate/**/bun.exe
+            !${{ runner.temp }}/sync-plan-${{ matrix.adapter }}/base/**/bun-profile.pdb
+            !${{ runner.temp }}/sync-plan-${{ matrix.adapter }}/candidate/**/bun-profile.pdb
           if-no-files-found: warn
           retention-days: 30
 

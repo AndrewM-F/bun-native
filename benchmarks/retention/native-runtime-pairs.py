@@ -319,10 +319,20 @@ def main():
     jsc_control = os.environ.get("BN_RETENTION_JSC_CONTROL", "useConcurrentJIT")
     if jsc_control not in ("useConcurrentJIT", "useOSREntryToDFG"):
         raise ValueError("Unexpected retention JSC control")
-    adapter, mode_args = adapter_settings(sys.argv[6:])
+    aliases = {
+        "--solid-sync-calibration": "--solid-original-calibration",
+        "--react-sync-calibration": "--react-first-calibration",
+    }
+    raw_args = sys.argv[6:]
+    sync_calibration = bool(raw_args and raw_args[0] in aliases)
+    if sync_calibration:
+        raw_args = [aliases[raw_args[0]], *raw_args[1:]]
+    adapter, mode_args = adapter_settings(raw_args)
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
-        100
+        30
+        if sync_calibration
+        else 100
         if mode_args in (["--react-original-extended"], ["--solid-original-extended"])
         else 80
         if mode_args == ["--react-canary-extended"]
@@ -500,6 +510,7 @@ def main():
                 if concurrent_control
                 else {},
                 "pairs": pair_count,
+                "syncPlanCalibration": sync_calibration,
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
