@@ -591,7 +591,14 @@ test('updates remain usable while an older release executable is running', async
       await Bun.sleep(10)
     expect(existsSync(ready)).toBe(true)
     expect(await installVersion(2)).toMatchObject({ code: 0, err: '' })
+    const firstDirectory = (await readdir(join(root, 'versions'))).find((name) =>
+      name.startsWith('1.0.1-')
+    )!
+    const beforeFiles = (await readdir(join(root, 'versions', firstDirectory))).sort()
     const third = await installVersion(3)
+    const afterFiles = existsSync(join(root, 'versions', firstDirectory))
+      ? (await readdir(join(root, 'versions', firstDirectory))).sort()
+      : []
     const observed = JSON.parse(await readFile(join(root, 'state.json'), 'utf8')) as {
       current: { version: string }
       previous: { version: string }
@@ -603,6 +610,8 @@ test('updates remain usable while an older release executable is running', async
         current: observed.current.version,
         previous: observed.previous.version,
         versions,
+        beforeFiles,
+        afterFiles,
       })
     )
     expect(third).toMatchObject({ code: 0, err: '' })
