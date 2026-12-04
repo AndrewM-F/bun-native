@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.10](https://github.com/AndrewM-F/bun-native/compare/v0.37.9...v0.37.10) (2026-12-04)
+
+
+### Maintenance
+
+* **deps:** qualify newer Bun AOT canary ([#822](https://github.com/AndrewM-F/bun-native/issues/822)) ([66b1b01](https://github.com/AndrewM-F/bun-native/commit/66b1b0121cb419e0604a6c422e0b99f7234d6629))
+
 ## [0.37.9](https://github.com/AndrewM-F/bun-native/compare/v0.37.8...v0.37.9) (2026-12-04)
 
 
