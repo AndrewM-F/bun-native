@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.12](https://github.com/AndrewM-F/bun-native/compare/v0.37.11...v0.37.12) (2026-12-04)
+
+
+### Tests
+
+* **perf:** compare protocol-compatible historical input ([#848](https://github.com/AndrewM-F/bun-native/issues/848)) ([4511f22](https://github.com/AndrewM-F/bun-native/commit/4511f22380e3ec87563de80798de10a19fb272c4))
+
 ## [0.37.11](https://github.com/AndrewM-F/bun-native/compare/v0.37.10...v0.37.11) (2026-12-04)
 
 
