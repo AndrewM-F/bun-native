@@ -70,6 +70,16 @@ class NativeRuntimePairsTest(unittest.TestCase):
             ("solid", ["--solid-concurrent-jit"]),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--solid-canary-caller-calibration"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
+            PAIRS.adapter_settings(
+                ["--solid-canary-caller-calibration", "--adapter=solid"]
+            ),
+            ("solid", ["--solid-canary-caller-calibration"]),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--solid-canary-fast"]),
             (False, False, False, 100, 1000),
         )

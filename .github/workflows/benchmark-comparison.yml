@@ -43,6 +43,7 @@ on:
             'canary-native-original-extended',
             'canary-native-solid-trace',
             'canary-native-solid-callers',
+            'canary-native-solid-caller-calibration',
             'canary-native-solid-fast',
             'native-accessibility-frame',
             'timer-collection',
@@ -3649,7 +3650,7 @@ jobs:
 
   canary-native-trace:
     name: Compare current canary collector roots on native Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview", "canary-native-fast-preview", "canary-native-original-extended", "canary-native-solid-trace", "canary-native-solid-callers", "canary-native-solid-fast"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview", "canary-native-fast-preview", "canary-native-original-extended", "canary-native-solid-trace", "canary-native-solid-callers", "canary-native-solid-caller-calibration", "canary-native-solid-fast"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -3677,7 +3678,7 @@ jobs:
           RUNTIME_BUILD_RUN: ${{ inputs.runtime-build-run }}
         run: |
           $fast = '${{ inputs.retention-diagnostic }}' -in @('canary-native-fast-preview', 'canary-native-solid-fast')
-          $callers = $fast -or '${{ inputs.retention-diagnostic }}' -in @('canary-native-callers-preview', 'canary-native-solid-callers')
+          $callers = $fast -or '${{ inputs.retention-diagnostic }}' -in @('canary-native-callers-preview', 'canary-native-solid-callers', 'canary-native-solid-caller-calibration')
           $expectedRun = if ($fast) { '47304426845' } elseif ($callers) { '47303028170' } else { '47287556442' }
           $expectedHead = if ($fast) { '526d82039af7a43bdc3963e5d9deeaeba46e749d' } elseif ($callers) { 'cb1268f33eddb82af262344facd55375c35d1b96' } else { 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' }
           $artifact = if ($fast) { 'windows-canary-fast-trace-runtime' } elseif ($callers) { 'windows-canary-callers-trace-runtime' } else { 'windows-canary-origin-trace-runtime' }
@@ -3729,7 +3730,7 @@ jobs:
           cargo build --locked --release -p bun-native-host
           if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
           $workload = 'benchmarks/solid/workload.ts'
-          $isSolid = '${{ inputs.retention-diagnostic }}' -in @('canary-native-solid-trace', 'canary-native-solid-callers', 'canary-native-solid-fast')
+          $isSolid = '${{ inputs.retention-diagnostic }}' -in @('canary-native-solid-trace', 'canary-native-solid-callers', 'canary-native-solid-caller-calibration', 'canary-native-solid-fast')
           $fixture = if ($isSolid) { 'benchmarks/solid/reactive.tsx' } else { 'benchmarks/solid/react.tsx' }
           Copy-Item $workload (Join-Path $root 'workload-original.ts')
           Copy-Item $fixture (Join-Path $root 'fixture-original.tsx')
@@ -3770,12 +3771,12 @@ jobs:
           $code = $LASTEXITCODE
           if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
           $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
-          $expectedProbe = if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-solid-trace', 'canary-native-solid-callers', 'canary-native-solid-fast')) { 297 } else { 299 }
+          $expectedProbe = if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-solid-trace', 'canary-native-solid-callers', 'canary-native-solid-caller-calibration', 'canary-native-solid-fast')) { 297 } else { 299 }
           if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $expectedProbe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned target control was not observed' }
           foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
           $validator = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/validate-canary-native-trace.py'
           $validateArgs = @($env:BN_COLLECTOR_TRACE_DIR)
-          if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-callers-preview', 'canary-native-solid-callers')) { $validateArgs += '--callers' }
+          if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-callers-preview', 'canary-native-solid-callers', 'canary-native-solid-caller-calibration')) { $validateArgs += '--callers' }
           if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-fast-preview', 'canary-native-solid-fast')) { $validateArgs += '--fast-edges' }
           python $validator @validateArgs
           if ($LASTEXITCODE -ne 0) { throw 'Pinned collector trace was invalid' }
@@ -3788,7 +3789,7 @@ jobs:
           $runtime = (Get-Command bun.exe).Source
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
-          $variants = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { @('original') } else { @('original', 'omit-first') }
+          $variants = if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-original-extended', 'canary-native-solid-caller-calibration')) { @('original') } else { @('original', 'omit-first') }
           foreach ($variant in $variants) {
             $baseline = $runtime
             if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-trace') {
@@ -3797,8 +3798,8 @@ jobs:
               $baseline = $env:BASELINE_SOURCE_RUNTIME
             }
             $adapterArgs = @()
-            if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-solid-trace', 'canary-native-solid-callers', 'canary-native-solid-fast')) { $adapterArgs += '--adapter=solid' }
-            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-fast') { '--solid-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-callers') { '--solid-canary-callers' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { '--solid-canary-trace' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { '--react-canary-extended' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
+            if ('${{ inputs.retention-diagnostic }}' -in @('canary-native-solid-trace', 'canary-native-solid-callers', 'canary-native-solid-caller-calibration', 'canary-native-solid-fast')) { $adapterArgs += '--adapter=solid' }
+            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-caller-calibration') { '--solid-canary-caller-calibration' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-fast') { '--solid-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-callers') { '--solid-canary-callers' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { '--solid-canary-trace' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { '--react-canary-extended' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
             python $driver $hostBinary (Join-Path $root "$variant/application.js") $baseline $env:SOURCE_RUNTIME (Join-Path $root "$variant-baseline-vs-trace") $traceMode @adapterArgs
             if ($LASTEXITCODE -ne 0) { throw "$variant baseline versus trace comparison was invalid" }
           }

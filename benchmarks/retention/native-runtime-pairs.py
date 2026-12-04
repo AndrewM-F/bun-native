@@ -100,6 +100,7 @@ def mode_settings(args):
         ["--solid-original-calibration"],
         ["--solid-canary-trace"],
         ["--solid-canary-callers"],
+        ["--solid-canary-caller-calibration"],
         ["--solid-canary-fast"],
         ["--solid-concurrent-jit"],
         ["--solid-concurrent-calibration"],
@@ -143,6 +144,7 @@ def mode_settings(args):
         ["--solid-development-calibration"],
         ["--solid-original-calibration"],
         ["--solid-concurrent-calibration"],
+        ["--solid-canary-caller-calibration"],
         ["--react-concurrent-calibration"],
         ["--react-first-calibration"],
         ["--aot-jit-present-calibration"],
@@ -206,6 +208,7 @@ def adapter_settings(args):
                 ["--solid-original-calibration"],
                 ["--solid-canary-trace"],
                 ["--solid-canary-callers"],
+                ["--solid-canary-caller-calibration"],
                 ["--solid-canary-fast"],
                 ["--solid-concurrent-jit"],
                 ["--solid-concurrent-calibration"],
@@ -220,6 +223,7 @@ def adapter_settings(args):
             ["--solid-original-calibration"],
             ["--solid-canary-trace"],
             ["--solid-canary-callers"],
+            ["--solid-canary-caller-calibration"],
             ["--solid-canary-fast"],
             ["--solid-concurrent-jit"],
             ["--solid-concurrent-calibration"],
@@ -318,7 +322,12 @@ def main():
         else 30
         if mode_args in (["--solid-concurrent-jit"], ["--react-concurrent-jit"])
         else 30
-        if mode_args in (["--solid-canary-callers"], ["--solid-canary-fast"])
+        if mode_args
+        in (
+            ["--solid-canary-callers"],
+            ["--solid-canary-caller-calibration"],
+            ["--solid-canary-fast"],
+        )
         else 30
         if mode_args == ["--react-first-observation"]
         else 24
@@ -352,6 +361,7 @@ def main():
             ["--aot-trimmed-root-callers"],
             ["--react-canary-callers"],
             ["--solid-canary-callers"],
+            ["--solid-canary-caller-calibration"],
         )
     )
     concurrent_control = mode_args in (
@@ -469,7 +479,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--solid-canary-callers'], ['--solid-canary-fast'], ['--solid-concurrent-jit'], ['--react-concurrent-jit'], ['--solid-concurrent-calibration'], ['--react-concurrent-calibration'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--solid-canary-callers'], ['--solid-canary-caller-calibration'], ['--solid-canary-fast'], ['--solid-concurrent-jit'], ['--react-concurrent-jit'], ['--solid-concurrent-calibration'], ['--react-concurrent-calibration'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -527,6 +537,7 @@ def main():
                 ["--solid-original-calibration"],
                 ["--solid-canary-trace"],
                 ["--solid-canary-callers"],
+                ["--solid-canary-caller-calibration"],
                 ["--solid-canary-fast"],
                 ["--solid-concurrent-jit"],
                 ["--react-concurrent-jit"],
