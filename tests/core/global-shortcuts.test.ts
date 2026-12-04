@@ -64,8 +64,13 @@ describe('owned global shortcuts (headless real subprocess)', () => {
     await withShortcuts(async (app, directory) => {
       const window = await app.openWindow({ title: 'Shortcut owner' })
       const events: GlobalShortcutEvent[] = []
+      let notifyActivation!: () => void
+      const activation = new Promise<void>((resolve) => {
+        notifyActivation = resolve
+      })
       const shortcut = await window.registerGlobalShortcut(COMBINATION, (event) => {
         events.push(event)
+        notifyActivation()
       })
       expect(shortcut.key).toBe('k')
       expect(shortcut.modifiers).toEqual({
@@ -77,7 +82,7 @@ describe('owned global shortcuts (headless real subprocess)', () => {
       expect(Object.isFrozen(shortcut)).toBe(true)
       expect(Object.isFrozen(shortcut.modifiers)).toBe(true)
       expect(shortcut.active).toBe(true)
-      await settle(app)
+      await activation
       expect(events).toHaveLength(1)
       expect(events[0]!.type).toBe('global_shortcut')
       expect(events[0]!.shortcut).toBe(shortcut)
@@ -107,13 +112,18 @@ describe('owned global shortcuts (headless real subprocess)', () => {
     await withShortcuts(async (app, directory) => {
       const window = await app.openWindow({ title: 'Closing owner' })
       let delivered = 0
+      let notifyActivation!: () => void
+      const activation = new Promise<void>((resolve) => {
+        notifyActivation = resolve
+      })
       const shortcut = await window.registerGlobalShortcut(
         { key: 'f12', platform: true, shift: true },
         () => {
           delivered += 1
+          notifyActivation()
         }
       )
-      await settle(app)
+      await activation
       expect(delivered).toBe(1)
       await window.close()
       expect(shortcut.active).toBe(false)

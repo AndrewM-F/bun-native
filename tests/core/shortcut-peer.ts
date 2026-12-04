@@ -93,6 +93,9 @@ for await (const chunk of Bun.stdin.stream())
           window_id: command.window_id,
           shortcut_id: command.shortcut_id,
         })
+        // The registration response and the OS event are independent deliveries.
+        // Exercise a delayed event so clients cannot mistake an idle queue for delivery.
+        if (mode === 'late') await Bun.sleep(25)
         if (mode === 'press' || mode === 'late') await press(command.window_id, command.shortcut_id)
         if (mode === 'foreign') await press(command.window_id, command.shortcut_id + 1)
         break
