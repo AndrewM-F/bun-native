@@ -17,12 +17,13 @@ const MAX_MESSAGE_BYTES: usize = 512;
 /// The macOS Metal renderer logs each frame it drops (for example one drawn
 /// outside its display link's update), which a pixel read cannot tell apart
 /// from a frame that was never painted.
-const TARGETS: [&str; 5] = [
+const TARGETS: [&str; 6] = [
     "gpui_linux::linux::x11::window",
     "gpui_wgpu::wgpu_context",
     "gpui_wgpu::wgpu_renderer",
     "gpui_apple::metal_renderer",
     "bun_native::drag_entry",
+    "bun_native::window_open",
 ];
 /// HAL instance construction, captured at debug level so the one-time Vulkan
 /// loader and EGL display setup inside GPU instance creation can be told apart.

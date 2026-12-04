@@ -257,7 +257,7 @@ int main(int argc, const char *argv[]) {
             watch(parse_pid(argv[2]), seconds);
             return 0;
         }
-        if (argc == 3 && strcmp(argv[1], "focused") == 0) {
+        if (argc == 3 && (strcmp(argv[1], "focused") == 0 || strcmp(argv[1], "focused-selection") == 0)) {
             if (!AXIsProcessTrusted()) fail(@"This process is not trusted for Accessibility");
             pid_t pid = parse_pid(argv[2]);
             AXUIElementRef application = AXUIElementCreateApplication(pid);
@@ -271,12 +271,14 @@ int main(int argc, const char *argv[]) {
             report[@"window"] = window ? text((__bridge AXUIElementRef)window, kAXTitleAttribute) : [NSNull null];
             if (element) {
                 AXUIElementRef focused = (__bridge AXUIElementRef)element;
-                report[@"element"] = @{
+                report[@"element"] = [@{
                     @"role" : text(focused, kAXRoleAttribute),
                     @"title" : text(focused, kAXTitleAttribute),
                     @"description" : text(focused, kAXDescriptionAttribute),
                     @"value" : scalar(focused, kAXValueAttribute),
-                };
+                } mutableCopy];
+                if (strcmp(argv[1], "focused-selection") == 0)
+                    report[@"element"][@"selection"] = selected_range(focused);
             } else {
                 report[@"element"] = [NSNull null];
             }

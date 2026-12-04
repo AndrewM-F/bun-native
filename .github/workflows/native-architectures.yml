@@ -8,6 +8,11 @@ name: Native Architectures
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      macos-open-trace:
+        description: Trace native macOS x64 window creation without sampling
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -19,7 +24,7 @@ concurrency:
 jobs:
   linux-arm64:
     name: Linux ARM64 GPUI release, development and AOT window
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs.macos-open-trace) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     env:
@@ -132,9 +137,92 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  macos-open-trace:
+    name: Trace x64 window creation without sampling
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.macos-open-trace
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_INCREMENTAL: 0
+      BUN_NATIVE_HOST_PROFILE: release
+      BUN_NATIVE_STARTUP_TRACE: '1'
+      BUN_NATIVE_STARTUP_LOG: '1'
+      BUN_NATIVE_MACOS_OPEN_SAMPLE: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify native instrumentation and prepare evidence
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA) { throw 'Unexpected trace head' }
+          $changed = @(git diff --name-only df31d170925cb51a1c78ba9acda53e1d6a686cd0 HEAD -- native)
+          if (($changed -join ',') -cne 'native/gpui-host/src/startup_log.rs,native/vendor/gpui_macos/src/window.rs') { throw 'Unexpected native source changes' }
+          $root = Join-Path $env:RUNNER_TEMP 'macos-open-trace'
+          New-Item -ItemType Directory $root | Out-Null
+          "OPEN_TRACE=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          git rev-parse HEAD | Out-File (Join-Path $root 'source.txt')
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+          cold-on-schedule: 'false'
+          remap-cargo-home: 'true'
+      - name: Build and identify the native host
+        run: |
+          xcrun --sdk macosx metal --version
+          if ($LASTEXITCODE -ne 0) { xcodebuild -downloadComponent MetalToolchain }
+          if ($LASTEXITCODE -ne 0) { throw 'Metal compiler unavailable' }
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostPath = (Resolve-Path 'target/release/bun-native-host').Path
+          "BUN_NATIVE_HOST=$hostPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $hostPath | ConvertTo-Json | Set-Content (Join-Path $env:OPEN_TRACE 'host-hash.json')
+          & { uname -a; sw_vers; sysctl -n machdep.cpu.brand_string; bun --revision; rustc --version --verbose } | Out-File (Join-Path $env:OPEN_TRACE 'toolchain.txt')
+      - name: Repeat the unchanged native smoke
+        run: |
+          $results = @()
+          $failures = @()
+          for ($i = 1; $i -le 20; $i++) {
+            $output = Join-Path $env:OPEN_TRACE "trial-$i"
+            $arguments = @('scripts/quality/native-platform-smoke.py','--output',$output,'--mode','development','--host-profile','release','--require-metal-device','--','bun','tests/native/platform-smoke.ts')
+            $process = Start-Process python3 -ArgumentList $arguments -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $env:OPEN_TRACE "trial-$i.stdout") -RedirectStandardError (Join-Path $env:OPEN_TRACE "trial-$i.stderr")
+            $null = $process.Handle
+            $timedOut = !$process.WaitForExit(90000)
+            if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
+            $code = $process.ExitCode
+            $report = Join-Path $output 'result.json'
+            $native = Join-Path $output 'native.jsonl'
+            $status = 'missing'
+            $markers = @()
+            $parseError = $null
+            try {
+              if (Test-Path -LiteralPath $report -PathType Leaf) { $status = (Get-Content -Raw $report | ConvertFrom-Json).status }
+              if (Test-Path -LiteralPath $native -PathType Leaf) {
+                $markers = @(Get-Content $native | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.source -eq 'native-log' -and $_.target -eq 'bun_native::window_open' } | ForEach-Object { $_.message })
+              }
+            } catch { $parseError = $_.Exception.GetType().Name }
+            $required = @('renderer_enter','renderer_returned','nswindow_init_enter','nswindow_init_returned','tab_group_enter','tab_group_returned','tabbed_windows_enter','tabbed_windows_returned')
+            $missing = @($required | Where-Object { $_ -notin $markers })
+            $results += @{ trial = $i; exitCode = $code; timedOut = $timedOut; status = $status; missingMarkers = $missing; parseError = $parseError }
+            $results | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $env:OPEN_TRACE 'results.json')
+            if ($timedOut -or $code -ne 0 -or $status -ne 'passed' -or $missing.Count -or $parseError) { $failures += "trial $i failed or lacked markers" }
+          }
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Retain every trace and failure
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-open-unsampled-traces
+          path: ${{ runner.temp }}/macos-open-trace/
+          if-no-files-found: error
+          retention-days: 14
+
   macos-x64:
     name: macOS x64 GPUI release, development and AOT window
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs.macos-open-trace) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: macos-15-intel
     timeout-minutes: 60
     defaults:
