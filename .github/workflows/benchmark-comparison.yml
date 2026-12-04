@@ -28,6 +28,7 @@ on:
             'shutdown',
             'first-observation',
             'native-react-first-observation',
+            'native-react-original-extended',
             'canary-origin-trace-build',
             'canary-callers-trace-build',
             'canary-fast-trace-build',
@@ -3920,7 +3921,7 @@ jobs:
 
   native-react-first-observation:
     name: Compare first observation in real Windows React development
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'native-react-first-observation'
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-react-first-observation", "native-react-original-extended"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 100
     defaults:
@@ -4012,6 +4013,12 @@ jobs:
           $env:BN_CONTROL_KIND = 'first-observation'
           python $driver $hostBinary (Join-Path $root 'baseline/application.js') $runtime $runtime (Join-Path $root 'calibration') --react-first-calibration
           if ($LASTEXITCODE -ne 0) { throw 'Native calibration was invalid' }
+          if ('${{ inputs.retention-diagnostic }}' -eq 'native-react-original-extended') {
+            Remove-Item Env:BN_CONTROL_MODULE
+            Remove-Item Env:BN_CONTROL_KIND
+            python $driver $hostBinary (Join-Path $root 'baseline/application.js') $runtime $runtime (Join-Path $root 'original-pairs') --react-original-extended
+            if ($LASTEXITCODE -ne 0) { throw 'Original native comparison was invalid' }
+          } else {
           python $driver $hostBinary (Join-Path $root 'baseline/application.js') $runtime $runtime (Join-Path $root 'pairs') --react-first-observation
           if ($LASTEXITCODE -ne 0) { throw 'Native comparison was invalid' }
           $env:BN_CONTROL_MODULE = Join-Path $root 'empty-iteration/application.js'
@@ -4023,6 +4030,7 @@ jobs:
             $env:BN_CONTROL_MODULE = Join-Path $root "$variant/application.js"
             python $driver $hostBinary (Join-Path $root 'omit-first/application.js') $runtime $runtime (Join-Path $root "omit-vs-$variant") --react-first-observation
             if ($LASTEXITCODE -ne 0) { throw "Omission versus $variant comparison was invalid" }
+          }
           }
       - name: Retain every control and failure
         if: ${{ always() }}

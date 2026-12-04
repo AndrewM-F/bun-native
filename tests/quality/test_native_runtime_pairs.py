@@ -50,6 +50,10 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--react-original-extended"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--react-canary-extended"]),
             (False, False, False, 100, 1000),
         )

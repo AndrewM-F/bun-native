@@ -98,6 +98,7 @@ def mode_settings(args):
         ["--solid-development-extended"],
         ["--react-first-calibration"],
         ["--react-first-observation"],
+        ["--react-original-extended"],
         ["--react-canary-trace"],
         ["--react-canary-extended"],
         ["--react-canary-callers"],
@@ -145,6 +146,7 @@ def mode_settings(args):
         in (
             ["--solid-development-extended"],
             ["--react-first-observation"],
+            ["--react-original-extended"],
             ["--react-canary-trace"],
             ["--react-canary-extended"],
             ["--react-canary-callers"],
@@ -268,7 +270,9 @@ def main():
     adapter, mode_args = adapter_settings(sys.argv[6:])
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
-        80
+        100
+        if mode_args == ["--react-original-extended"]
+        else 80
         if mode_args == ["--react-canary-extended"]
         else 30
         if mode_args == ["--react-first-observation"]
@@ -398,7 +402,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -452,6 +456,7 @@ def main():
                 ["--solid-development-extended"],
                 ["--react-first-calibration"],
                 ["--react-first-observation"],
+                ["--react-original-extended"],
                 ["--react-canary-trace"],
                 ["--react-canary-extended"],
                 ["--react-canary-callers"],
