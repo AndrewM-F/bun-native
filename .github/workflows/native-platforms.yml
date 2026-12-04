@@ -237,14 +237,14 @@ jobs:
           $failures = @()
           for ($i = 1; $i -le [int]$env:DRAG_PAIRS; $i++) {
             foreach ($mode in @('development', 'aot')) {
-              $variants = if (($i % 2) -eq 1) { @('direct', 'tracked') } else { @('tracked', 'direct') }
+              $variants = if (($i % 2) -eq 1) { @('direct', 'motion') } else { @('motion', 'direct') }
               foreach ($variant in $variants) {
                 $evidence = Join-Path $env:DRAG_EVIDENCE "$mode-$variant-$i"
                 New-Item -ItemType Directory $evidence | Out-Null
                 $env:BUN_NATIVE_DRAG_DROP_EVIDENCE = $evidence
                 $env:BUN_NATIVE_DRAG_DROP_MODE = $mode
-                $env:BUN_NATIVE_DRAG_IN_TARGET_MOTION = '0'
-                $env:BUN_NATIVE_DRAG_TRACK_SOURCE = if ($variant -eq 'tracked') { '1' } else { '0' }
+                $env:BUN_NATIVE_DRAG_IN_TARGET_MOTION = if ($variant -eq 'motion') { '1' } else { '0' }
+                $env:BUN_NATIVE_DRAG_TRACK_SOURCE = '0'
                 [string[]]$command = if ($mode -eq 'aot') { @((Join-Path $package $manifest.application.file)) } else { @('bun', 'tests/native/drag-drop.ts') }
                 $launch = @{ FilePath = $command[0]; NoNewWindow = $true; PassThru = $true; RedirectStandardOutput = (Join-Path $evidence 'stdout.log'); RedirectStandardError = (Join-Path $evidence 'stderr.log') }
                 if ($command.Count -gt 1) { $launch.ArgumentList = $command[1..($command.Count - 1)] }
