@@ -50,6 +50,26 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--react-concurrent-calibration"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--solid-concurrent-calibration"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--react-concurrent-jit"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--solid-concurrent-jit"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
+            PAIRS.adapter_settings(["--solid-concurrent-jit", "--adapter=solid"]),
+            ("solid", ["--solid-concurrent-jit"]),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--solid-canary-fast"]),
             (False, False, False, 100, 1000),
         )

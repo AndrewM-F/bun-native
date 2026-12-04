@@ -101,6 +101,10 @@ def mode_settings(args):
         ["--solid-canary-trace"],
         ["--solid-canary-callers"],
         ["--solid-canary-fast"],
+        ["--solid-concurrent-jit"],
+        ["--solid-concurrent-calibration"],
+        ["--react-concurrent-jit"],
+        ["--react-concurrent-calibration"],
         ["--react-first-calibration"],
         ["--react-first-observation"],
         ["--react-original-extended"],
@@ -138,6 +142,8 @@ def mode_settings(args):
         ["--calibration"],
         ["--solid-development-calibration"],
         ["--solid-original-calibration"],
+        ["--solid-concurrent-calibration"],
+        ["--react-concurrent-calibration"],
         ["--react-first-calibration"],
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed-calibration"],
@@ -155,6 +161,8 @@ def mode_settings(args):
             ["--solid-canary-trace"],
             ["--solid-canary-callers"],
             ["--solid-canary-fast"],
+            ["--solid-concurrent-jit"],
+            ["--react-concurrent-jit"],
             ["--react-first-observation"],
             ["--react-original-extended"],
             ["--react-canary-trace"],
@@ -199,6 +207,8 @@ def adapter_settings(args):
                 ["--solid-canary-trace"],
                 ["--solid-canary-callers"],
                 ["--solid-canary-fast"],
+                ["--solid-concurrent-jit"],
+                ["--solid-concurrent-calibration"],
             )
         )
     ):
@@ -211,6 +221,8 @@ def adapter_settings(args):
             ["--solid-canary-trace"],
             ["--solid-canary-callers"],
             ["--solid-canary-fast"],
+            ["--solid-concurrent-jit"],
+            ["--solid-concurrent-calibration"],
         )
         and adapter != "solid"
     ):
@@ -304,6 +316,8 @@ def main():
         else 50
         if mode_args == ["--solid-canary-trace"]
         else 30
+        if mode_args in (["--solid-concurrent-jit"], ["--react-concurrent-jit"])
+        else 30
         if mode_args in (["--solid-canary-callers"], ["--solid-canary-fast"])
         else 30
         if mode_args == ["--react-first-observation"]
@@ -339,6 +353,12 @@ def main():
             ["--react-canary-callers"],
             ["--solid-canary-callers"],
         )
+    )
+    concurrent_control = mode_args in (
+        ["--solid-concurrent-jit"],
+        ["--react-concurrent-jit"],
+        ["--solid-concurrent-calibration"],
+        ["--react-concurrent-calibration"],
     )
     canary_trace = mode_args in (
         ["--react-canary-trace"],
@@ -442,11 +462,14 @@ def main():
                 else "runtime control",
                 "runtimeSha256": {k: sha(v) for k, v in runtimes.items()},
                 "runtimeRevisions": revisions,
+                "candidateJscOptions": {"useConcurrentJIT": "0"}
+                if concurrent_control
+                else {},
                 "pairs": pair_count,
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--solid-canary-callers'], ['--solid-canary-fast'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--solid-canary-callers'], ['--solid-canary-fast'], ['--solid-concurrent-jit'], ['--react-concurrent-jit'], ['--solid-concurrent-calibration'], ['--react-concurrent-calibration'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -487,6 +510,8 @@ def main():
         if monitored:
             command = ["bun", monitor, *command]
         env = dict(os.environ)
+        if concurrent_control and name == "candidate":
+            env["BUN_JSC_useConcurrentJIT"] = "0"
         env.pop("BN_COLLECTOR_TRACE_DIR", None)
         if tracing and name == "candidate":
             trace_dir = dest / "collector-trace"
@@ -503,6 +528,10 @@ def main():
                 ["--solid-canary-trace"],
                 ["--solid-canary-callers"],
                 ["--solid-canary-fast"],
+                ["--solid-concurrent-jit"],
+                ["--react-concurrent-jit"],
+                ["--solid-concurrent-calibration"],
+                ["--react-concurrent-calibration"],
                 ["--react-first-calibration"],
                 ["--react-first-observation"],
                 ["--react-original-extended"],
