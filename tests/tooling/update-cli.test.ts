@@ -595,6 +595,33 @@ test('updates remain usable while an older release executable is running', async
       name.startsWith('1.0.1-')
     )!
     const beforeFiles = (await readdir(join(root, 'versions', firstDirectory))).sort()
+    if (windows) {
+      const probe = Bun.spawnSync(
+        [
+          'pwsh',
+          '-NoProfile',
+          '-Command',
+          'try { $f = [IO.File]::Open($env:BN_UPDATE_PROBE, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $f.Close(); Write-Output opened } catch { Write-Output $_.Exception.GetType().FullName; Write-Output $_.Exception.Message; exit 1 }',
+        ],
+        {
+          env: {
+            ...process.env,
+            BN_UPDATE_PROBE: join(root, 'versions', firstDirectory, 'application.exe'),
+          },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      )
+      console.log(
+        JSON.stringify({
+          exclusiveOpen: {
+            code: probe.exitCode,
+            out: probe.stdout.toString(),
+            err: probe.stderr.toString(),
+          },
+        })
+      )
+    }
     const third = await installVersion(3)
     const afterFiles = existsSync(join(root, 'versions', firstDirectory))
       ? (await readdir(join(root, 'versions', firstDirectory))).sort()
