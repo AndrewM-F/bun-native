@@ -143,6 +143,14 @@ def shutdown_entry(source, pin):
     return source
 
 
+def cycle_entry(source, variant):
+    if variant not in ("baseline", "clear", "pin"):
+        raise ValueError("Unknown cycle control variant")
+    # The disposed wrapper can release its render root. Pin the actual probed
+    # root as well so the positive control remains valid after that cleanup.
+    return shutdown_entry(source, variant == "pin")
+
+
 def shutdown_record_valid(raw, mode, pin):
     if raw["status"] == "passed":
         return not pin
@@ -388,12 +396,14 @@ def main():
         name: (
             timer_collection_entry(source, name.startswith("pin-"))
             if kind == "timer-collection"
+            else cycle_entry(source, name)
+            if kind == "cycle"
             else shutdown_entry(
                 source,
                 (kind == "shutdown" and name == "pin")
                 or (kind == "first-observation" and name.startswith("pin-")),
             )
-            if kind in ("shutdown", "cycle", "first-observation")
+            if kind in ("shutdown", "first-observation")
             else listener_source(source, name)
             if kind in ("listener", "safe-listener")
             else variant_source(source, name == "clear")

@@ -16,6 +16,16 @@ SPEC.loader.exec_module(CONTROL)
 
 
 class ListenerRetentionControlTests(unittest.TestCase):
+    def test_cycle_positive_control_pins_probed_render_root(self):
+        source = (ROOT / "benchmarks/solid/react.tsx").read_text()
+        baseline = CONTROL.cycle_entry(source, "baseline")
+        pinned = CONTROL.cycle_entry(source, "pin")
+        self.assertNotIn("__retentionDiagnosticPin", baseline)
+        self.assertIn("__retentionDiagnosticPin = view", pinned)
+        self.assertIn("from './.retention-post-workload.ts'", pinned)
+        with self.assertRaises(ValueError):
+            CONTROL.cycle_entry(source, "unknown")
+
     def test_phase_markers_preserve_both_retention_checks(self):
         source = (ROOT / "benchmarks/solid/workload.ts").read_text()
         instrumented = CONTROL.phase_marked_workload(
