@@ -23,7 +23,7 @@ jobs:
     name: Historical input on one Linux runner
     if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
-    timeout-minutes: 210
+    timeout-minutes: 240
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
@@ -35,13 +35,13 @@ jobs:
       - name: Check out baseline revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: df31d170925cb51a1c78ba9acda53e1d6a686cd0
+          ref: d67794d1bde2eeb3621f2cd1f96d1379ea87a400
           path: .bun-native/input-history/base
           persist-credentials: false
       - name: Check out current-main revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 748a75931e689bb97b609402092630b0244c99bc
+          ref: df31d170925cb51a1c78ba9acda53e1d6a686cd0
           path: .bun-native/input-history/suspect
           persist-credentials: false
       - name: Install pinned toolchains and dependencies
@@ -50,31 +50,36 @@ jobs:
         uses: ./.github/actions/linux-native-prerequisites
       - name: Verify comparison safeguards
         run: python3 -m unittest tests.quality.test_linux_input_history
-      - name: Verify shared native source and build one release host
-        timeout-minutes: 80
+      - name: Build each exact source with its pinned tools
+        timeout-minutes: 150
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/input-history" "$RUNNER_TEMP/input-hosts"
           base="$GITHUB_WORKSPACE/.bun-native/input-history/base"
-          suspect="$GITHUB_WORKSPACE/.bun-native/input-history/suspect"
-          diff -qr "$base/native" "$suspect/native"
-          for file in Cargo.toml Cargo.lock rust-toolchain.toml; do cmp "$base/$file" "$suspect/$file"; done
+          (cd "$base" && node scripts/install-bun.mjs --destination "$RUNNER_TEMP/bun-native-old")
           for variant in base suspect; do
             source="$GITHUB_WORKSPACE/.bun-native/input-history/$variant"
             cd "$source"
-            "$RUNNER_TEMP/bun-native-bun/bun" install --frozen-lockfile
+            runtime="$RUNNER_TEMP/bun-native-bun/bun"
+            [[ $variant == base ]] && runtime="$RUNNER_TEMP/bun-native-old/bun"
+            "$runtime" --revision
+            "$runtime" install --frozen-lockfile
             git rev-parse HEAD > "$RUNNER_TEMP/input-history/$variant-commit.txt"
             git status --porcelain > "$RUNNER_TEMP/input-history/$variant-status.txt"
             test ! -s "$RUNNER_TEMP/input-history/$variant-status.txt"
+            CARGO_TARGET_DIR="$RUNNER_TEMP/target-$variant" cargo build --locked --release -p bun-native-host --bin bun-native-host
+            install -m 755 "$RUNNER_TEMP/target-$variant/release/bun-native-host" "$RUNNER_TEMP/input-hosts/$variant"
           done
-          cd "$base"
-          CARGO_TARGET_DIR="$RUNNER_TEMP/target-shared" cargo build --locked --release -p bun-native-host --bin bun-native-host
-          install -m 755 "$RUNNER_TEMP/target-shared/release/bun-native-host" "$RUNNER_TEMP/input-hosts/base"
-          cp "$RUNNER_TEMP/input-hosts/base" "$RUNNER_TEMP/input-hosts/suspect"
-          cmp "$RUNNER_TEMP/input-hosts/base" "$RUNNER_TEMP/input-hosts/suspect"
+          if cmp -s "$RUNNER_TEMP/input-hosts/base" "$RUNNER_TEMP/input-hosts/suspect"; then
+            echo 'Expected independently built, distinct native hosts' >&2
+            exit 1
+          fi
           sha256sum "$RUNNER_TEMP/input-hosts/"* > "$RUNNER_TEMP/input-history/hosts.sha256"
       - name: Run all four blocks in one isolated X11 session
         timeout-minutes: 60
+        env:
+          BUN_NATIVE_HISTORY_BASE_BUN_DIR: ${{ runner.temp }}/bun-native-old
+          BUN_NATIVE_HISTORY_SUSPECT_BUN_DIR: ${{ runner.temp }}/bun-native-bun
         run: |
           bash scripts/quality/native-x11-session.sh "$RUNNER_TEMP/input-history/session" -- \
             bash benchmarks/comparison/linux-input-history.sh \

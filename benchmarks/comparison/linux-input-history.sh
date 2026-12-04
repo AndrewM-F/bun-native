@@ -19,11 +19,13 @@ for item in base:0 suspect:1 suspect:2 base:3; do
   variant=${item%:*}
   index=${item#*:}
   source=$base
+  runtime_dir=${BUN_NATIVE_HISTORY_BASE_BUN_DIR:-}
   [[ $variant == suspect ]] && source=$suspect
+  [[ $variant == suspect ]] && runtime_dir=${BUN_NATIVE_HISTORY_SUSPECT_BUN_DIR:-}
   printf '%s %s\n' "$index" "$variant" >> "$output/order.txt"
   (
     cd "$source" || exit 1
-    bun benchmarks/comparison/run.ts \
+    PATH="${runtime_dir:+$runtime_dir:}$PATH" bun benchmarks/comparison/run.ts \
       --host "$hosts/$variant" --host-profile release \
       --output "$output/block-$index" --adapters core --trials 3 --input-trials 15
   ) > "$output/block-$index.stdout" 2> "$output/block-$index.stderr"
