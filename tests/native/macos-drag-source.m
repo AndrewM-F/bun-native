@@ -400,13 +400,10 @@ static NSDictionary *command(NSString *line) {
             post_mouse(kCGEventLeftMouseDragged, CGPointMake(start.x + 4 * step, start.y));
             pause_ms(20);
         }
-        // Diagnostic control: ensure the session tracks the source position
-        // before the final crossing.
-        NSInteger sourceReposts = drag_to(CGPointMake(start.x + 12, start.y));
         NSInteger reposts = drag_to(point);
         return @{@"entered": @YES, @"legacyFilenames": @(legacyFilenames),
             @"screenPoint": @[@(point.x), @(point.y)], @"sessionMoves": @(session_moves(NULL)),
-            @"sourceReposts": @(sourceReposts), @"reposts": @(reposts)};
+            @"reposts": @(reposts)};
     }
     if ([verb isEqualToString:@"move"]) {
         CGPoint point = target_point(rest);
