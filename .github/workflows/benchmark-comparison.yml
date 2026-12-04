@@ -3876,7 +3876,7 @@ jobs:
           python diagnostic/benchmarks/retention/shorten-canary-build.py (Join-Path $env:GITHUB_WORKSPACE 'bun-source') (Join-Path $env:GITHUB_WORKSPACE 'webkit-source') (Join-Path $env:RUNNER_TEMP 'canary-build-adjustments.json') --strong-timer
           if ($LASTEXITCODE -ne 0) { throw 'Canary build adjustment failed' }
           if ('${{ inputs.retention-diagnostic }}' -eq 'canary-sync-plans-build') {
-            python diagnostic/benchmarks/retention/sync-jit-plan-control.py (Join-Path $env:GITHUB_WORKSPACE 'bun-source') (Join-Path $env:RUNNER_TEMP 'canary-sync-plan-adjustments.json')
+            python diagnostic/benchmarks/retention/sync-jit-plan-control.py (Join-Path $env:GITHUB_WORKSPACE 'bun-source') (Join-Path $env:GITHUB_WORKSPACE 'webkit-source') (Join-Path $env:RUNNER_TEMP 'canary-sync-plan-adjustments.json')
             if ($LASTEXITCODE -ne 0) { throw 'Synchronous JIT plan control adjustment failed' }
           }
           if ('${{ inputs.retention-diagnostic }}' -in @('canary-origin-trace-build', 'canary-callers-trace-build', 'canary-fast-trace-build')) {
