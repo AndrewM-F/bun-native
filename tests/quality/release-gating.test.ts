@@ -40,13 +40,17 @@ test('the required Validation / Gate waits for a real four-language CodeQL analy
   expect(gate?.needs).toContain('codeql')
   expect(gate?.permissions?.actions).toBe('read')
   const check = gate?.steps?.find((step) => step.name?.includes('real CodeQL analysis'))
+  expect(check?.run).toContain('bash scripts/quality/github-api-retry.sh')
+  const verifier = readFileSync(join(root, 'scripts/quality/github-api-retry.sh'), 'utf8')
   for (const spec of [
     'Actions:Analyze',
     'TypeScript:Analyze',
     'Python:Analyze',
     'Rust:Analyze Rust',
   ])
-    expect(check?.run).toContain(spec)
+    expect(verifier).toContain(spec)
+  expect(verifier).toContain('.conclusion == "success"')
+  expect(verifier).toContain('length == 1')
 })
 
 test('the standalone CodeQL workflow no longer scans pull requests or main pushes twice', () => {
