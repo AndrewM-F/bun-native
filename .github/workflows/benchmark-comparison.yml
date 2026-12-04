@@ -250,9 +250,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/native-toolchain
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          path: pinned-fixture
+          persist-credentials: false
+      - name: Install the current pinned Bun
+        run: |
+          Push-Location pinned-fixture
+          try { node scripts/install-bun.mjs --destination (Join-Path $env:RUNNER_TEMP 'bun-current'); if ($LASTEXITCODE -ne 0) { throw 'Bun install failed' } }
+          finally { Pop-Location }
       - name: Exercise real Windows compiler and response files
-        run: bun benchmarks/retention/windows-link-arguments.ts
+        run: |
+          $bun = Join-Path $env:RUNNER_TEMP 'bun-current/bun.exe'
+          if ((& $bun -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected Bun revision' }
+          & $bun benchmarks/retention/windows-link-arguments.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Linker preflight failed' }
       - name: Retain linker preflight evidence
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
