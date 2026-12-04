@@ -87,8 +87,28 @@ jobs:
           set -euo pipefail
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework CoreGraphics \
             benchmarks/electrobun/window-inventory.m -o "$RUNNER_TEMP/electrobun-inventory"
-          launcher="$RUNNER_TEMP/electrobun-app/build/stable-macos-arm64/workload-baseline.app/Contents/MacOS/launcher"
-          shasum -a 256 "$launcher" > "$RUNNER_TEMP/electrobun-evidence/launcher.sha256"
+          build="$RUNNER_TEMP/electrobun-app/build/stable-macos-arm64"
+          find "$build" -type f > "$RUNNER_TEMP/electrobun-evidence/build-files.txt"
+          archive_list="$RUNNER_TEMP/electrobun-evidence/archive-files.txt"
+          find "$build" -type f -name '*.tar.zst' > "$archive_list"
+          test "$(wc -l < "$archive_list" | tr -d ' ')" = 1
+          archive=$(cat "$archive_list")
+          shasum -a 256 "$archive" > "$RUNNER_TEMP/electrobun-evidence/archive.sha256"
+          bun -e 'await Bun.write(process.argv[2], Bun.zstdDecompressSync(await Bun.file(process.argv[1]).arrayBuffer()))' \
+            "$archive" "$RUNNER_TEMP/electrobun-bundle.tar"
+          mkdir "$RUNNER_TEMP/electrobun-unpacked"
+          python3 - "$RUNNER_TEMP/electrobun-bundle.tar" "$RUNNER_TEMP/electrobun-unpacked" <<'PY'
+          import sys, tarfile
+          with tarfile.open(sys.argv[1]) as archive:
+              archive.extractall(sys.argv[2], filter='data')
+          PY
+          find "$RUNNER_TEMP/electrobun-unpacked" -type f > "$RUNNER_TEMP/electrobun-evidence/unpacked-files.txt"
+          find "$RUNNER_TEMP/electrobun-unpacked" -type f -path '*/Contents/MacOS/bun' > "$RUNNER_TEMP/electrobun-evidence/bun-files.txt"
+          test "$(wc -l < "$RUNNER_TEMP/electrobun-evidence/bun-files.txt" | tr -d ' ')" = 1
+          bundle_bun=$(cat "$RUNNER_TEMP/electrobun-evidence/bun-files.txt")
+          launcher="$(dirname "$bundle_bun")/launcher"
+          test -f "$launcher"
+          shasum -a 256 "$launcher" "$bundle_bun" > "$RUNNER_TEMP/electrobun-evidence/launcher.sha256"
           bun benchmarks/electrobun/visible-preflight.ts --launcher "$launcher" \
             --helper "$RUNNER_TEMP/electrobun-inventory" --output "$RUNNER_TEMP/electrobun-evidence/run" --direct
       - name: Retain preflight results and failures
