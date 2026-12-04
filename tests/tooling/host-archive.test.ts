@@ -62,7 +62,11 @@ describe('reproducible native host archive', () => {
       expect(Buffer.compare(first!, second!)).toBe(0)
       // A golden digest makes any packer, zlib or header change visible.
       expect(sha256(first!)).toBe(
-        'db1e35c19fdddcf32c193d7bcbe3caed44d2e9ad4ddb3487ca533d733ebca3a5'
+        '53e51f1e86b52138994e48e2b798875db10420ed0b3d84e48830fceb2188e167'
+      )
+      // The newer pinned compressor changes the gzip stream, not the tar payload.
+      expect(sha256(gunzipSync(first!))).toBe(
+        '47543c73578fc10f2b49cada236a0616b77132a3a46153c2a9f462c3479ee173'
       )
       expect(
         pack(join(directory, 'first/bun-native-host'), outputs[0]!, '1700000000').exitCode

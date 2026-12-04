@@ -1,10 +1,10 @@
 {
   "schemaVersion": 2,
   "bun": {
-    "version": "1.4.4-canary.1",
-    "revision": "b1007f1177fd402fae67387b8548cae5ae9b5707",
-    "cliRevision": "1.4.4-canary.1+b1007f117",
-    "source": "https://github.com/oven-sh/bun/tree/b1007f1177fd402fae67387b8548cae5ae9b5707",
+    "version": "1.4.6-canary.1",
+    "revision": "eb788fcfeac80f6e701a25086672237775e02fe3",
+    "cliRevision": "1.4.6-canary.1+eb788fcfe",
+    "source": "https://github.com/oven-sh/bun/tree/eb788fcfeac80f6e701a25086672237775e02fe3",
     "compileArguments": [
       "--no-install",
       "compile",
@@ -16,49 +16,49 @@
     "packages": {
       "linux-x64": {
         "name": "@oven/bun-linux-x64",
-        "version": "1.4.4-canary.20261105.1+b1007f1",
-        "url": "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.4-canary.20261105.1.tgz",
-        "integrity": "sha512-eJqVFA3brmF4UPBynqjPbQEKvId1TvdThVuYUmtP4J/VVs42iKOd6M7mfp4DnRd4sOqY7FClDaPf04J4tun5Gw==",
-        "unpackedSize": 140680988,
+        "version": "1.4.5-canary.20261203.1+eb788fc",
+        "url": "https://registry.npmjs.org/@oven/bun-linux-x64/-/bun-linux-x64-1.4.5-canary.20261203.1.tgz",
+        "integrity": "sha512-NDyh1NZhasHJ+B2gsay+fGr4qy+a9EcO6zSzbjYZhtQTu7uHXD69PNyqLSruOqAd9c8q+G7apTqsNp7Jvm1t6Q==",
+        "unpackedSize": 158313420,
         "executable": {
-          "bytes": 140680448,
-          "sha256": "8f55345e8a878f2b4f9b233184ffa424fdd67667fa70c16b1f11a1ae8387e9ab"
+          "bytes": 158312880,
+          "sha256": "d62fcb84a9b7f1ee96b0abff615a4801e9abdd129c1840d1480b988c7474e33d"
         }
       },
       "linux-arm64": {
         "name": "@oven/bun-linux-aarch64",
-        "version": "1.4.4-canary.20261105.1+b1007f1",
-        "url": "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-1.4.4-canary.20261105.1.tgz",
-        "integrity": "sha512-6ASK2HEbe9/DK7KUXVjRifcQUNY6Cykz/JP8Z1uoNOMlUlh7NeC5pWJA3qWsaWvB/sy3Ozl0fUNNaT9xt31ebw==",
-        "unpackedSize": 142145540
+        "version": "1.4.5-canary.20261203.1+eb788fc",
+        "url": "https://registry.npmjs.org/@oven/bun-linux-aarch64/-/bun-linux-aarch64-1.4.5-canary.20261203.1.tgz",
+        "integrity": "sha512-ziVaintC09haRmNviXU2K3eecoZHqyfZjEJdNTebeJwbF8kx5X7Ar+J9I5PucXE9m5yXJnNdiqDbT5BSakifCg==",
+        "unpackedSize": 141751452
       },
       "darwin-x64": {
         "name": "@oven/bun-darwin-x64",
-        "version": "1.4.4-canary.20261105.1+b1007f1",
-        "url": "https://registry.npmjs.org/@oven/bun-darwin-x64/-/bun-darwin-x64-1.4.4-canary.20261105.1.tgz",
-        "integrity": "sha512-QJLJxX78hR/rZTY/j/yQJ2Baf/x4m74HzDG5Z3ePGWM9f8gCIbVFd17KHEvH7F4VbrGZF+sLAyH/WXzVMkGuvA==",
-        "unpackedSize": 134455089
+        "version": "1.4.5-canary.20261203.1+eb788fc",
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-x64/-/bun-darwin-x64-1.4.5-canary.20261203.1.tgz",
+        "integrity": "sha512-JgvUuHTcvAN5xU1Djm4gsNfx7Ql1SopTTNvoJ2jfTW09Aig6FPkZvO/+Kv8u43djBxjurqqM1EWWD24K/f98Lg==",
+        "unpackedSize": 149510817
       },
       "darwin-arm64": {
         "name": "@oven/bun-darwin-aarch64",
-        "version": "1.4.4-canary.20261105.1+b1007f1",
-        "url": "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.4-canary.20261105.1.tgz",
-        "integrity": "sha512-qEQgT/3BrHUFchVvCzEMIw/SrQTR+9waTTQo/FLdyOt5OiFUdTlKrHDjIS9w9XMK+b6UdA6iVJs+B2VVnWv6iw==",
-        "unpackedSize": 123685464
+        "version": "1.4.5-canary.20261203.1+eb788fc",
+        "url": "https://registry.npmjs.org/@oven/bun-darwin-aarch64/-/bun-darwin-aarch64-1.4.5-canary.20261203.1.tgz",
+        "integrity": "sha512-KQn3uv+1uHu6BU5TrF8oerjzwgQt8p9AveKcIntNHwff3mN/NF4kJaqvhQfzCDX3tiS82TnczCvUpzKcP7N1Kw==",
+        "unpackedSize": 139445544
       },
       "win32-x64": {
         "name": "@oven/bun-windows-x64",
-        "version": "1.4.4-canary.20261105.1+b1007f1",
-        "url": "https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.4-canary.20261105.1.tgz",
-        "integrity": "sha512-cy0DX5IP29NyjhNvPyOYqlsThwJlaKOp/3YnT2W9CojTzgQm9leZHmNQEIu/Kbip4M3LTEWd6gtVL73HvCoR6Q==",
-        "unpackedSize": 149885955
+        "version": "1.4.5-canary.20261203.1+eb788fc",
+        "url": "https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.5-canary.20261203.1.tgz",
+        "integrity": "sha512-orwBHDC/ZpFuNPZcBavJ1fTRiAY79NrnNoWmnYKOedW+9ru30v33CbBgNGLF2Cu4RTzaft3o9W8Lt8qnupojWA==",
+        "unpackedSize": 161935875
       },
       "win32-arm64": {
         "name": "@oven/bun-windows-aarch64",
-        "version": "1.4.4-canary.20261105.1+b1007f1",
-        "url": "https://registry.npmjs.org/@oven/bun-windows-aarch64/-/bun-windows-aarch64-1.4.4-canary.20261105.1.tgz",
-        "integrity": "sha512-CP7pwT7C7LzhiTBnPPzMpA9DQgP2fZBLuCweSJStZTuu3ig3qzwI3gvqZcInPD7ZtTLZ6oSXGCkSqBMlMpgJBw==",
-        "unpackedSize": 133801483
+        "version": "1.4.5-canary.20261203.1+eb788fc",
+        "url": "https://registry.npmjs.org/@oven/bun-windows-aarch64/-/bun-windows-aarch64-1.4.5-canary.20261203.1.tgz",
+        "integrity": "sha512-/5187XR1v8HA+3knLWprnGhVetPwYm8Y0p+uGEuxMXRkdshEA7KsvmafAELzEPIBjaZfBxMPD1McX72r2Mbjnw==",
+        "unpackedSize": 148197899
       }
     }
   },
