@@ -9,9 +9,10 @@ import json
 import sys
 from pathlib import Path
 
+PINNED_BINDINGS = "03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032"
 
-def instrument(source: bytes) -> bytes:
-    expected = "03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032"
+
+def instrument(source: bytes, expected: str = PINNED_BINDINGS) -> bytes:
     if hashlib.sha256(source).hexdigest() != expected:
         raise ValueError("Unexpected pinned Bun bindings")
     code = source.decode("utf-8")
