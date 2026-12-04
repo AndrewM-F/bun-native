@@ -58,6 +58,10 @@ def watch(app, host, output, nonce, stop):
                 check=False,
             )
             (output / "open-stall-sample.txt").write_bytes(result.stdout[:262144])
+            if result.stderr:
+                (output / "open-stall-sample.stderr.txt").write_bytes(
+                    result.stderr[:4096]
+                )
             graph = result.stdout.partition(b"Call graph:")[2].partition(
                 b"Binary Images:"
             )[0]
@@ -93,4 +97,11 @@ def watch(app, host, output, nonce, stop):
             partial = error.output[:262144]
             (output / "open-stall-sample.txt").write_bytes(partial)
             metadata["partialBytes"] = len(partial)
+        if (
+            phase == "sample"
+            and isinstance(error, subprocess.TimeoutExpired)
+            and error.stderr
+        ):
+            (output / "open-stall-sample.stderr.txt").write_bytes(error.stderr[:4096])
+            metadata["stderrBytes"] = len(error.stderr)
         (output / "open-stall-sample.json").write_text(json.dumps(metadata) + "\n")

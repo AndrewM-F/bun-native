@@ -34,6 +34,7 @@ class OpenSampleTests(unittest.TestCase):
         changed_start=False,
         sample_timeout=False,
         sample_output=b"Call graph:\n  1 Thread_123\nBinary Images:\n",
+        sample_stderr=b"",
     ):
         enter = {
             "source": "native",
@@ -72,12 +73,12 @@ class OpenSampleTests(unittest.TestCase):
                     sample.subprocess,
                     "run",
                     side_effect=subprocess.TimeoutExpired(
-                        "sample", 8, output=b"partial stack"
+                        "sample", 8, output=b"partial stack", stderr=sample_stderr
                     )
                     if sample_timeout
                     else None,
                     return_value=SimpleNamespace(
-                        returncode=exit_code, stdout=sample_output, stderr=b""
+                        returncode=exit_code, stdout=sample_output, stderr=sample_stderr
                     ),
                 ) as run,
             ):
@@ -86,6 +87,9 @@ class OpenSampleTests(unittest.TestCase):
                 (Path(directory) / "open-stall-sample.json").read_text()
             )
             output = Path(directory) / "open-stall-sample.txt"
+            stderr = Path(directory) / "open-stall-sample.stderr.txt"
+            if sample_stderr and owned_pid == 12 and not changed_start:
+                self.assertEqual(stderr.read_bytes(), sample_stderr[:4096])
             return metadata, output.read_bytes() if output.exists() else None, run
 
     def test_samples_only_matching_owned_host(self):
@@ -100,6 +104,15 @@ class OpenSampleTests(unittest.TestCase):
         metadata, saved, _ = self.exercise(12, sample_output=output)
         self.assertEqual(metadata["status"], "sample_empty")
         self.assertEqual(saved, output)
+
+    def test_preserves_bounded_stderr_for_empty_and_timed_out_samples(self):
+        stderr = b"diagnostic" * 1000
+        empty, _, _ = self.exercise(
+            12, sample_output=b"Call graph:\n", sample_stderr=stderr
+        )
+        timed_out, _, _ = self.exercise(12, sample_timeout=True, sample_stderr=stderr)
+        self.assertEqual(empty["stderrBytes"], len(stderr))
+        self.assertEqual(timed_out["stderrBytes"], len(stderr))
 
     def test_preserves_bounded_partial_sample_on_timeout(self):
         metadata, output, _ = self.exercise(12, sample_timeout=True)
