@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.13](https://github.com/AndrewM-F/bun-native/compare/v0.37.12...v0.37.13) (2026-12-04)
+
+
+### Tests
+
+* **ci:** capture the Windows host linker identity ([#850](https://github.com/AndrewM-F/bun-native/issues/850)) ([1c55e1d](https://github.com/AndrewM-F/bun-native/commit/1c55e1dc96cdae813dde01ba094e36df71263cee))
+
 ## [0.37.12](https://github.com/AndrewM-F/bun-native/compare/v0.37.11...v0.37.12) (2026-12-04)
 
 
