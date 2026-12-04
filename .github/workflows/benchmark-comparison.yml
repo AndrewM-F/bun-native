@@ -4291,8 +4291,8 @@ jobs:
           New-Item -ItemType Directory $root | Out-Null
           "AOT_PROBE=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $compilers = @(
-            @{ name = 'base'; run = '47292513975'; artifact = 'windows-canary-source-baseline-runtime'; head = 'b5b206e3db4bb91e3f0e2e66b4117ae25394db4a' },
-            @{ name = 'candidate'; run = '47333866064'; artifact = 'windows-canary-sync-plans-runtime'; head = '935a75f515495cb804d68afd255fc18eb3869c04' }
+            @{ name = 'base'; run = '47385824927'; artifact = 'windows-canary-trim-base-runtime'; head = 'dc2ad78781b415d3f8de4e9fbbb5aaaab3aa3776' },
+            @{ name = 'candidate'; run = '47385830544'; artifact = 'windows-canary-trim-candidate-runtime'; head = 'dc2ad78781b415d3f8de4e9fbbb5aaaab3aa3776' }
           )
           foreach ($item in $compilers) {
             $run = gh run view $item.run --json status,conclusion,headSha | ConvertFrom-Json
@@ -4302,7 +4302,7 @@ jobs:
             $binary = @(Get-ChildItem (Join-Path $root $item.name) -Filter bun.exe -File -Recurse)
             if ($binary.Count -ne 1) { throw 'Ambiguous source-built compiler' }
             $hash = (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash
-            $expected = if ($item.name -eq 'base') { 'B97A3BB29EE82C0764E0589B6D3C2099280616A3CD89D347A75311A71DEF7987' } else { '7848DF1FE950FD6A66EC2FB6C36C53A9CAED5F3136724741398D6DF4AF289ADD' }
+            $expected = if ($item.name -eq 'base') { 'B09D90B21A452C5808699A46980ADAB4F6FF3F892D4BDAA6161C2B225E866CFC' } else { '9B950878AFB1DF28D3981F816E1E6CE3A7CB39A45B778A191102660592F5713D' }
             $revision = & $binary[0].FullName -e 'process.stdout.write(Bun.revision)'
             if ($LASTEXITCODE -ne 0 -or $hash -cne $expected -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected compiler identity' }
             "$($item.name) $hash $($run.headSha)" | Out-File -FilePath (Join-Path $root 'compiler-identities.txt') -Append
@@ -4311,6 +4311,11 @@ jobs:
           $baseAdjust = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-build-adjustments.json -File -Recurse)
           $candidateAdjust = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-build-adjustments.json -File -Recurse)
           if ($baseAdjust.Count -ne 1 -or $candidateAdjust.Count -ne 1 -or (Get-FileHash $baseAdjust[0].FullName).Hash -ne (Get-FileHash $candidateAdjust[0].FullName).Hash) { throw 'Build adjustments differ' }
+          $baseTrim = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-native-trim-adjustments.json -File -Recurse)
+          $candidateTrim = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-native-trim-adjustments.json -File -Recurse)
+          $basePatch = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-sync-plan-adjustments.json -File -Recurse)
+          $candidatePatch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-sync-plan-adjustments.json -File -Recurse)
+          if ($baseTrim.Count -ne 1 -or $candidateTrim.Count -ne 1 -or (Get-FileHash $baseTrim[0].FullName).Hash -ne (Get-FileHash $candidateTrim[0].FullName).Hash -or $basePatch.Count -ne 0 -or $candidatePatch.Count -ne 1 -or (Get-FileHash $candidatePatch[0].FullName).Hash -cne 'A1064A310D11EA8A89B7D2272D9DAF74BAE4DD2301252CACC63F51B5D6EAB22B') { throw 'Unexpected trim or synchronization control' }
           $env:CONTROL_OUT = Join-Path $root 'bundle'
           bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
           if ($LASTEXITCODE -ne 0) { throw 'Fixture bundle failed' }
