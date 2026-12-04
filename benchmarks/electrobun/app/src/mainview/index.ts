@@ -8,6 +8,8 @@ const iterations = Number(params.get('iterations') ?? 1000)
 const rotations = Number(params.get('rotations') ?? 1000)
 const mounts = Number(params.get('mounts') ?? 100)
 const rowCount = Number(params.get('rows') ?? 32)
+const inputMode = params.get('input')
+const inputNonce = params.get('nonce')
 
 type Row = { id: number; text: string }
 const initial: Row[] = Array.from({ length: rowCount }, (_, id) => ({ id, text: `Row ${id}` }))
@@ -28,6 +30,7 @@ function distribution(samples: number[]) {
 
 class View {
   label = document.createElement('div')
+  button = document.createElement('button')
   list = document.createElement('div')
   rows = new Map<number, HTMLElement>()
   root = document.createElement('div')
@@ -35,8 +38,7 @@ class View {
   constructor(rows: readonly Row[]) {
     this.root.className = 'content'
     this.label.textContent = 'Initial'
-    const button = document.createElement('button')
-    button.textContent = 'Benchmark fixture'
+    this.button.textContent = 'Benchmark fixture'
     this.list.className = 'list'
     for (const row of rows) {
       const node = document.createElement('div')
@@ -45,7 +47,7 @@ class View {
       this.rows.set(row.id, node)
       this.list.append(node)
     }
-    this.root.append(this.label, button, this.list)
+    this.root.append(this.label, this.button, this.list)
     document.getElementById('window-root')!.append(this.root)
     this.mutations.create += 3 + rows.length
   }
@@ -71,6 +73,24 @@ async function main() {
     scriptStartMs: performance.now(),
   }
   let view = new View(initial)
+  if (inputMode) {
+    if ((inputMode !== 'trial' && inputMode !== 'calibration') || !inputNonce)
+      throw new Error('Invalid input scenario')
+    if (inputMode === 'calibration') view.label.textContent = 'Clicked'
+    view.button.addEventListener('click', (event) => {
+      if (!event.isTrusted) return
+      view.label.textContent = 'Clicked'
+      void fetch(`http://127.0.0.1:${port}/input/click?nonce=${encodeURIComponent(inputNonce)}`, {
+        method: 'POST',
+        body: view.label.textContent,
+      })
+        .then((response) => {
+          if (!response.ok) throw new Error('Input click was rejected')
+        })
+        .catch((error) => reportError(error))
+    })
+    await new Promise<never>(() => {})
+  }
   await frame()
   const mountedMs = performance.now()
   for (let index = 0; index < 20; index++) {
@@ -133,9 +153,13 @@ async function main() {
     }),
   })
 }
-main().catch(async (error) => {
-  await fetch(`http://127.0.0.1:${port}/report`, {
+async function reportError(error: unknown) {
+  const detail = error instanceof Error ? (error.stack ?? error.message) : String(error)
+  const route =
+    inputMode && inputNonce ? `/input/error?nonce=${encodeURIComponent(inputNonce)}` : '/report'
+  await fetch(`http://127.0.0.1:${port}${route}`, {
     method: 'POST',
-    body: JSON.stringify({ error: String(error?.stack ?? error) }),
+    body: inputMode ? detail : JSON.stringify({ error: detail }),
   })
-})
+}
+main().catch(reportError)
