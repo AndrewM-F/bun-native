@@ -88,6 +88,13 @@ class NativeFirstObservationTest(unittest.TestCase):
                     self.assertNotIn("probe.deref()", result)
                     self.assertIn("assert.equal(stillReachable.length, 0)", result)
 
+    def test_solid_positive_control_pins_the_render_root(self):
+        source = "  await view.ready\n  return { value: 1 }\n"
+        result = CONTROL.pin_solid_root(source)
+        self.assertIn("__retentionControlPin = view", result)
+        with self.assertRaises(ValueError):
+            CONTROL.pin_solid_root(source + source)
+
     def test_positive_control_pins_only_the_listener(self):
         source = "  if (!content.current) throw new Error('React content ref was not attached at native readiness')\n"
         result = CONTROL.pin_listener(source)

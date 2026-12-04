@@ -96,6 +96,8 @@ def mode_settings(args):
         ["--performance"],
         ["--solid-development-calibration"],
         ["--solid-development-extended"],
+        ["--solid-original-extended"],
+        ["--solid-original-calibration"],
         ["--react-first-calibration"],
         ["--react-first-observation"],
         ["--react-original-extended"],
@@ -132,6 +134,7 @@ def mode_settings(args):
     calibration = args in (
         ["--calibration"],
         ["--solid-development-calibration"],
+        ["--solid-original-calibration"],
         ["--react-first-calibration"],
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed-calibration"],
@@ -145,6 +148,7 @@ def mode_settings(args):
         or args
         in (
             ["--solid-development-extended"],
+            ["--solid-original-extended"],
             ["--react-first-observation"],
             ["--react-original-extended"],
             ["--react-canary-trace"],
@@ -184,10 +188,17 @@ def adapter_settings(args):
                 ["--aot-trimmed-extended"],
                 ["--solid-development-calibration"],
                 ["--solid-development-extended"],
+                ["--solid-original-extended"],
+                ["--solid-original-calibration"],
             )
         )
     ):
         raise ValueError("Unsupported adapter and diagnostic mode")
+    if (
+        args in (["--solid-original-extended"], ["--solid-original-calibration"])
+        and adapter != "solid"
+    ):
+        raise ValueError("Solid original mode requires the Solid adapter")
     return adapter, args
 
 
@@ -271,7 +282,7 @@ def main():
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
         100
-        if mode_args == ["--react-original-extended"]
+        if mode_args in (["--react-original-extended"], ["--solid-original-extended"])
         else 80
         if mode_args == ["--react-canary-extended"]
         else 30
@@ -402,7 +413,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -454,6 +465,8 @@ def main():
             and mode_args
             not in (
                 ["--solid-development-extended"],
+                ["--solid-original-extended"],
+                ["--solid-original-calibration"],
                 ["--react-first-calibration"],
                 ["--react-first-observation"],
                 ["--react-original-extended"],

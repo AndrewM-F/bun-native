@@ -53,6 +53,16 @@ def allocate_only(source):
     return traversal_control(source, "Array.from({ length: probes.length }, () => [])")
 
 
+def pin_solid_root(source):
+    before = "  await view.ready\n"
+    return replace_once(
+        source,
+        before,
+        before
+        + "  ;(globalThis as unknown as { __retentionControlPin?: object }).__retentionControlPin = view\n",
+    )
+
+
 def pin_listener(source):
     before = "  if (!content.current) throw new Error('React content ref was not attached at native readiness')\n"
     return replace_once(
@@ -70,6 +80,7 @@ def main():
         "visit-only",
         "allocate-only",
         "pin-listener",
+        "pin-solid-root",
     ):
         raise ValueError("Expected mode, source and output")
     source = Path(sys.argv[2]).read_text(encoding="utf-8")
@@ -79,6 +90,7 @@ def main():
         "visit-only": visit_only,
         "allocate-only": allocate_only,
         "pin-listener": pin_listener,
+        "pin-solid-root": pin_solid_root,
     }[sys.argv[1]](source)
     Path(sys.argv[3]).write_text(output, encoding="utf-8", newline="\n")
 

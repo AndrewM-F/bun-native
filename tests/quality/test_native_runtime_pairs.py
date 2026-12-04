@@ -50,6 +50,20 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--solid-original-calibration"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--solid-original-extended"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
+            PAIRS.adapter_settings(["--solid-original-extended", "--adapter=solid"]),
+            ("solid", ["--solid-original-extended"]),
+        )
+        with self.assertRaises(ValueError):
+            PAIRS.adapter_settings(["--solid-original-extended"])
+        self.assertEqual(
             PAIRS.mode_settings(["--react-original-extended"]),
             (False, False, False, 100, 1000),
         )
