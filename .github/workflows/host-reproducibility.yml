@@ -17,6 +17,10 @@ on:
         description: Use Rust's LLD for Windows host builds (diagnostic)
         type: boolean
         default: false
+      windows-lld-libraries:
+        description: Record system libraries read by Rust LLD (requires windows-rust-lld)
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     # `ready_for_review` only: pushes to a ready PR do not start six cold builds.
@@ -25,6 +29,7 @@ on:
       - .github/workflows/host-reproducibility.yml
       - scripts/quality/host-reproducibility.ts
       - scripts/quality/windows-host-linker.py
+      - scripts/quality/windows-lld-library-inputs.py
 
 permissions:
   contents: read
@@ -112,6 +117,8 @@ jobs:
         run: |
           if ($IsWindows) {
             $expectedLinker = 'link.exe'
+            $recordLibraries = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-lld-libraries }}' -eq 'true'
+            if ($recordLibraries -and '${{ inputs.windows-rust-lld }}' -ne 'true') { throw 'Library tracing requires windows-rust-lld' }
             if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-rust-lld }}' -eq 'true') {
               $lld = Join-Path (rustc --print sysroot) 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
               if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $lld -PathType Leaf)) { throw 'Rust LLD is unavailable' }
@@ -123,7 +130,11 @@ jobs:
             # private because it also includes environment and command paths.
             $trace = Join-Path $env:RUNNER_TEMP 'private-rustc-linker.log'
             $env:RUSTC_LOG = 'rustc_codegen_ssa::back::link=info'
-            cargo build --locked --release -p bun-native-host 2> $trace
+            if ($recordLibraries) {
+              cargo rustc --locked --release -p bun-native-host -- -C link-arg=/verbose 2> $trace
+            } else {
+              cargo build --locked --release -p bun-native-host 2> $trace
+            }
             $buildExit = $LASTEXITCODE
             Remove-Item Env:RUSTC_LOG
             if ($buildExit -ne 0) {
@@ -133,6 +144,12 @@ jobs:
             $linker = python scripts/quality/windows-host-linker.py $trace $expectedLinker
             if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $linker -PathType Leaf)) { throw 'Actual host linker could not be verified' }
             "BN_HOST_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            if ($recordLibraries) {
+              $libraries = Join-Path $env:RUNNER_TEMP 'host-libraries.json'
+              python scripts/quality/windows-lld-library-inputs.py $trace $libraries "$env:ProgramFiles" "${env:ProgramFiles(x86)}"
+              if ($LASTEXITCODE -ne 0) { throw 'System library input recording failed' }
+              "BN_HOST_LIBRARIES=$libraries" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
             Remove-Item $trace
           } else {
             cargo build --locked --release -p bun-native-host
@@ -163,6 +180,9 @@ jobs:
             $tools += '--tool', "ld=$((ld --version | Select-Object -First 1))"
           }
           if ($IsWindows) {
+            if ($env:BN_HOST_LIBRARIES) {
+              Copy-Item $env:BN_HOST_LIBRARIES (Join-Path $out 'windows-${{ matrix.attempt }}-library-inputs.json')
+            }
             $tools += '--tool', "host-linker=$env:BN_HOST_LINKER"
             $tools += '--tool', "host-linker-sha256=$((Get-FileHash -Algorithm SHA256 $env:BN_HOST_LINKER).Hash.ToLowerInvariant())"
             $tools += '--tool', "fxc=$env:GPUI_FXC_PATH"
