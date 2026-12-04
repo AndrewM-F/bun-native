@@ -37,6 +37,7 @@ on:
             'canary-native-trace-preview',
             'canary-native-callers-preview',
             'canary-native-fast-preview',
+            'canary-native-original-extended',
             'native-accessibility-frame',
             'timer-collection',
             'runtime-preflight',
@@ -3642,7 +3643,7 @@ jobs:
 
   canary-native-trace:
     name: Compare current canary collector roots on native Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview", "canary-native-fast-preview"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview", "canary-native-fast-preview", "canary-native-original-extended"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -3776,14 +3777,15 @@ jobs:
           $runtime = (Get-Command bun.exe).Source
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
-          foreach ($variant in @('original', 'omit-first')) {
+          $variants = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { @('original') } else { @('original', 'omit-first') }
+          foreach ($variant in $variants) {
             $baseline = $runtime
             if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-trace') {
               python $driver $hostBinary (Join-Path $root "$variant/application.js") $runtime $env:BASELINE_SOURCE_RUNTIME (Join-Path $root "$variant-distributed-vs-source") --react-first-observation
               if ($LASTEXITCODE -ne 0) { throw "$variant distributed versus source comparison was invalid" }
               $baseline = $env:BASELINE_SOURCE_RUNTIME
             }
-            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
+            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { '--react-canary-extended' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
             python $driver $hostBinary (Join-Path $root "$variant/application.js") $baseline $env:SOURCE_RUNTIME (Join-Path $root "$variant-baseline-vs-trace") $traceMode
             if ($LASTEXITCODE -ne 0) { throw "$variant baseline versus trace comparison was invalid" }
           }

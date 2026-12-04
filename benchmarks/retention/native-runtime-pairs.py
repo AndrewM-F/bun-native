@@ -99,6 +99,7 @@ def mode_settings(args):
         ["--react-first-calibration"],
         ["--react-first-observation"],
         ["--react-canary-trace"],
+        ["--react-canary-extended"],
         ["--react-canary-callers"],
         ["--react-canary-fast"],
         ["--aot-jit-present"],
@@ -145,6 +146,7 @@ def mode_settings(args):
             ["--solid-development-extended"],
             ["--react-first-observation"],
             ["--react-canary-trace"],
+            ["--react-canary-extended"],
             ["--react-canary-callers"],
             ["--react-canary-fast"],
         )
@@ -266,7 +268,9 @@ def main():
     adapter, mode_args = adapter_settings(sys.argv[6:])
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
-        30
+        80
+        if mode_args == ["--react-canary-extended"]
+        else 30
         if mode_args == ["--react-first-observation"]
         else 24
         if mode_args in (["--aot-trimmed-parent-stacks"], ["--aot-trimmed-fast-edges"])
@@ -292,7 +296,7 @@ def main():
         or fast_edges
         or mode_args in (["--aot-trimmed-root-callers"], ["--react-canary-callers"])
     )
-    canary_trace = mode_args == ["--react-canary-trace"]
+    canary_trace = mode_args in (["--react-canary-trace"], ["--react-canary-extended"])
     tracing = root_callers or canary_trace or mode_args == ["--aot-trimmed-trace"]
     host, module, baseline, candidate = [
         Path(x).resolve(strict=True) for x in sys.argv[1:5]
@@ -394,7 +398,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-canary-trace'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -449,6 +453,7 @@ def main():
                 ["--react-first-calibration"],
                 ["--react-first-observation"],
                 ["--react-canary-trace"],
+                ["--react-canary-extended"],
                 ["--react-canary-callers"],
                 ["--react-canary-fast"],
             )
