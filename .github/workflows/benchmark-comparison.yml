@@ -28,6 +28,7 @@ on:
             'shutdown',
             'first-observation',
             'native-react-first-observation',
+            'native-accessibility-frame',
             'timer-collection',
             'runtime-preflight',
             'runtime-cross-preflight',
@@ -3549,6 +3550,87 @@ jobs:
             !${{ runner.temp }}/fixture-core-matrix/**/*.exe
           retention-days: 30
 
+  native-accessibility-frame:
+    name: Observe late macOS divider accessibility after failure
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'native-accessibility-frame'
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Build host, oracle and failure-only diagnostic fixture
+        run: |
+          if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
+          if ((bun -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected Bun revision' }
+          $root = Join-Path $env:RUNNER_TEMP 'native-accessibility-frame'
+          New-Item -ItemType Directory $root | Out-Null
+          "AX_FRAME_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          xcrun --sdk macosx metal --version
+          if ($LASTEXITCODE -ne 0) { xcodebuild -downloadComponent MetalToolchain; if ($LASTEXITCODE -ne 0) { throw 'Metal toolchain unavailable' } }
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host').Path
+          $oracle = Join-Path $root 'macos-accessibility-oracle'
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices tests/native/macos-accessibility-oracle.m -o $oracle
+          if ($LASTEXITCODE -ne 0) { throw 'Accessibility oracle build failed' }
+          $env:BUN_NATIVE_HOST = $hostBinary
+          $env:BUN_NATIVE_A11Y_ORACLE = $oracle
+          "BUN_NATIVE_HOST=$hostBinary", "BUN_NATIVE_A11Y_ORACLE=$oracle" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $fixture = 'tests/native/accessibility-platform.ts'
+          Copy-Item $fixture (Join-Path $root 'fixture-original.ts')
+          python3 (Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-accessibility-frame.py') (Join-Path $root 'fixture-original.ts') $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Failure-only diagnostic transform failed' }
+          Get-FileHash -Algorithm SHA256 -Path @($hostBinary, $oracle, $fixture, (Join-Path $root 'fixture-original.ts')) | ConvertTo-Json | Out-File (Join-Path $root 'source-hashes.json')
+          bun scripts/quality/compile-aot-entries.ts --entry accessibility-platform --outdir (Join-Path $root 'package')
+          if ($LASTEXITCODE -ne 0) { throw 'AOT fixture compilation or inspection failed' }
+      - name: Run every development and inspected AOT repetition
+        run: |
+          $root = $env:AX_FRAME_ROOT
+          $manifest = Get-Content -Raw (Join-Path $root 'package/manifest.json') | ConvertFrom-Json
+          if ($manifest.application.inspection.hasCompiledProgram -ne $true -or $manifest.application.runtimeFeatures.jit -eq 'present') { throw 'Fixture lacks inspected AOT evidence' }
+          $failures = @()
+          for ($i=0; $i -lt 12; $i++) {
+            $modes = if (($i % 2) -eq 0) { @('development','aot') } else { @('aot','development') }
+            foreach ($mode in $modes) {
+              $evidence = Join-Path $root "$i-$mode"
+              New-Item -ItemType Directory $evidence | Out-Null
+              $env:BUN_NATIVE_A11Y_EVIDENCE = $evidence
+              $env:BUN_NATIVE_A11Y_MODE = $mode
+              [string[]]$command = if ($mode -eq 'development') { @('bun','tests/native/accessibility-platform.ts') } else { @((Join-Path $root "package/$($manifest.application.file)")) }
+              $launch = @{ FilePath=$command[0]; NoNewWindow=$true; PassThru=$true; RedirectStandardOutput=(Join-Path $evidence 'stdout.log'); RedirectStandardError=(Join-Path $evidence 'stderr.log') }
+              if ($command.Count -gt 1) { $launch.ArgumentList=$command[1..($command.Count-1)] }
+              $process=Start-Process @launch
+              $null=$process.Handle
+              $timedOut=!$process.WaitForExit(180000)
+              if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
+              $code=$process.ExitCode
+              @{ repetition=$i; mode=$mode; exitCode=$code; timedOut=$timedOut } | ConvertTo-Json | Out-File (Join-Path $evidence 'run-result.json')
+              if ($timedOut -or $code -ne 0 -or !(Test-Path -LiteralPath (Join-Path $evidence 'result.json') -PathType Leaf)) { $failures += "$i $mode failed (exit $code, timeout $timedOut)" }
+            }
+          }
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Retain every original outcome and late observation
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-accessibility-frame
+          path: ${{ runner.temp }}/native-accessibility-frame/
+          if-no-files-found: warn
+          retention-days: 30
+
   native-react-first-observation:
     name: Compare first observation in real Windows React development
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'native-react-first-observation'
@@ -3621,9 +3703,10 @@ jobs:
           & $runtime (Join-Path $root 'pin-listener/application.js') --host $hostBinary --output $report --nonce $nonce --mode development --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $root 'pinned-output.log')
           $code = $LASTEXITCODE
           if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
-          $result = Get-Content -Raw $report | ConvertFrom-Json
+          $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
           if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains 299 -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned listener positive control was not observed' }
           foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
+          $global:LASTEXITCODE = 0
       - name: Compare original and omitted first observation
         run: |
           $root = $env:NATIVE_FIRST_ROOT
