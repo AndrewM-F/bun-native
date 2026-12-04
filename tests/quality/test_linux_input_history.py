@@ -33,10 +33,10 @@ class LinuxInputHistoryTest(unittest.TestCase):
                 "status": "passed",
                 "source": {"commit": commit, "dirty": False},
                 "toolchain": {
-                    "bunRevision": "b1007f1177fd402fae67387b8548cae5ae9b5707"
+                    "bunRevision": "eb788fcfeac80f6e701a25086672237775e02fe3"
                 },
                 "target": {"os": "linux", "cpuModels": ["test"]},
-                "nativeHost": {"sha256": commit},
+                "nativeHost": {"sha256": "shared-host"},
                 "launches": [
                     {
                         "status": "passed",
@@ -103,6 +103,14 @@ class LinuxInputHistoryTest(unittest.TestCase):
             ),
         )
         with self.assertRaisesRegex(ValueError, "same tree"):
+            HISTORY.check(self.root)
+
+    def test_different_native_host_is_rejected(self):
+        for index in (1, 2):
+            self.mutate(
+                index, lambda report: report["nativeHost"].update(sha256="other-host")
+            )
+        with self.assertRaisesRegex(ValueError, "different native hosts"):
             HISTORY.check(self.root)
 
     def test_changed_aot_and_failed_child_are_rejected(self):

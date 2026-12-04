@@ -8,10 +8,10 @@ import sys
 from pathlib import Path
 
 COMMITS = (
-    "d67794d1bde2eeb3621f2cd1f96d1379ea87a400",
-    "c9d259f4519c46fd015aeb6ef3370a9d8cb09fd7",
-    "c9d259f4519c46fd015aeb6ef3370a9d8cb09fd7",
-    "d67794d1bde2eeb3621f2cd1f96d1379ea87a400",
+    "df31d170925cb51a1c78ba9acda53e1d6a686cd0",
+    "748a75931e689bb97b609402092630b0244c99bc",
+    "748a75931e689bb97b609402092630b0244c99bc",
+    "df31d170925cb51a1c78ba9acda53e1d6a686cd0",
 )
 
 
@@ -42,7 +42,7 @@ def check(root):
             or report["source"]["commit"] != commit
             or report["source"]["dirty"]
             or report["toolchain"]["bunRevision"]
-            != "b1007f1177fd402fae67387b8548cae5ae9b5707"
+            != "eb788fcfeac80f6e701a25086672237775e02fe3"
         ):
             raise ValueError(f"block {index} failed or has the wrong source")
         if target is None:
@@ -110,8 +110,8 @@ def check(root):
         ):
             raise ValueError(f"block {index} has unexpected launches")
         blocks.append({"index": index, "commit": commit, "samples_ms": summary})
-    if len(set(hosts.values())) != 2:
-        raise ValueError("historical variants used identical native hosts")
+    if len(set(hosts.values())) != 1:
+        raise ValueError("comparison variants used different native hosts")
     return {
         "blocks": blocks,
         "block_medians_ms": [
