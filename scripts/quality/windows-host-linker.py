@@ -17,13 +17,18 @@ def host_linker(trace: str) -> str:
             continue
         if not re.search(r"[/\-]out:", line, re.IGNORECASE):
             continue
-        for token in QUOTED.findall(line):
-            try:
-                value = json.loads(token)
-            except json.JSONDecodeError:
+        for token in QUOTED.finditer(line):
+            # Command's environment assignments precede its program. A linker
+            # appearing only as an argument is not the program Rust invoked.
+            if token.start() > 0 and line[token.start() - 1] == "=":
                 continue
+            try:
+                value = json.loads(token.group())
+            except json.JSONDecodeError:
+                break
             if ntpath.basename(value).lower() == "link.exe" and ntpath.isabs(value):
                 matches.append(value)
+            break
     if len(matches) != 1:
         raise ValueError(f"Expected one absolute host linker, found {len(matches)}")
     return matches[0]

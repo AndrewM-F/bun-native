@@ -34,6 +34,9 @@ class LinkerTraceTests(unittest.TestCase):
         for trace in [
             "",
             line("link.exe", "bun_native_host-a1.exe"),
+            line(r"C:\tools\wrapper.exe", "bun_native_host-a1.exe")
+            + " "
+            + json.dumps(r"C:\tools\link.exe"),
             "\n".join(
                 [
                     line(r"C:\one\link.exe", "bun_native_host-a1.exe"),
