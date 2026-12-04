@@ -1890,7 +1890,7 @@ jobs:
           if ($env:SOLID_CANARY_RUNTIME -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $sourceControl -or $env:SOLID_MONITOR_CONTROL -eq 'true' -or $env:SOLID_DEVELOPMENT_CONTROL -eq 'true')) { throw 'Canary comparison requires unchanged distributed AOT fixtures and excludes other controls' }
           if ($env:SOLID_DEVELOPMENT_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or -not $sourceControl)) { throw 'Development control requires the distributed runtime and one source control' }
           if ($env:SOLID_MONITOR_CONTROL -eq 'true' -and $env:SOLID_DISTRIBUTED_RUNTIME -ne 'true') { throw 'Monitor control requires the distributed runtime' }
-          if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or (-not $sourceControl -and $env:SOLID_MONITOR_CONTROL -ne 'true' -and $env:SOLID_CANARY_RUNTIME -ne 'true'))) { throw 'Distributed control requires one Solid source, monitor, or canary control' }
+          if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true' -and (($env:TRACE_ADAPTER -ne 'solid' -and $env:SOLID_CANARY_RUNTIME -ne 'true') -or $env:TRACE_FAST_EDGES -ne 'true' -or (-not $sourceControl -and $env:SOLID_MONITOR_CONTROL -ne 'true' -and $env:SOLID_CANARY_RUNTIME -ne 'true'))) { throw 'Distributed control requires a valid adapter and one source, monitor, or canary control' }
           $expectedRevision = if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') { '17f3a9490386a459c78cd897ee22fcf562bf3747' } elseif ($env:TRACE_ADAPTER -eq 'solid') { '76f38cc652d0b65e9258de9924a0a504692c970c' } elseif ($env:NOINLINE -eq 'true' -or $env:TRACE_COMBINED -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
           if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
           $sources = @{
@@ -1898,7 +1898,7 @@ jobs:
             'packages/core/src/batches.ts' = '60725d766db72490aff5008c87d012d9992a2a1a66254781b67ee9cf72493c61'
             'benchmarks/solid/react.tsx' = 'ce636a55012d21d54cecc89ad0664d76d3ef9fc0a83211ca27bd301d350745a1'
           }
-          if ($env:TRACE_ADAPTER -eq 'solid') {
+          if ($env:TRACE_ADAPTER -eq 'solid' -or $env:SOLID_CANARY_RUNTIME -eq 'true') {
             $sources['packages/core/src/application.ts'] = 'a1c955eff1c9d08f65454f87d83f4147e9f2787fc798c41472985289288237c3'
             $sources['packages/core/src/batches.ts'] = '3008c10b6c1625d251a9eb73a370042bb000b4adc21e61cae9c0f1580b353a45'
             $sources['benchmarks/solid/react.tsx'] = '9c6c6006d7327a081888f2d603ff71754dbe5b11511471e396b7ab10065acfe0'
