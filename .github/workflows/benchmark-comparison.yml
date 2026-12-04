@@ -45,6 +45,7 @@ on:
             'canary-sync-plans-aot-explicit-trim',
             'canary-trim-base-build',
             'canary-trim-candidate-build',
+            'canary-trim-spawn-preflight',
             'canary-native-trace',
             'canary-native-trace-preflight',
             'canary-native-trace-preview',
@@ -237,6 +238,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  canary-trim-spawn-preflight:
+    name: Test bounded Windows linker response files
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-trim-spawn-preflight'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+      - name: Exercise real Windows compiler and response files
+        run: bun benchmarks/retention/windows-link-arguments.ts
+      - name: Retain linker preflight evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-link-arguments
+          path: ${{ runner.temp }}/link argument preflight/
+          if-no-files-found: warn
+          retention-days: 14
   windows-runtime-link-inspect:
     name: Inspect retained Windows runtime linker inputs
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'runtime-link-inspect' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
