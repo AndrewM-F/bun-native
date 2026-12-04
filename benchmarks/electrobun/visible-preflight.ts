@@ -35,20 +35,23 @@ const result: Record<string, unknown> = { status: 'running', launcherPid: child.
 const save = () =>
   writeFileSync(join(output, 'preflight.json'), JSON.stringify(result, null, 2) + '\n')
 
-function descendants(root: number) {
+function processRows() {
   const ps = Bun.spawnSync(['ps', '-axo', 'pid=,ppid=,comm='], {
     stdout: 'pipe',
     stderr: 'pipe',
     timeout: 5000,
   })
   if (ps.exitCode !== 0) throw new Error('Process inventory failed')
-  const rows = ps.stdout
+  return ps.stdout
     .toString()
     .split('\n')
     .flatMap((line) => {
       const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line)
       return match ? [{ pid: Number(match[1]), parent: Number(match[2]), command: match[3]! }] : []
     })
+}
+
+function descendants(root: number, rows = processRows()) {
   const owned = new Set([root])
   for (let changed = true; changed;) {
     changed = false
@@ -64,8 +67,7 @@ function descendants(root: number) {
 try {
   const deadline = performance.now() + 45_000
   while (!existsSync(readyFile)) {
-    if (performance.now() > deadline || child.exitCode !== null)
-      throw new Error('Fixture did not become ready')
+    if (performance.now() > deadline) throw new Error('Fixture did not become ready')
     await Bun.sleep(100)
   }
   const ready = JSON.parse(readFileSync(readyFile, 'utf8')) as {
@@ -81,7 +83,11 @@ try {
       ready.port < 65536
   )
   assert(ready.mode === 'calibration' && typeof ready.nonce === 'string' && ready.nonce.length > 0)
-  let owned = descendants(child.pid)
+  const rows = processRows()
+  let owned = descendants(child.pid, rows)
+  result['inputProcess'] = rows.find((row) => row.pid === ready.pid) ?? null
+  result['launcherExitCode'] = child.exitCode
+  result['launcherProcesses'] = owned
   assert(
     owned.some((row) => row.pid === ready.pid),
     'Input process must belong to the launched app'
