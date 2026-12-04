@@ -42,6 +42,7 @@ on:
             'canary-sync-plans-build',
             'canary-sync-plans-native',
             'canary-sync-plans-aot-probe',
+            'canary-sync-plans-aot-explicit-trim',
             'canary-native-trace',
             'canary-native-trace-preflight',
             'canary-native-trace-preview',
@@ -4215,7 +4216,7 @@ jobs:
 
   canary-sync-plans-aot-probe:
     name: Inspect source-built JIT plan control AOT
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-sync-plans-aot-probe'
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-sync-plans-aot-probe", "canary-sync-plans-aot-explicit-trim"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 60
     permissions:
@@ -4226,6 +4227,7 @@ jobs:
         shell: pwsh
     env:
       GH_TOKEN: ${{ github.token }}
+      EXPLICIT_TRIM: ${{ inputs.retention-diagnostic == 'canary-sync-plans-aot-explicit-trim' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4272,7 +4274,9 @@ jobs:
           foreach ($name in @('base','candidate')) {
             $runtime = if ($name -eq 'base') { $env:BASE_COMPILER } else { $env:CANDIDATE_COMPILER }
             $app = Join-Path $root "$name.exe"
-            & $runtime --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "$name-compile.log")
+            $trimArgs = @()
+            if ($env:EXPLICIT_TRIM -eq 'true') { $trimArgs += '--trim' }
+            & $runtime --no-install compile --no-script --production --explain=json @trimArgs $module --outfile $app *> (Join-Path $root "$name-compile.log")
             if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $app -PathType Leaf)) { $failures += "$name compile failed"; continue }
             Get-FileHash -Algorithm SHA256 $app | ConvertTo-Json | Set-Content (Join-Path $root "$name-app-hash.json")
             bun -e $inspect $app *> (Join-Path $root "$name-inspection.json")
