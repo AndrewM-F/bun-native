@@ -1,6 +1,9 @@
 """The native observation experiment changes only its stated controls."""
 
 import importlib.util
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -40,6 +43,25 @@ class NativeFirstObservationTest(unittest.TestCase):
         self.assertIn("assert.equal(stillReachable.length, 0)", result)
         with self.assertRaises(ValueError):
             CONTROL.empty_iteration(source + source)
+
+    def test_empty_iteration_cli_dispatch(self):
+        source = (
+            "      const firstReachable = probes.flatMap((probe, index) =>\n"
+            "        probe.deref() === undefined ? [] : [index]\n"
+            "      )\n"
+        )
+        with tempfile.TemporaryDirectory() as root:
+            src = Path(root) / "input.ts"
+            dst = Path(root) / "output.ts"
+            src.write_text(source, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(SOURCE), "empty-iteration", str(src), str(dst)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("probes.flatMap(() => [])", dst.read_text(encoding="utf-8"))
 
     def test_positive_control_pins_only_the_listener(self):
         source = "  if (!content.current) throw new Error('React content ref was not attached at native readiness')\n"

@@ -50,7 +50,11 @@ def main():
     ):
         raise ValueError("Expected mode, source and output")
     source = Path(sys.argv[2]).read_text(encoding="utf-8")
-    output = omit_first(source) if sys.argv[1] == "omit-first" else pin_listener(source)
+    output = {
+        "omit-first": omit_first,
+        "empty-iteration": empty_iteration,
+        "pin-listener": pin_listener,
+    }[sys.argv[1]](source)
     Path(sys.argv[3]).write_text(output, encoding="utf-8", newline="\n")
 
 
