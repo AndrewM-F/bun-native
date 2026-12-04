@@ -24,6 +24,20 @@ const server = Bun.serve({
     const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
     if (request.method === 'OPTIONS') return new Response(null, { headers })
     const url = new URL(request.url)
+    if (input && url.pathname === '/input/status' && request.method === 'GET') {
+      const status = input.status(url.searchParams.get('nonce'))
+      return new Response(status ? JSON.stringify(status) : 'invalid nonce', {
+        headers,
+        status: status ? 200 : 403,
+      })
+    }
+    if (input && url.pathname === '/input/ready' && request.method === 'POST') {
+      const accepted = input.ready(url.searchParams.get('nonce'), await request.text())
+      return new Response(accepted ? 'ok' : 'invalid readiness', {
+        headers,
+        status: accepted ? 200 : 409,
+      })
+    }
     if (input && url.pathname === '/input/error' && request.method === 'POST') {
       if (url.searchParams.get('nonce') !== inputNonce)
         return new Response('invalid nonce', { headers, status: 403 })
@@ -93,6 +107,6 @@ if (inputMode && inputReady && inputNonce)
     inputReady,
     JSON.stringify({ port: server.port, pid: process.pid, nonce: inputNonce, mode: inputMode }) +
       '\n',
-    { flag: 'wx' }
+    { flag: 'wx', mode: 0o600 }
   )
 void window

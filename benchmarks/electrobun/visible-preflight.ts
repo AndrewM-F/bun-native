@@ -83,6 +83,17 @@ try {
       ready.port < 65536
   )
   assert(ready.mode === 'calibration' && typeof ready.nonce === 'string' && ready.nonce.length > 0)
+  let viewReady = false
+  while (!viewReady) {
+    if (performance.now() > deadline) throw new Error('Input view did not become ready')
+    const response = await fetch(
+      `http://127.0.0.1:${ready.port}/input/status?nonce=${encodeURIComponent(ready.nonce)}`
+    )
+    if (!response.ok) throw new Error('Input view status failed')
+    const state = (await response.json()) as { ready?: boolean; label?: string; clicks?: number }
+    viewReady = state.ready === true && state.label === 'Clicked' && state.clicks === 0
+    if (!viewReady) await Bun.sleep(100)
+  }
   const rows = processRows()
   let owned = descendants(child.pid, rows)
   result['inputProcess'] = rows.find((row) => row.pid === ready.pid) ?? null

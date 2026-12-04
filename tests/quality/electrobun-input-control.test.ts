@@ -5,6 +5,9 @@ describe('Electrobun visible input control', () => {
   test('requires one observed click and the correct nonce', () => {
     const control = inputControl('nonce', false)
     expect(control.finish('nonce')).toBeUndefined()
+    expect(control.click('nonce', 'Clicked')).toBe(false)
+    expect(control.ready('wrong', 'Initial')).toBe(false)
+    expect(control.ready('nonce', 'Initial')).toBe(true)
     expect(control.click('wrong', 'Clicked')).toBe(false)
     expect(control.click('nonce', 'wrong')).toBe(false)
     expect(control.click('nonce', 'Clicked')).toBe(true)
@@ -16,10 +19,14 @@ describe('Electrobun visible input control', () => {
 
   test('rejects duplicate clicks and supports a no-click visual calibration', () => {
     const control = inputControl('nonce', false)
+    control.ready('nonce', 'Initial')
     control.click('nonce', 'Clicked')
     control.click('nonce', 'Clicked')
     expect(control.finish('nonce')).toBeUndefined()
-    expect(inputControl('nonce', true).finish('nonce')).toEqual({
+    const calibration = inputControl('nonce', true)
+    expect(calibration.finish('nonce')).toBeUndefined()
+    expect(calibration.ready('nonce', 'Clicked')).toBe(true)
+    expect(calibration.finish('nonce')).toEqual({
       clicks: 0,
       label: 'Clicked',
       calibration: true,

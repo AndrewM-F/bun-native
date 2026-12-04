@@ -89,6 +89,15 @@ async function main() {
         })
         .catch((error) => reportError(error))
     })
+    await frame()
+    const ready = await fetch(
+      `http://127.0.0.1:${port}/input/ready?nonce=${encodeURIComponent(inputNonce)}`,
+      {
+        method: 'POST',
+        body: view.label.textContent,
+      }
+    )
+    if (!ready.ok) throw new Error('Input readiness was rejected')
     await new Promise<never>(() => {})
   }
   await frame()
