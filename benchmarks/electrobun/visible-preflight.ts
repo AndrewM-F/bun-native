@@ -43,7 +43,7 @@ const child = Bun.spawn(command, {
 const result: Record<string, unknown> = {
   status: 'running',
   launcherPid: child.pid,
-  launchMode: values.direct ? 'direct-bundled-bun' : 'self-extracting-launcher',
+  launchMode: values.direct ? 'direct-bundled-bun' : 'bundle-launcher',
 }
 let verifiedInput: { pid: number; command: string; started: string } | undefined
 const save = () =>

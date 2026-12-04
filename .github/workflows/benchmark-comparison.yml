@@ -110,7 +110,7 @@ jobs:
           test -f "$launcher"
           shasum -a 256 "$launcher" "$bundle_bun" > "$RUNNER_TEMP/electrobun-evidence/launcher.sha256"
           bun benchmarks/electrobun/visible-preflight.ts --launcher "$launcher" \
-            --helper "$RUNNER_TEMP/electrobun-inventory" --output "$RUNNER_TEMP/electrobun-evidence/run" --direct
+            --helper "$RUNNER_TEMP/electrobun-inventory" --output "$RUNNER_TEMP/electrobun-evidence/run"
       - name: Retain preflight results and failures
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
