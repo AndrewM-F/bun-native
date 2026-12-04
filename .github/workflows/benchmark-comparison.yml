@@ -126,7 +126,7 @@ on:
       trace-adapter:
         description: Native adapter for the fast-edge trace diagnostic
         type: choice
-        options: [react, solid]
+        options: [react, solid, core]
         default: react
       solid-parent-control:
         description: Compare disposable Solid parent-link cleanup with the unchanged source
@@ -1887,6 +1887,7 @@ jobs:
           $otherControl = @($env:SOLID_PARENT_CONTROL, $env:SOLID_ERROR_CONTROL, $env:SOLID_FIXTURE_CONTROL, $env:SOLID_COMBINED_CONTROL) -contains 'true'
           if ($env:SOLID_CYCLE_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $otherControl)) { throw 'Cycle control requires the distributed runtime and excludes other source controls' }
           $sourceControl = $otherControl -or $env:SOLID_CYCLE_CONTROL -eq 'true'
+          if ($env:TRACE_ADAPTER -eq 'core' -and $env:SOLID_CANARY_RUNTIME -ne 'true') { throw 'Core comparison requires the distributed canary control' }
           if ($env:SOLID_CANARY_RUNTIME -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $sourceControl -or $env:SOLID_MONITOR_CONTROL -eq 'true' -or $env:SOLID_DEVELOPMENT_CONTROL -eq 'true')) { throw 'Canary comparison requires unchanged distributed AOT fixtures and excludes other controls' }
           if ($env:SOLID_DEVELOPMENT_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or -not $sourceControl)) { throw 'Development control requires the distributed runtime and one source control' }
           if ($env:SOLID_MONITOR_CONTROL -eq 'true' -and $env:SOLID_DISTRIBUTED_RUNTIME -ne 'true') { throw 'Monitor control requires the distributed runtime' }
@@ -2025,7 +2026,7 @@ jobs:
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           Get-FileHash -Algorithm SHA256 $hostBinary | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'native-host-hash.json')
           $env:CONTROL_OUT = Join-Path $root 'native-bundle'
-          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; const framework=process.env.TRACE_ADAPTER; const entry=framework === "solid" ? "benchmarks/solid/reactive.tsx" : "benchmarks/solid/react.tsx"; await bundleApplication({framework,entry,outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; const adapter=process.env.TRACE_ADAPTER; const framework=adapter === "solid" ? "solid" : "react"; const entry=adapter === "solid" ? "benchmarks/solid/reactive.tsx" : adapter === "core" ? "benchmarks/solid/direct.ts" : "benchmarks/solid/react.tsx"; await bundleApplication({framework,entry,outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
           if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic bundle failed' }
           $module = Join-Path $env:CONTROL_OUT 'application.js'
           $inspect = if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') { 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); let runtime=null; let runtimeInspectionError=null; try { runtime=inspectBunRuntime(process.argv[1]) } catch (error) { runtimeInspectionError=String(error) } console.log(JSON.stringify({graph,runtime,runtimeInspectionError},null,2)); if (!graph.hasCompiledProgram) throw new Error("Expected compiled program")' } else { 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")' }
@@ -2102,6 +2103,7 @@ jobs:
           if ($env:SOLID_DEVELOPMENT_CONTROL -eq 'true') { $baseline = $distributed; $candidate = $distributed }
           $adapterArgs = @()
           if ($env:TRACE_ADAPTER -eq 'solid') { $adapterArgs += @('--adapter', 'solid') }
+          if ($env:TRACE_ADAPTER -eq 'core') { $adapterArgs += @('--adapter', 'core') }
           $calibrationMode = if ($env:SOLID_DEVELOPMENT_CONTROL -eq 'true') { '--solid-development-calibration' } elseif ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') { '--aot-jit-present-calibration' } else { '--aot-trimmed-calibration' }
           python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'native-calibration') $calibrationMode @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native trace paint calibration was invalid' }
