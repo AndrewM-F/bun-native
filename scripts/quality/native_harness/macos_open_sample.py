@@ -9,6 +9,8 @@ from pathlib import Path
 from . import native_diagnostics_linux as diagnostics
 from . import native_fault_macos as fault
 
+SAMPLE_DELAY_SECONDS = 0.0  # Diagnostic control; #841 defaults to one second.
+
 
 def pending_open(events):
     """Return the last open request only while its native call has not returned."""
@@ -39,7 +41,7 @@ def watch(app, host, output, nonce, stop):
             current = pending_open(diagnostics.DRIVER.read_events(event_log, nonce, 0))
             if current != pending:
                 pending, since = current, time.monotonic()
-            if pending is None or time.monotonic() - since < 1.0:
+            if pending is None or time.monotonic() - since < SAMPLE_DELAY_SECONDS:
                 continue
             phase = "find_owned_host"
             row = fault.host_row(app, host, observed)

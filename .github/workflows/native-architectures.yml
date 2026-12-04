@@ -302,7 +302,7 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git diff --name-only 5ddc6fa HEAD > "$RUNNER_TEMP/open-pairs-changed.txt"
-          diff -u <(printf '%s\n' .github/workflows/native-architectures.yml scripts/quality/macos-open-pairs.py tests/quality/test_macos_open_pairs.py) "$RUNNER_TEMP/open-pairs-changed.txt"
+          diff -u <(printf '%s\n' .github/workflows/native-architectures.yml scripts/quality/macos-open-pairs.py scripts/quality/native_harness/macos_open_sample.py tests/quality/test_macos_open_pairs.py) "$RUNNER_TEMP/open-pairs-changed.txt"
           {
             git rev-parse HEAD
             uname -a

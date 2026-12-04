@@ -69,6 +69,7 @@ def main():
             native = output / "native.jsonl"
             entered = returned = None
             parse_error = None
+            sample_status = "disabled" if variant == "plain" else "not_triggered"
             try:
                 status = (
                     json.loads(report.read_text()).get("status")
@@ -86,6 +87,9 @@ def main():
                                 entered = int(event["elapsed_ns"])
                             elif event.get("phase") == "open_window_returned":
                                 returned = int(event["elapsed_ns"])
+                sample = output / "open-stall-sample.json"
+                if sample.is_file():
+                    sample_status = json.loads(sample.read_text())["status"]
             except (OSError, ValueError, KeyError, TypeError) as error:
                 parse_error = type(error).__name__
             result = {
@@ -96,6 +100,7 @@ def main():
                 "status": status,
                 "wallMs": duration,
                 "preLaunchLoad": load,
+                "sampleStatus": sample_status,
                 "parseError": parse_error,
                 "openMs": (returned - entered) / 1_000_000
                 if entered is not None and returned is not None
@@ -112,6 +117,7 @@ def main():
         or item["parseError"]
         or item["openMs"] is None
         or item["openMs"] <= 0
+        or (item["variant"] == "plain" and item["sampleStatus"] != "disabled")
         for item in results
     ):
         raise SystemExit(
