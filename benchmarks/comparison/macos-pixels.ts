@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { decodePng, type DecodedPng } from '../../tests/native/png.ts'
-import type { PixelRegion } from './pixel-observer.ts'
+import { pixelDistance, type PixelRegion } from './pixel-observer.ts'
 
 /** Capture one previously verified owned Quartz window; duration includes decoding. */
 export function captureWindow(id: number, path: string) {
@@ -43,4 +43,29 @@ export function labelRegion(
   if (region.x + region.width > image.width || region.y + region.height > image.height)
     throw new Error('Fixture label region is outside the capture')
   return region
+}
+
+/** Reject a blank label area before using it as an input baseline. */
+export function labelHasContrast(image: DecodedPng, region: PixelRegion) {
+  let dark = false
+  let light = false
+  for (let y = region.y; y < region.y + region.height; y++)
+    for (let x = region.x; x < region.x + region.width; x++) {
+      const color = image.rgb(x, y)
+      const red = (color >> 16) & 255
+      const green = (color >> 8) & 255
+      const blue = color & 255
+      if (red < 96 && green < 96 && blue < 96) dark = true
+      if (red > 200 && green > 200 && blue > 200) light = true
+    }
+  return dark && light
+}
+
+/** The visible label must have settled before the timed input begins. */
+export function stableLabel(a: DecodedPng, b: DecodedPng, region: PixelRegion) {
+  const distance = pixelDistance(a, b, region)
+  return {
+    distance,
+    stable: labelHasContrast(a, region) && labelHasContrast(b, region) && distance <= 0.002,
+  }
 }

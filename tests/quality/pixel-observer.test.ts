@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { calibratePixels, pixelDistance } from '../../benchmarks/comparison/pixel-observer.ts'
-import { labelRegion } from '../../benchmarks/comparison/macos-pixels.ts'
+import {
+  labelHasContrast,
+  labelRegion,
+  stableLabel,
+} from '../../benchmarks/comparison/macos-pixels.ts'
 import type { DecodedPng } from '../native/png.ts'
 
 function image(values: number[]): DecodedPng {
@@ -43,5 +47,16 @@ describe('visible input pixel calibration', () => {
     expect(() =>
       labelRegion(frame, { width: 640, height: 680, contentTop: -1, contentLeft: 0 })
     ).toThrow('geometry')
+  })
+
+  test('rejects blank label pixels before calibration', () => {
+    expect(labelHasContrast(image([0xffffff, 0xffffff, 0xffffff, 0xffffff]), region)).toBe(false)
+    expect(labelHasContrast(image([0xffffff, 0, 0xffffff, 0xffffff]), region)).toBe(true)
+    const blank = image([0xffffff, 0xffffff, 0xffffff, 0xffffff])
+    const initial = image([0xffffff, 0, 0xffffff, 0xffffff])
+    const changed = image([0xffffff, 0xffffff, 0, 0xffffff])
+    expect(stableLabel(blank, initial, region).stable).toBe(false)
+    expect(stableLabel(initial, initial, region).stable).toBe(true)
+    expect(stableLabel(initial, changed, region).stable).toBe(false)
   })
 })

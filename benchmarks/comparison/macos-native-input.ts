@@ -4,7 +4,7 @@ import { isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { decodePng } from '../../tests/native/png.ts'
 import { expectedNodes, INPUT_LABEL, WINDOW_TITLE } from '../solid/workload.ts'
-import { captureWindow, labelRegion } from './macos-pixels.ts'
+import { captureWindow, labelHasContrast, labelRegion, stableLabel } from './macos-pixels.ts'
 import { calibratePixels, pixelDistance } from './pixel-observer.ts'
 
 const { values } = parseArgs({
@@ -161,14 +161,38 @@ try {
   assert(Number.isSafeInteger(window.id) && window.id > 0)
   const side = (window.frame[2] - window.titledContentSize[0]) / 2
   const top = window.frame[3] - window.titledContentSize[1] - side
-  const first = captureWindow(window.id, join(output, 'initial-1.png'))
-  const second = captureWindow(window.id, join(output, 'initial-2.png'))
+  let first = captureWindow(window.id, join(output, 'initial-1.png'))
   const region = labelRegion(first.image, {
     width: window.frame[2],
     height: window.frame[3],
     contentTop: top,
     contentLeft: side,
   })
+  const baselineObservations: {
+    captureMs: number
+    contrast: boolean
+    distance?: number
+    stable?: boolean
+  }[] = [{ captureMs: first.durationMs, contrast: labelHasContrast(first.image, region) }]
+  result['baselineObservations'] = baselineObservations
+  const baselineDeadline = performance.now() + 10_000
+  let second: typeof first | undefined
+  while (baselineObservations.length < 30 && performance.now() < baselineDeadline) {
+    second = captureWindow(
+      window.id,
+      join(output, `initial-${baselineObservations.length + 1}.png`)
+    )
+    const assessment = stableLabel(first.image, second.image, region)
+    baselineObservations.push({
+      captureMs: second.durationMs,
+      contrast: labelHasContrast(second.image, region),
+      ...assessment,
+    })
+    if (assessment.stable) break
+    first = second
+    second = undefined
+  }
+  assert(second, 'Stable nonblank initial label pixels were not observed')
   let observer: ReturnType<typeof calibratePixels> | undefined
   if (values.reference)
     observer = calibratePixels(
