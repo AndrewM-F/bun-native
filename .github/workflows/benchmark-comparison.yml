@@ -31,6 +31,7 @@ on:
             'canary-origin-trace-build',
             'canary-source-baseline-build',
             'canary-native-trace',
+            'canary-native-trace-preflight',
             'native-accessibility-frame',
             'timer-collection',
             'runtime-preflight',
@@ -3636,7 +3637,7 @@ jobs:
 
   canary-native-trace:
     name: Compare current canary collector roots on native Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-native-trace'
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -3681,6 +3682,7 @@ jobs:
           $revision = & $binary[0].FullName -e 'process.stdout.write(Bun.revision)'
           if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Trace runtime revision mismatch' }
           "SOURCE_RUNTIME=$($binary[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-trace') {
           $baselineRun = gh run view 47292513975 --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $baselineRun.status -ne 'completed' -or $baselineRun.conclusion -ne 'success' -or $baselineRun.headSha -ne 'b5b206e3db4bb91e3f0e2e66b4117ae25394db4a' -or $baselineRun.event -ne 'workflow_dispatch' -or $baselineRun.workflowName -ne 'Benchmark comparison') { throw 'Unexpected uninstrumented source-build identity' }
           gh run download 47292513975 --repo $env:GITHUB_REPOSITORY --name windows-canary-source-baseline-runtime --dir (Join-Path $root 'source-baseline')
@@ -3697,6 +3699,7 @@ jobs:
           $revision = & $baseline[0].FullName -e 'process.stdout.write(Bun.revision)'
           if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Uninstrumented runtime revision mismatch' }
           "BASELINE_SOURCE_RUNTIME=$($baseline[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
       - name: Build native host and phase-marked fixture controls
         run: |
           $root = $env:CANARY_TRACE_ROOT
@@ -3752,6 +3755,7 @@ jobs:
           Remove-Item Env:BN_COLLECTOR_TRACE_DIR
           $global:LASTEXITCODE = 0
       - name: Compare original and omission fixtures
+        if: inputs.retention-diagnostic == 'canary-native-trace'
         run: |
           $root = $env:CANARY_TRACE_ROOT
           $runtime = (Get-Command bun.exe).Source
