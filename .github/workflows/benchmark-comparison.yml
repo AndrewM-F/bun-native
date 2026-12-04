@@ -4038,8 +4038,11 @@ jobs:
             $runtime = if ($name -eq 'base') { $env:SYNC_BASE } else { $env:SYNC_CANDIDATE }
             $nonce = [guid]::NewGuid().ToString()
             $report = Join-Path $env:SYNC_ROOT "pinned-$name.json"
-            & $runtime (Join-Path $env:SYNC_ROOT 'pinned/application.js') --host $hostBinary --output $report --nonce $nonce --mode development --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $env:SYNC_ROOT "pinned-$name.log")
-            $code = $LASTEXITCODE
+            $args = @((Join-Path $env:SYNC_ROOT 'pinned/application.js'), '--host', $hostBinary, '--output', $report, '--nonce', $nonce, '--mode', 'development', '--iterations', '1000', '--rotations', '1000', '--mounts', '100', '--rows', '32')
+            $process = Start-Process -FilePath $runtime -ArgumentList $args -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $env:SYNC_ROOT "pinned-$name.stdout.log") -RedirectStandardError (Join-Path $env:SYNC_ROOT "pinned-$name.stderr.log")
+            $null = $process.Handle
+            if (!$process.WaitForExit(120000)) { $process.Kill($true); $process.WaitForExit(); throw "Pinned $name control timed out" }
+            $code = $process.ExitCode
             if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
             $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
             $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
