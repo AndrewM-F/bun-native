@@ -91,7 +91,6 @@ type NativeState = {
     titledContentSize: [number, number]
   }
 }
-type Hit = { role: string; x: number; y: number }
 let state: NativeState | undefined
 
 function call<T>(executable: string, args: string[], allowNotReady = false): T {
@@ -113,10 +112,10 @@ function call<T>(executable: string, args: string[], allowNotReady = false): T {
     throw new Error('Helper failed: ' + JSON.stringify(response))
   return response as T
 }
-function platform(action: string, expected?: unknown) {
+function platform(action: string, expected?: unknown, extra: Record<string, unknown> = {}) {
   return call<NativeState>(
     values.platform!,
-    [JSON.stringify({ ...request, action, ...(expected ? { expected } : {}) })],
+    [JSON.stringify({ ...request, action, ...(expected ? { expected } : {}), ...extra })],
     action === 'observe'
   )
 }
@@ -187,33 +186,42 @@ try {
       decodePng(readFileSync(values.reference)),
       region
     )
-  const hit = call<Hit>(values.accessibility!, [
-    'act',
-    String(state.host.pid),
-    WINDOW_TITLE,
-    'AXButton',
-    'Benchmark fixture',
-    'hit',
-  ])
-  assert.equal(hit.role, 'AXButton')
-  assert(
-    Number.isFinite(hit.x) &&
-      Number.isFinite(hit.y) &&
-      hit.x >= window.frame[0] &&
-      hit.x < window.frame[0] + window.frame[2] &&
-      hit.y >= window.frame[1] &&
-      hit.y < window.frame[1] + window.frame[3]
+  const layoutEvent = events().find(
+    (event) =>
+      event.nonce === nonce &&
+      event.type === 'layout' &&
+      event.stage === 'native-paint' &&
+      event.window_id === 1 &&
+      event.tree_revision === initialPaint.tree_revision
   )
+  assert(layoutEvent, 'Expected the initial native layout')
+  const layout = layoutEvent.layout as {
+    viewport: [number, number]
+    nodes: {
+      node_id: number
+      bounds: [number, number, number, number]
+      ancestor_clip: [number, number, number, number]
+    }[]
+  }
+  const button = layout.nodes.find((node) => node.node_id === 5)
+  assert(
+    button && layout.viewport.length === 2 && layout.viewport.every(Number.isFinite),
+    'Expected the fixture button layout'
+  )
+  for (const [x, y, width, height] of [button.bounds, button.ancestor_clip])
+    assert(
+      [x, y, width, height].every(Number.isFinite) &&
+        100 >= x &&
+        100 < x + width &&
+        75 >= y &&
+        75 < y + height,
+      'Click must be within the painted and unclipped button'
+    )
   result['window'] = window
   result['initialPaint'] = initialPaint
   result['captureBaselineMs'] = [first.durationMs, second.durationMs]
   const started = performance.now()
-  result['click'] = call<Record<string, unknown>>(values.input!, [
-    'click',
-    String(state.host.pid),
-    String(hit.x),
-    String(hit.y),
-  ])
+  result['click'] = platform('click', state, { x: 100, y: 75, viewport: layout.viewport })
   const samples: { elapsedMs: number; captureMs: number; state: string; distance: number }[] = []
   let observed = false
   while (performance.now() - started < 10_000 && samples.length < 30) {
