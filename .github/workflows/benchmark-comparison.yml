@@ -31,6 +31,7 @@ on:
             'native-react-original-extended',
             'native-solid-original-extended',
             'native-current-aot-sample',
+            'native-sync-aot-pairs',
             'native-concurrent-jit-control',
             'native-concurrent-jit-calibration',
             'native-osr-jit-calibration',
@@ -4352,15 +4353,20 @@ jobs:
 
   native-current-aot-sample:
     name: Sample unchanged JIT-free AOT retention (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'native-current-aot-sample'
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-current-aot-sample", "native-sync-aot-pairs"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
         adapter: [react, solid]
     env:
       ADAPTER: ${{ matrix.adapter }}
+      SYNC_AOT: ${{ inputs.retention-diagnostic == 'native-sync-aot-pairs' }}
+      GH_TOKEN: ${{ github.token }}
     defaults:
       run:
         shell: pwsh
@@ -4377,6 +4383,34 @@ jobs:
       - uses: ./.github/actions/native-toolchain
         with:
           release-target: 'true'
+      - name: Verify the source-matched trimmable compilers
+        if: inputs.retention-diagnostic == 'native-sync-aot-pairs'
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'sync-aot-compilers'
+          New-Item -ItemType Directory $root | Out-Null
+          $items = @(
+            @{ name = 'base'; run = '47385824927'; artifact = 'windows-canary-trim-base-runtime'; hash = 'B09D90B21A452C5808699A46980ADAB4F6FF3F892D4BDAA6161C2B225E866CFC' },
+            @{ name = 'candidate'; run = '47385830544'; artifact = 'windows-canary-trim-candidate-runtime'; hash = '9B950878AFB1DF28D3981F816E1E6CE3A7CB39A45B778A191102660592F5713D' }
+          )
+          foreach ($item in $items) {
+            $run = gh run view $item.run --json status,conclusion,headSha | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -cne 'dc2ad78781b415d3f8de4e9fbbb5aaaab3aa3776') { throw 'Unexpected compiler source run' }
+            $destination = Join-Path $root $item.name
+            gh run download $item.run --repo $env:GITHUB_REPOSITORY --name $item.artifact --dir $destination
+            if ($LASTEXITCODE -ne 0) { throw 'Compiler artifact unavailable' }
+            $binary = @(Get-ChildItem $destination -Filter bun.exe -File -Recurse)
+            if ($binary.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -cne $item.hash) { throw 'Compiler identity mismatch' }
+            if ((& $binary[0].FullName -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $LASTEXITCODE -ne 0) { throw 'Compiler revision mismatch' }
+            "$($item.name.ToUpperInvariant())_COMPILER=$($binary[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          foreach ($manifest in @('canary-build-adjustments.json', 'canary-native-trim-adjustments.json')) {
+            $base = @(Get-ChildItem (Join-Path $root 'base') -Filter $manifest -File -Recurse)
+            $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter $manifest -File -Recurse)
+            if ($base.Count -ne 1 -or $candidate.Count -ne 1 -or (Get-FileHash $base[0].FullName).Hash -ne (Get-FileHash $candidate[0].FullName).Hash) { throw "Mismatched $manifest" }
+          }
+          $basePatch = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-sync-plan-adjustments.json -File -Recurse)
+          $candidatePatch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-sync-plan-adjustments.json -File -Recurse)
+          if ($basePatch.Count -ne 0 -or $candidatePatch.Count -ne 1 -or (Get-FileHash $candidatePatch[0].FullName).Hash -cne 'A1064A310D11EA8A89B7D2272D9DAF74BAE4DD2301252CACC63F51B5D6EAB22B') { throw 'Unexpected synchronization patch' }
       - name: Build native host and source-matched Solid controls
         run: |
           if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
@@ -4408,13 +4442,16 @@ jobs:
               bun -e $bundle
               if ($LASTEXITCODE -ne 0) { throw "$variant bundle failed" }
               $module = Join-Path $env:CONTROL_OUT 'application.js'
-              $app = Join-Path $env:CONTROL_OUT 'application.exe'
-              bun --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "$variant-compile.log")
-              if ($LASTEXITCODE -ne 0) { throw "$variant compilation failed" }
-              $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
-              bun -e $inspect $app *> (Join-Path $root "$variant-inspection.json")
-              if ($LASTEXITCODE -ne 0) { throw "$variant AOT inspection failed" }
-              Get-FileHash -Algorithm SHA256 $fixture, $module, $app | ConvertTo-Json | Set-Content (Join-Path $root "$variant-hashes.json")
+              $compilers = if ($env:SYNC_AOT -eq 'true') { @(@{ name = 'base'; path = $env:BASE_COMPILER }, @{ name = 'candidate'; path = $env:CANDIDATE_COMPILER }) } else { @(@{ name = 'application'; path = (Get-Command bun.exe).Source }) }
+              foreach ($compiler in $compilers) {
+                $app = Join-Path $env:CONTROL_OUT "$($compiler.name).exe"
+                & $compiler.path --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "$variant-$($compiler.name)-compile.log")
+                if ($LASTEXITCODE -ne 0) { throw "$variant $($compiler.name) compilation failed" }
+                $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
+                bun -e $inspect $app *> (Join-Path $root "$variant-$($compiler.name)-inspection.json")
+                if ($LASTEXITCODE -ne 0) { throw "$variant $($compiler.name) AOT inspection failed" }
+                Get-FileHash -Algorithm SHA256 $fixture, $module, $app | ConvertTo-Json | Set-Content (Join-Path $root "$variant-$($compiler.name)-hashes.json")
+              }
             }
           } finally {
             Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
@@ -4423,30 +4460,34 @@ jobs:
       - name: Verify a deliberately pinned target remains observable
         run: |
           $root = $env:AOT_SAMPLE_ROOT
-          $runtime = Join-Path $root 'pin-root/application.exe'
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
-          $nonce = [guid]::NewGuid().ToString()
-          $report = Join-Path $root 'pinned-result.json'
-          & $runtime --host $hostBinary --output $report --nonce $nonce --mode aot --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $root 'pinned-output.log')
-          $code = $LASTEXITCODE
-          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
-          $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
-          $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
-          if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned render-root positive control was not observed' }
-          foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
+          $names = if ($env:SYNC_AOT -eq 'true') { @('base', 'candidate') } else { @('application') }
+          foreach ($name in $names) {
+            $runtime = Join-Path $root "pin-root/$name.exe"
+            $nonce = [guid]::NewGuid().ToString()
+            $report = Join-Path $root "pinned-$name-result.json"
+            & $runtime --host $hostBinary --output $report --nonce $nonce --mode aot --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $root "pinned-$name-output.log")
+            $code = $LASTEXITCODE
+            if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
+            $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
+            $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
+            if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned render-root positive control was not observed' }
+            foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
+          }
           $global:LASTEXITCODE = 0
       - name: Sample unchanged native AOT workload
         run: |
           $root = $env:AOT_SAMPLE_ROOT
-          $runtime = Join-Path $root 'baseline/application.exe'
+          $baseline = Join-Path $root $(if ($env:SYNC_AOT -eq 'true') { 'baseline/base.exe' } else { 'baseline/application.exe' })
+          $candidate = Join-Path $root $(if ($env:SYNC_AOT -eq 'true') { 'baseline/candidate.exe' } else { 'baseline/application.exe' })
           $module = Join-Path $root 'baseline/application.js'
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
           $adapterArgs = @()
           if ($env:ADAPTER -eq 'solid') { $adapterArgs += '--adapter=solid' }
-          python $driver $hostBinary $module $runtime $runtime (Join-Path $root 'calibration') --aot-current-calibration @adapterArgs
+          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'calibration') --aot-current-calibration @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native paint calibration was invalid' }
-          python $driver $hostBinary $module $runtime $runtime (Join-Path $root 'original-pairs') --aot-current-extended @adapterArgs
+          python $driver $hostBinary $module $baseline $candidate (Join-Path $root 'original-pairs') --aot-current-extended @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Original native comparison was invalid' }
       - name: Retain every control and failure
         if: ${{ always() }}
