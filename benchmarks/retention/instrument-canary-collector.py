@@ -37,13 +37,20 @@ SOURCES = {
 }
 
 
+FAST_SOURCE = (
+    "webkit-source/Source/JavaScriptCore/heap/FastMarkAppender.h",
+    "4dd6c8f17af53f22be419b3f88ddd27a5fecd4d447a3047eefe0251059f34ef3",
+)
+
 WEAK_SOURCE = (
     "webkit-source/Source/JavaScriptCore/runtime/JSWeakObjectRef.cpp",
     "75cf87f1f6986795288992a3e38ce152b658d91ff4d09137504414d031affad2",
 )
 
 
-def plan(root, callers=False):
+def plan(root, callers=False, fast_edges=False):
+    if fast_edges and not callers:
+        raise ValueError("Fast edge tracing requires caller tracing")
     sources = {}
     for key, (relative, expected) in SOURCES.items():
         data = (root / relative).read_bytes()
@@ -76,6 +83,14 @@ def plan(root, callers=False):
             TRACE.transform_clear_bounds(bindings)
         )
         adjusted["weak"] = TRACE.transform_weak_refs(weak)
+        if fast_edges:
+            fast = (root / FAST_SOURCE[0]).read_bytes()
+            if TRACE.sha(fast) != FAST_SOURCE[1]:
+                raise ValueError("Unexpected canary fast appender source")
+            adjusted["fast"] = TRACE.transform_fast_edges(fast)
+            adjusted["bindings"] = TRACE.transform_unwind(
+                TRACE.transform_clear_bounds(bindings), clear_after=True
+            )
     return adjusted
 
 
@@ -84,7 +99,7 @@ def main():
         os.name != "nt"
         or os.environ.get("GITHUB_ACTIONS") != "true"
         or len(sys.argv) not in (2, 3)
-        or (len(sys.argv) == 3 and sys.argv[2] != "--callers")
+        or (len(sys.argv) == 3 and sys.argv[2] not in ("--callers", "--fast-edges"))
     ):
         raise ValueError(
             "Requires a disposable Windows Actions source checkout and manifest"
@@ -97,12 +112,23 @@ def main():
     ):
         raise ValueError("Unexpected manifest path")
     callers = len(sys.argv) == 3
-    adjusted = plan(root, callers=callers)
-    source_paths = SOURCES | ({"weak": WEAK_SOURCE} if callers else {})
+    fast_edges = callers and sys.argv[2] == "--fast-edges"
+    adjusted = plan(root, callers=callers, fast_edges=fast_edges)
+    source_paths = (
+        SOURCES
+        | ({"weak": WEAK_SOURCE} if callers else {})
+        | ({"fast": FAST_SOURCE} if fast_edges else {})
+    )
     header = root / "webkit-source/Source/JavaScriptCore/heap/BNCollectorTraceBuffer.h"
     if header.exists():
         raise ValueError("Trace header already exists")
     data = (HERE / "collector-trace-buffer.h").read_bytes()
+    if fast_edges:
+        data = TRACE.replace_once(
+            data,
+            b"#define BN_TRACE_CAPACITY 2097152u",
+            b"#define BN_TRACE_CAPACITY 4194304u",
+        )
     unwind_path = root / "bun-source/src/jsc/bindings/BNCollectorUnwind.h"
     unwind_data = (HERE / "collector-unwind.h").read_bytes() if callers else None
     if callers and unwind_path.exists():
@@ -120,7 +146,11 @@ def main():
                     for name, value in adjusted.items()
                 },
                 "headerSha256": TRACE.sha(data),
-                "eventKinds": list(range(1, 18)) if callers else list(range(1, 9)),
+                "eventKinds": list(range(1, 18)) + [21]
+                if fast_edges
+                else list(range(1, 18))
+                if callers
+                else list(range(1, 9)),
                 "unwindHeaderSha256": TRACE.sha(unwind_data) if callers else None,
                 "scope": "development conservative scan and optional caller trace; incomplete edges and overflow invalidate absence claims",
             },
