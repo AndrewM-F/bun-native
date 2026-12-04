@@ -1,5 +1,6 @@
 """Verify diagnostic source edits fail closed before expensive runtime builds."""
 
+import hashlib
 import importlib.util
 import unittest
 from pathlib import Path
@@ -17,9 +18,26 @@ def load(name, path):
 
 POLL = load("poll_control", "benchmarks/retention/instrument-libuv-poll.py")
 TRIM = load("trim_control", "benchmarks/retention/instrument-native-trim.py")
+CANARY_TRIM = load(
+    "canary_trim_control", "benchmarks/retention/instrument-canary-native-trim.py"
+)
 
 
 class SourceGuardTest(unittest.TestCase):
+    def test_canary_trim_guard_rejects_changes_and_duplicate_markers(self):
+        source = b"before guard after"
+        digest = hashlib.sha256(source).hexdigest()
+        self.assertEqual(
+            CANARY_TRIM.patch_exact(source, digest, b"guard", b"replacement"),
+            b"before replacement after",
+        )
+        for original, expected in (
+            (source + b"!", digest),
+            (b"guard guard", hashlib.sha256(b"guard guard").hexdigest()),
+        ):
+            with self.assertRaises(ValueError):
+                CANARY_TRIM.patch_exact(original, expected, b"guard", b"replacement")
+
     def test_poll_control_requires_pinned_source_and_one_insertion(self):
         marker = b'    "patches/libuv/win-poll-no-reendgame-after-close.patch",\n'
         with self.assertRaises(ValueError):
