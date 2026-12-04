@@ -67,7 +67,7 @@ def watch(app, host, output, nonce, stop):
             }
             (output / "open-stall-sample.json").write_text(json.dumps(metadata) + "\n")
             return
-    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         # The sampler is diagnostic only; retain a bounded type, never suppress smoke failure.
         (output / "open-stall-sample.json").write_text(
             json.dumps(

@@ -162,6 +162,40 @@ class OpenSampleTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).iterdir()), [])
             run.assert_not_called()
 
+    def test_reports_failed_process_listing(self):
+        enter = {
+            "source": "native",
+            "phase": "open_window_enter",
+            "pid": 12,
+            "request_id": 2,
+        }
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(wait=lambda _: False)
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(
+                    sample.diagnostics.DRIVER, "read_events", return_value=[enter]
+                ),
+                patch.object(sample.time, "monotonic", side_effect=[0.0, 3.0]),
+                patch.object(
+                    sample.fault,
+                    "host_row",
+                    side_effect=subprocess.CalledProcessError(1, "ps"),
+                ),
+            ):
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            metadata = json.loads(
+                (Path(directory) / "open-stall-sample.json").read_text()
+            )
+            self.assertEqual(
+                metadata,
+                {
+                    "status": "unavailable",
+                    "phase": "find_owned_host",
+                    "errorType": "CalledProcessError",
+                },
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
