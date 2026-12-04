@@ -546,3 +546,62 @@ test('a report survives a busy installation lock while running and after exit', 
   expect(await new Response(afterExit.stderr).text()).toBe('')
   expect(await pending(exited)).toEqual({ pending: false, reported: false })
 }, 120_000)
+
+test('updates remain usable while an older release executable is running', async () => {
+  const work = await temporary()
+  const root = join(work, 'install')
+  const ready = join(work, 'running')
+  const stop = join(work, 'stop')
+  const installVersion = async (sequence: number) => {
+    const payload = await executableBuild(`live-${sequence}`)
+    const manifest = join(work, `live-${sequence}.json`)
+    ok(
+      'manifest',
+      payload,
+      '--product',
+      'dev.bun-native.live',
+      '--version',
+      `1.0.${sequence}`,
+      '--sequence',
+      String(sequence),
+      '--unsigned-experimental',
+      '--out',
+      manifest
+    )
+    return cli('install', manifest, '--root', root, '--payload', payload, '--unsigned-experimental')
+  }
+  expect(await installVersion(1)).toMatchObject({ code: 0, err: '' })
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      join(repository, 'scripts/release-update.ts'),
+      'launch',
+      '--root',
+      root,
+      '--',
+      '-e',
+      `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
+      const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`,
+    ],
+    { stdout: 'pipe', stderr: 'pipe' }
+  )
+  try {
+    const deadline = Date.now() + 30_000
+    while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+      await Bun.sleep(10)
+    expect(existsSync(ready)).toBe(true)
+    expect(await installVersion(2)).toMatchObject({ code: 0, err: '' })
+    expect(await installVersion(3)).toMatchObject({ code: 0, err: '' })
+    expect(child.exitCode).toBeNull()
+  } finally {
+    await writeFile(stop, '')
+    const ended = await Promise.race([
+      child.exited.then(() => true),
+      Bun.sleep(5_000).then(() => false),
+    ])
+    if (!ended) {
+      child.kill()
+      await child.exited
+    }
+  }
+}, 120_000)

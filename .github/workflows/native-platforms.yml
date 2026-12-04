@@ -27,6 +27,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      running-update:
+        description: Exercise updates while a previous Windows executable is running
+        type: boolean
+        default: false
       filetime-repro:
         description: Run the fixed-count Windows filesystem timestamp diagnostic only
         type: boolean
@@ -52,13 +56,28 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-platforms-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && (inputs.filetime-repro && '-filetime-repro' || inputs.filetime-rounding && '-filetime-rounding' || '') || '' }}
+  group: native-platforms-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && (inputs.running-update && '-running-update' || inputs.filetime-repro && '-filetime-repro' || inputs.filetime-rounding && '-filetime-rounding' || '') || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  windows-running-update:
+    name: Windows running executable update
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.running-update
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: 'false'
+      - name: Exercise live previous release
+        run: bun test tests/tooling/update-cli.test.ts -t 'updates remain usable while an older release executable is running'
+
   windows-filetime-rounding:
     name: Windows FILETIME rounding control
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.filetime-rounding && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.filetime-rounding && !inputs.running-update && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-2022
     timeout-minutes: 10
     defaults:
@@ -87,7 +106,7 @@ jobs:
 
   windows-filetime-repro:
     name: Windows filesystem timestamp reproduction
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.filetime-repro && !inputs.filetime-rounding && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-2022
     timeout-minutes: 60
     defaults:
@@ -141,7 +160,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
