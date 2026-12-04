@@ -65,8 +65,16 @@ const linkerResponse = join(root, 'linker arguments.rsp')
 writeFileSync(driverResponse, splitArgs.slice(0, separator).map(quote).join('\n') + '\n')
 writeFileSync(linkerResponse, splitArgs.slice(separator + 1).map(quote).join('\n') + '\n')
 const split = invoke('splitResponse', [`@${driverResponse}`, '/link', `@${linkerResponse}`], splitOutput)
-if (split.status !== 0 || !existsSync(splitOutput)) throw new Error('Split response-file link failed')
-for (const output of [shortOutput, splitOutput, ...(packed.status === 0 ? [packedOutput] : [])]) {
+const forwardOutput = join(root, 'forward.exe')
+const forwardArgs = argumentsFor(forwardOutput, 6000)
+const forwardAt = forwardArgs.indexOf('/link')
+const forwardDriver = join(root, 'forward driver.rsp')
+const forwardLinker = join(root, 'forward linker.rsp')
+writeFileSync(forwardDriver, forwardArgs.slice(0, forwardAt).map(quote).join('\n') + '\n')
+writeFileSync(forwardLinker, forwardArgs.slice(forwardAt + 1).map(quote).join('\n') + '\n')
+const forward = invoke('forwardResponse', [`@${forwardDriver}`, `/clang:-Wl,@${forwardLinker}`], forwardOutput)
+if (forward.status !== 0 || !existsSync(forwardOutput)) throw new Error('Forwarded response-file link failed')
+for (const output of [shortOutput, forwardOutput, ...(split.status === 0 ? [splitOutput] : []), ...(packed.status === 0 ? [packedOutput] : [])]) {
   const result = spawnSync(output, [], { encoding: 'utf8', timeout: 10_000 })
   if (result.status !== 0) throw new Error(`Linked program failed: ${output}`)
 }
