@@ -1,9 +1,23 @@
 import { expect, test } from 'bun:test'
 import {
   parseFiletimeEvidence,
+  runFiletimeEvidence,
   setWindowsFiletime,
   windowsFiletimeEvidence,
 } from '../native/windows-filetime.ts'
+
+test('bounded evidence runner returns raw subprocess success and failure', () => {
+  const success = runFiletimeEvidence(
+    [process.execPath, '-e', "process.stdout.write('123'); process.stderr.write('marker')"],
+    process.env
+  )
+  expect(success.success).toBe(true)
+  expect(Buffer.from(success.stdout).toString()).toBe('123')
+  expect(Buffer.from(success.stderr).toString()).toBe('marker')
+  const failure = runFiletimeEvidence([process.execPath, '-e', 'process.exit(7)'], process.env)
+  expect(failure.success).toBe(false)
+  expect(failure.exitCode).toBe(7)
+})
 
 test('Windows FILETIME evidence accepts only bounded unsigned decimal ticks', () => {
   expect(parseFiletimeEvidence(' 116444736000000000\n')).toBe('116444736000000000')
@@ -37,6 +51,12 @@ test('failure evidence passes the path as data and never masks the original fail
   ).toBeNull()
   expect(
     windowsFiletimeEvidence(path, 'win32', () => ({ success: true, stdout: Buffer.alloc(65) }))
+  ).toBeNull()
+  expect(
+    windowsFiletimeEvidence(path, 'win32', () => ({
+      success: true,
+      stdout: Buffer.from('not ticks'),
+    }))
   ).toBeNull()
 })
 
@@ -77,7 +97,45 @@ test.skipIf(process.platform !== 'win32')(
       writeFileSync(path, 'fixture')
       const expectedMs = 1_700_000_000_000
       utimesSync(path, new Date(expectedMs), new Date(expectedMs))
-      const ticks = windowsFiletimeEvidence(path)
+      let subprocess:
+        | {
+            success: boolean
+            exitCode: number | null
+            signalCode: string | null
+            stdoutBytes: number
+            milestones: string[]
+          }
+        | { threw: true }
+        | undefined
+      const start = performance.now()
+      const ticks = windowsFiletimeEvidence(path, 'win32', (command, env) => {
+        try {
+          const result = runFiletimeEvidence(command, env)
+          subprocess = {
+            success: result.success,
+            exitCode: result.exitCode,
+            signalCode: result.signalCode === undefined ? null : String(result.signalCode),
+            stdoutBytes: result.stdout.length,
+            milestones: Buffer.from(result.stderr)
+              .toString()
+              .split(/\r?\n/)
+              .filter((line) =>
+                ['BN_FILETIME_STARTED', 'BN_FILETIME_TYPE_READY', 'BN_FILETIME_READ_DONE'].includes(
+                  line
+                )
+              ),
+          }
+          return result
+        } catch (error) {
+          subprocess = { threw: true }
+          throw error
+        }
+      })
+      if (ticks === null)
+        console.error('FILETIME subprocess evidence', {
+          subprocess,
+          elapsedMs: performance.now() - start,
+        })
       expect(ticks).not.toBeNull()
       const actualMs = (BigInt(ticks!) - 116_444_736_000_000_000n) / 10_000n
       expect(actualMs).toBe(BigInt(expectedMs))
