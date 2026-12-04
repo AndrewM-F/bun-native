@@ -13,6 +13,10 @@ on:
         description: Compare Windows 2022 and 2025 hosted images (diagnostic)
         type: boolean
         default: false
+      windows-rust-lld:
+        description: Use Rust's LLD for Windows host builds (diagnostic)
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
     # `ready_for_review` only: pushes to a ready PR do not start six cold builds.
@@ -107,6 +111,14 @@ jobs:
       - name: Build the release native host from a clean target directory
         run: |
           if ($IsWindows) {
+            $expectedLinker = 'link.exe'
+            if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-rust-lld }}' -eq 'true') {
+              $lld = Join-Path (rustc --print sysroot) 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $lld -PathType Leaf)) { throw 'Rust LLD is unavailable' }
+              $separator = [string][char]31
+              $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$lld${separator}-C${separator}linker-flavor=lld-link"
+              $expectedLinker = 'rust-lld.exe'
+            }
             # Rust logs the command it actually executes. Keep the raw trace
             # private because it also includes environment and command paths.
             $trace = Join-Path $env:RUNNER_TEMP 'private-rustc-linker.log'
@@ -118,7 +130,7 @@ jobs:
               Get-Content $trace | Where-Object { $_ -notmatch 'rustc_codegen_ssa::back::link' } | Select-Object -Last 100
               throw "Native host build failed: $buildExit"
             }
-            $linker = python scripts/quality/windows-host-linker.py $trace
+            $linker = python scripts/quality/windows-host-linker.py $trace $expectedLinker
             if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $linker -PathType Leaf)) { throw 'Actual host linker could not be verified' }
             "BN_HOST_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             Remove-Item $trace

@@ -10,7 +10,9 @@ QUOTED = re.compile(r'"(?:\\.|[^"\\])*"')
 HOST = re.compile(r"bun[-_]native[-_]host(?:-[0-9a-f]+)?\.exe", re.IGNORECASE)
 
 
-def host_linker(trace: str) -> str:
+def host_linker(trace: str, expected: str = "link.exe") -> str:
+    if expected not in ("link.exe", "rust-lld.exe"):
+        raise ValueError("Unexpected linker identity")
     matches = []
     for line in trace.splitlines():
         if "rustc_codegen_ssa::back::link" not in line or not HOST.search(line):
@@ -26,7 +28,7 @@ def host_linker(trace: str) -> str:
                 value = json.loads(token.group())
             except json.JSONDecodeError:
                 break
-            if ntpath.basename(value).lower() == "link.exe" and ntpath.isabs(value):
+            if ntpath.basename(value).lower() == expected and ntpath.isabs(value):
                 matches.append(value)
             break
     if len(matches) != 1:
@@ -35,6 +37,9 @@ def host_linker(trace: str) -> str:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: windows-host-linker.py PRIVATE_RUSTC_TRACE")
-    print(host_linker(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit(
+            "usage: windows-host-linker.py PRIVATE_RUSTC_TRACE [link.exe|rust-lld.exe]"
+        )
+    expected = sys.argv[2] if len(sys.argv) == 3 else "link.exe"
+    print(host_linker(Path(sys.argv[1]).read_text(encoding="utf-8-sig"), expected))

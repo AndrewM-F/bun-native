@@ -47,6 +47,15 @@ class LinkerTraceTests(unittest.TestCase):
             with self.subTest(trace=trace), self.assertRaises(ValueError):
                 MODULE.host_linker(trace)
 
+    def test_lld_is_accepted_only_when_explicitly_selected(self):
+        linker = r"C:\Rust\lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe"
+        trace = line(linker, "bun_native_host-a1.exe")
+        self.assertEqual(MODULE.host_linker(trace, "rust-lld.exe"), linker)
+        with self.assertRaises(ValueError):
+            MODULE.host_linker(trace)
+        with self.assertRaises(ValueError):
+            MODULE.host_linker(trace, "wrapper.exe")
+
 
 if __name__ == "__main__":
     unittest.main()
