@@ -29,12 +29,13 @@ function ok(...args: string[]) {
  * A build output whose application is a real executable: a copy of the running Bun, so
  * the same test runs on every platform. `label.txt` tells releases apart.
  */
-async function executableBuild(label: string): Promise<string> {
+async function executableBuild(label: string, resource = false): Promise<string> {
   const directory = await temporary()
   const application = join(directory, `application${suffix}`)
   await copyFile(process.execPath, application)
   await writeFile(join(directory, `bun-native-host${suffix}`), `host ${label}\n`)
   await writeFile(join(directory, 'label.txt'), label)
+  if (resource) await writeFile(join(directory, '000-resource.txt'), 'live resource')
   const manifest = {
     schemaVersion: 1,
     target: { os: process.platform, architecture: process.arch },
@@ -553,7 +554,7 @@ test('updates remain usable while an older release executable is running', async
   const ready = join(work, 'running')
   const stop = join(work, 'stop')
   const installVersion = async (sequence: number) => {
-    const payload = await executableBuild(`live-${sequence}`)
+    const payload = await executableBuild(`live-${sequence}`, sequence === 1)
     const manifest = join(work, `live-${sequence}.json`)
     ok(
       'manifest',
