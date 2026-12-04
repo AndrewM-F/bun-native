@@ -1,6 +1,15 @@
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { copyFile, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import toolchain from '../../toolchain.json'
 import { fileDigest } from '../../scripts/native/artifact.ts'
@@ -596,6 +605,17 @@ test('updates remain usable while an older release executable is running', async
       name.startsWith('1.0.1-')
     )!
     const beforeFiles = (await readdir(join(root, 'versions', firstDirectory))).sort()
+    if (windows) {
+      const executable = join(root, 'versions', firstDirectory, 'application.exe')
+      const parked = `${executable}.probe`
+      try {
+        await rename(executable, parked)
+        await rename(parked, executable)
+        console.log(JSON.stringify({ renameLiveExecutable: 'succeeded' }))
+      } catch (error) {
+        console.log(JSON.stringify({ renameLiveExecutable: String(error) }))
+      }
+    }
     if (windows) {
       const probe = Bun.spawnSync(
         [
