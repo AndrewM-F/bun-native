@@ -1,6 +1,7 @@
 """The opt-in open-stall sampler must target only the fixture's own host."""
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,7 +85,12 @@ class OpenSampleTests(unittest.TestCase):
     def test_refuses_a_different_owned_host(self):
         metadata, output, run = self.exercise(13)
         self.assertEqual(
-            metadata, {"status": "unavailable", "errorType": "RuntimeError"}
+            metadata,
+            {
+                "status": "unavailable",
+                "phase": "find_owned_host",
+                "errorType": "RuntimeError",
+            },
         )
         self.assertIsNone(output)
         run.assert_not_called()
@@ -98,10 +104,54 @@ class OpenSampleTests(unittest.TestCase):
     def test_refuses_reused_host_identity(self):
         metadata, output, run = self.exercise(12, changed_start=True)
         self.assertEqual(
-            metadata, {"status": "unavailable", "errorType": "RuntimeError"}
+            metadata,
+            {
+                "status": "unavailable",
+                "phase": "recheck_owned_host",
+                "errorType": "RuntimeError",
+            },
         )
         self.assertIsNone(output)
         run.assert_not_called()
+
+    def test_reports_which_subprocess_timed_out(self):
+        enter = {
+            "source": "native",
+            "phase": "open_window_enter",
+            "pid": 12,
+            "request_id": 2,
+        }
+        row = {"pid": 12, "started": "start", "executable": "/host"}
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(wait=lambda _: False)
+        for phase in ("find_owned_host", "recheck_owned_host", "sample"):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as directory:
+                timeout = subprocess.TimeoutExpired("test", 1)
+                rows = {
+                    "find_owned_host": [timeout],
+                    "recheck_owned_host": [row, timeout],
+                    "sample": [row, row],
+                }[phase]
+                with (
+                    patch.object(
+                        sample.diagnostics.DRIVER, "read_events", return_value=[enter]
+                    ),
+                    patch.object(sample.time, "monotonic", side_effect=[0.0, 3.0]),
+                    patch.object(sample.fault, "host_row", side_effect=rows),
+                    patch.object(sample.subprocess, "run", side_effect=timeout),
+                ):
+                    sample.watch(app, Path("/host"), directory, "nonce", stop)
+                metadata = json.loads(
+                    (Path(directory) / "open-stall-sample.json").read_text()
+                )
+                self.assertEqual(
+                    metadata,
+                    {
+                        "status": "unavailable",
+                        "phase": phase,
+                        "errorType": "TimeoutExpired",
+                    },
+                )
 
     def test_shutdown_stops_watcher_without_sampling(self):
         app = SimpleNamespace(pid=11, poll=lambda: None)

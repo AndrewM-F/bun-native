@@ -31,20 +31,25 @@ def watch(app, host, output, nonce, stop):
     output = Path(output)
     event_log = output / "native.jsonl"
     observed, pending, since = {}, None, 0.0
+    phase = "read_events"
     try:
         while not stop.wait(0.1) and app.poll() is None:
+            phase = "read_events"
             current = pending_open(diagnostics.DRIVER.read_events(event_log, nonce, 0))
             if current != pending:
                 pending, since = current, time.monotonic()
             if pending is None or time.monotonic() - since < 2.5:
                 continue
+            phase = "find_owned_host"
             row = fault.host_row(app, host, observed)
             if row["pid"] != pending[0]:
                 raise RuntimeError("Pending request did not belong to the owned host")
             # Check ownership and process start time again immediately before sampling.
+            phase = "recheck_owned_host"
             latest = fault.host_row(app, host, observed)
             if any(latest[key] != row[key] for key in ("pid", "started", "executable")):
                 raise RuntimeError("Owned host identity changed before sampling")
+            phase = "sample"
             result = subprocess.run(
                 ["/usr/bin/sample", str(row["pid"]), "1"],
                 capture_output=True,
@@ -65,6 +70,12 @@ def watch(app, host, output, nonce, stop):
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
         # The sampler is diagnostic only; retain a bounded type, never suppress smoke failure.
         (output / "open-stall-sample.json").write_text(
-            json.dumps({"status": "unavailable", "errorType": type(error).__name__})
+            json.dumps(
+                {
+                    "status": "unavailable",
+                    "phase": phase,
+                    "errorType": type(error).__name__,
+                }
+            )
             + "\n"
         )
