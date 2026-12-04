@@ -557,86 +557,116 @@ test('a report survives a busy installation lock while running and after exit', 
   expect(await pending(exited)).toEqual({ pending: false, reported: false })
 }, 120_000)
 
-test('updates remain usable while an older release executable is running', async () => {
-  const work = await temporary()
-  const root = join(work, 'install')
-  const ready = join(work, 'running')
-  const stop = join(work, 'stop')
-  const installVersion = async (sequence: number) => {
-    const payload = await executableBuild(`live-${sequence}`, sequence === 1)
-    const manifest = join(work, `live-${sequence}.json`)
-    ok(
-      'manifest',
-      payload,
-      '--product',
-      'dev.bun-native.live',
-      '--version',
-      `1.0.${sequence}`,
-      '--sequence',
-      String(sequence),
-      '--unsigned-experimental',
-      '--out',
-      manifest
-    )
-    return cli('install', manifest, '--root', root, '--payload', payload, '--unsigned-experimental')
-  }
-  expect(await installVersion(1)).toMatchObject({ code: 0, err: '' })
-  const child = Bun.spawn(
-    [
-      process.execPath,
-      join(repository, 'scripts/release-update.ts'),
-      'launch',
-      '--root',
-      root,
-      '--',
-      '-e',
-      `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
+test.each(['verified', 'script'] as const)(
+  'updates remain usable while an older release executable is running (%s)',
+  async (mode) => {
+    const work = await temporary()
+    const root = join(work, 'install')
+    const ready = join(work, 'running')
+    const stop = join(work, 'stop')
+    const installVersion = async (sequence: number) => {
+      const payload = await executableBuild(`live-${sequence}`, sequence === 1)
+      const manifest = join(work, `live-${sequence}.json`)
+      ok(
+        'manifest',
+        payload,
+        '--product',
+        'dev.bun-native.live',
+        '--version',
+        `1.0.${sequence}`,
+        '--sequence',
+        String(sequence),
+        '--unsigned-experimental',
+        '--out',
+        manifest
+      )
+      return cli(
+        'install',
+        manifest,
+        '--root',
+        root,
+        '--payload',
+        payload,
+        '--unsigned-experimental'
+      )
+    }
+    expect(await installVersion(1)).toMatchObject({ code: 0, err: '' })
+    const prefix =
+      mode === 'verified'
+        ? [
+            process.execPath,
+            join(repository, 'scripts/release-update.ts'),
+            'launch',
+            '--root',
+            root,
+            '--',
+          ]
+        : [
+            JSON.parse(
+              ok(
+                'integrate',
+                '--root',
+                root,
+                '--name',
+                'Live App',
+                '--applications',
+                join(work, 'menu')
+              )
+            ).created[0] as string,
+          ]
+    const child = Bun.spawn(
+      [
+        ...prefix,
+        '-e',
+        `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
       const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`,
-    ],
-    { stdout: 'pipe', stderr: 'pipe' }
-  )
-  try {
-    const deadline = Date.now() + 30_000
-    while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
-      await Bun.sleep(10)
-    expect(existsSync(ready)).toBe(true)
-    expect(await installVersion(2)).toMatchObject({ code: 0, err: '' })
-    const firstDirectory = (await readdir(join(root, 'versions'))).find((name) =>
-      name.startsWith('1.0.1-')
-    )!
-    const beforeFiles = (await readdir(join(root, 'versions', firstDirectory))).sort()
-    const third = await installVersion(3)
-    const afterFiles = existsSync(join(root, 'versions', firstDirectory))
-      ? (await readdir(join(root, 'versions', firstDirectory))).sort()
-      : []
-    const observed = JSON.parse(await readFile(join(root, 'state.json'), 'utf8')) as {
-      current: { version: string }
-      previous: { version: string }
-    }
-    const versions = await readdir(join(root, 'versions'))
-    const launchAfterUpdate = cli('launch', '--root', root, '--', ...report, '0')
-    expect(third).toMatchObject({ code: 0, err: '' })
-    expect(afterFiles).toEqual(beforeFiles)
-    expect(observed.current.version).toBe('1.0.3')
-    expect(observed.previous.version).toBe('1.0.2')
-    expect(versions).toContain(firstDirectory)
-    expect(cli('uninstall', '--root', root).err).toContain(
-      'running or has an unresolved launch lease'
+      ],
+      { stdout: 'pipe', stderr: 'pipe' }
     )
-    expect(launchAfterUpdate).toMatchObject({ code: 0, err: '' })
-    expect(JSON.parse(launchAfterUpdate.out).label).toBe('live-3')
-    expect(child.exitCode).toBeNull()
-  } finally {
-    await writeFile(stop, '')
-    const ended = await Promise.race([
-      child.exited.then(() => true),
-      Bun.sleep(5_000).then(() => false),
-    ])
-    if (!ended) {
-      child.kill()
-      await child.exited
+    try {
+      const deadline = Date.now() + 30_000
+      while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+        await Bun.sleep(10)
+      expect(existsSync(ready)).toBe(true)
+      expect(await installVersion(2)).toMatchObject({ code: 0, err: '' })
+      const firstDirectory = (await readdir(join(root, 'versions'))).find((name) =>
+        name.startsWith('1.0.1-')
+      )!
+      const beforeFiles = (await readdir(join(root, 'versions', firstDirectory))).sort()
+      const third = await installVersion(3)
+      const afterFiles = existsSync(join(root, 'versions', firstDirectory))
+        ? (await readdir(join(root, 'versions', firstDirectory))).sort()
+        : []
+      const observed = JSON.parse(await readFile(join(root, 'state.json'), 'utf8')) as {
+        current: { version: string }
+        previous: { version: string }
+      }
+      const versions = await readdir(join(root, 'versions'))
+      const launchAfterUpdate = cli('launch', '--root', root, '--', ...report, '0')
+      expect(third).toMatchObject({ code: 0, err: '' })
+      expect(afterFiles).toEqual(beforeFiles)
+      expect(observed.current.version).toBe('1.0.3')
+      expect(observed.previous.version).toBe('1.0.2')
+      expect(versions).toContain(firstDirectory)
+      expect(cli('uninstall', '--root', root).err).toContain(
+        'running or has an unresolved launch lease'
+      )
+      expect(launchAfterUpdate).toMatchObject({ code: 0, err: '' })
+      expect(JSON.parse(launchAfterUpdate.out).label).toBe('live-3')
+      expect(child.exitCode).toBeNull()
+    } finally {
+      await writeFile(stop, '')
+      const ended = await Promise.race([
+        child.exited.then(() => true),
+        Bun.sleep(5_000).then(() => false),
+      ])
+      if (!ended) {
+        child.kill()
+        await child.exited
+      }
     }
-  }
-  const recovered = JSON.parse(ok('recover', '--root', root)) as { removed: string[] }
-  expect(recovered.removed.some((path) => path.startsWith('versions/1.0.1-'))).toBe(true)
-}, 120_000)
+    const recovered = JSON.parse(ok('recover', '--root', root)) as { removed: string[] }
+    expect(recovered.removed.some((path) => path.startsWith('versions/1.0.1-'))).toBe(true)
+  },
+  120_000
+)
