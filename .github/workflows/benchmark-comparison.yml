@@ -3681,6 +3681,20 @@ jobs:
           $revision = & $binary[0].FullName -e 'process.stdout.write(Bun.revision)'
           if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Trace runtime revision mismatch' }
           "SOURCE_RUNTIME=$($binary[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $baselineRun = gh run view 47292513975 --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $baselineRun.status -ne 'completed' -or $baselineRun.conclusion -ne 'success' -or $baselineRun.headSha -ne 'b5b206e3db4bb91e3f0e2e66b4117ae25394db4a' -or $baselineRun.event -ne 'workflow_dispatch' -or $baselineRun.workflowName -ne 'Benchmark comparison') { throw 'Unexpected uninstrumented source-build identity' }
+          gh run download 47292513975 --repo $env:GITHUB_REPOSITORY --name windows-canary-source-baseline-runtime --dir (Join-Path $root 'source-baseline')
+          if ($LASTEXITCODE -ne 0) { throw 'Uninstrumented runtime download failed' }
+          $baseline = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter bun.exe -File -Recurse)
+          $baseHash = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter canary-runtime-hash.json -File -Recurse)
+          $baseAdjust = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter canary-build-adjustments.json -File -Recurse)
+          $unexpectedTrace = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter canary-trace-adjustments.json -File -Recurse)
+          if ($baseline.Count -ne 1 -or $baseHash.Count -ne 1 -or $baseAdjust.Count -ne 1 -or $unexpectedTrace.Count -ne 0) { throw 'Unexpected source baseline artifact' }
+          $baseExpected = Get-Content -Raw $baseHash[0].FullName | ConvertFrom-Json -AsHashtable
+          if ((Get-FileHash -Algorithm SHA256 $baseline[0].FullName).Hash -ne $baseExpected.Hash) { throw 'Uninstrumented runtime hash mismatch' }
+          $revision = & $baseline[0].FullName -e 'process.stdout.write(Bun.revision)'
+          if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Uninstrumented runtime revision mismatch' }
+          "BASELINE_SOURCE_RUNTIME=$($baseline[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build native host and phase-marked fixture controls
         run: |
           $root = $env:CANARY_TRACE_ROOT
@@ -3742,8 +3756,10 @@ jobs:
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
           foreach ($variant in @('original', 'omit-first')) {
-            python $driver $hostBinary (Join-Path $root "$variant/application.js") $runtime $env:SOURCE_RUNTIME (Join-Path $root "$variant-pairs") --react-canary-trace
-            if ($LASTEXITCODE -ne 0) { throw "$variant trace comparison was invalid" }
+            python $driver $hostBinary (Join-Path $root "$variant/application.js") $runtime $env:BASELINE_SOURCE_RUNTIME (Join-Path $root "$variant-distributed-vs-source") --react-first-observation
+            if ($LASTEXITCODE -ne 0) { throw "$variant distributed versus source comparison was invalid" }
+            python $driver $hostBinary (Join-Path $root "$variant/application.js") $env:BASELINE_SOURCE_RUNTIME $env:SOURCE_RUNTIME (Join-Path $root "$variant-source-vs-trace") --react-canary-trace
+            if ($LASTEXITCODE -ne 0) { throw "$variant source versus trace comparison was invalid" }
           }
       - name: Retain native outcomes and bounded traces
         if: ${{ always() }}
