@@ -5,9 +5,17 @@ describe('Electrobun visible input control', () => {
   test('requires one observed click and the correct nonce', () => {
     const control = inputControl('nonce', false)
     expect(control.finish('nonce')).toBeUndefined()
+    expect(control.status('wrong')).toBeUndefined()
+    expect(control.status('nonce')).toEqual({
+      ready: false,
+      clicks: 0,
+      label: 'Initial',
+      finished: false,
+    })
     expect(control.click('nonce', 'Clicked')).toBe(false)
     expect(control.ready('wrong', 'Initial')).toBe(false)
     expect(control.ready('nonce', 'Initial')).toBe(true)
+    expect(control.ready('nonce', 'Initial')).toBe(false)
     expect(control.click('wrong', 'Clicked')).toBe(false)
     expect(control.click('nonce', 'wrong')).toBe(false)
     expect(control.click('nonce', 'Clicked')).toBe(true)
