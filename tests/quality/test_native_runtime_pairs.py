@@ -78,6 +78,20 @@ class NativeRuntimePairsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 PAIRS.monitored_samples(invalid)
 
+    def test_monitored_memory_requires_positive_consistent_unique_peaks(self):
+        self.assertEqual(
+            PAIRS.monitored_peaks('{"peakTreeBytes":100,"peakApplicationBytes":70}'),
+            {"peakTreeBytes": 100, "peakApplicationBytes": 70},
+        )
+        for invalid in (
+            "{}",
+            '{"peakTreeBytes":0,"peakApplicationBytes":1}',
+            '{"peakTreeBytes":1,"peakApplicationBytes":2}',
+            '{"peakTreeBytes":2,"peakTreeBytes":2,"peakApplicationBytes":1}',
+        ):
+            with self.assertRaises(ValueError):
+                PAIRS.monitored_peaks(invalid)
+
     def test_non_react_adapters_require_jit_present_aot(self):
         self.assertEqual(
             PAIRS.adapter_settings(["--aot-jit-present", "--adapter=core"]),

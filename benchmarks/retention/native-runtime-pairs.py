@@ -37,6 +37,18 @@ def monitored_samples(log):
     return int(records[0])
 
 
+def monitored_peaks(log):
+    values = {}
+    for key in ("peakTreeBytes", "peakApplicationBytes"):
+        matches = re.findall(rf'"{key}"\s*:\s*(\d+)', log)
+        if len(matches) != 1 or int(matches[0]) <= 0:
+            raise ValueError("Missing unique process memory evidence")
+        values[key] = int(matches[0])
+    if values["peakApplicationBytes"] > values["peakTreeBytes"]:
+        raise ValueError("Application memory exceeds process tree peak")
+    return values
+
+
 def paint_identity(report, nonce):
     identities = []
     for key in ("initialNativePaint", "finalNativePaint"):
@@ -270,8 +282,16 @@ def main():
     control_module = os.environ.get("BN_CONTROL_MODULE")
     control_kind = os.environ.get("BN_CONTROL_KIND")
     monitor = os.environ.get("BN_MONITOR_CONTROLLER")
+    canary_sample = os.environ.get("BN_CANARY_BOTH_SAMPLED") == "1"
+    if canary_sample and (
+        not monitor or not os.environ.get("BN_CANDIDATE_BUN_REVISION")
+    ):
+        raise ValueError(
+            "Sampled canary comparisons require a bound candidate revision"
+        )
     if monitor and (
-        adapter != "solid" or (baseline != candidate and not control_module)
+        adapter != "solid"
+        or (baseline != candidate and not control_module and not canary_sample)
     ):
         raise ValueError("Monitor comparison requires matching Solid sources")
     if monitor:
@@ -328,7 +348,9 @@ def main():
                 "candidateModuleSha256": sha(Path(control_module).resolve(strict=True))
                 if control_module
                 else sha(module),
-                "comparisonKind": f"source-matched Solid {control_kind} control; both sampled"
+                "comparisonKind": "source-matched runtime control; both sampled"
+                if canary_sample
+                else f"source-matched Solid {control_kind} control; both sampled"
                 if monitor and control_module
                 else "same-executable Windows process sampler control"
                 if monitor
@@ -378,7 +400,7 @@ def main():
         ]
         if calibration:
             command.append("--calibration")
-        monitored = monitor and (name == "candidate" or control_module)
+        monitored = monitor and (name == "candidate" or control_module or canary_sample)
         if monitored:
             command = ["bun", monitor, *command]
         env = dict(os.environ)
@@ -417,9 +439,10 @@ def main():
                 )
             data = json.loads(report.read_text())
             if monitored:
-                record["monitoredSamples"] = monitored_samples(
-                    (dest / "output.log").read_text(errors="replace")
-                )
+                monitor_log = (dest / "output.log").read_text(errors="replace")
+                record["monitoredSamples"] = monitored_samples(monitor_log)
+                if canary_sample:
+                    record["memory"] = monitored_peaks(monitor_log)
             retention = data.get("retentionObservation")
             cleanup = data.get("cleanup") or {}
             if calibration:

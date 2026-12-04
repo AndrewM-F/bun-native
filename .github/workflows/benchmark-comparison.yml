@@ -1888,7 +1888,7 @@ jobs:
           if ($env:SOLID_CYCLE_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $otherControl)) { throw 'Cycle control requires the distributed runtime and excludes other source controls' }
           $sourceControl = $otherControl -or $env:SOLID_CYCLE_CONTROL -eq 'true'
           if ($env:TRACE_ADAPTER -eq 'core' -and $env:SOLID_CANARY_RUNTIME -ne 'true') { throw 'Core comparison requires the distributed canary control' }
-          if ($env:SOLID_CANARY_RUNTIME -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $sourceControl -or $env:SOLID_MONITOR_CONTROL -eq 'true' -or $env:SOLID_DEVELOPMENT_CONTROL -eq 'true')) { throw 'Canary comparison requires unchanged distributed AOT fixtures and excludes other controls' }
+          if ($env:SOLID_CANARY_RUNTIME -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $sourceControl -or $env:SOLID_DEVELOPMENT_CONTROL -eq 'true' -or ($env:SOLID_MONITOR_CONTROL -eq 'true' -and $env:TRACE_ADAPTER -ne 'solid'))) { throw 'Canary comparison requires unchanged distributed AOT fixtures and excludes other source controls' }
           if ($env:SOLID_DEVELOPMENT_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or -not $sourceControl)) { throw 'Development control requires the distributed runtime and one source control' }
           if ($env:SOLID_MONITOR_CONTROL -eq 'true' -and $env:SOLID_DISTRIBUTED_RUNTIME -ne 'true') { throw 'Monitor control requires the distributed runtime' }
           if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true' -and (($env:TRACE_ADAPTER -ne 'solid' -and $env:SOLID_CANARY_RUNTIME -ne 'true') -or $env:TRACE_FAST_EDGES -ne 'true' -or (-not $sourceControl -and $env:SOLID_MONITOR_CONTROL -ne 'true' -and $env:SOLID_CANARY_RUNTIME -ne 'true'))) { throw 'Distributed control requires a valid adapter and one source, monitor, or canary control' }
@@ -2096,8 +2096,9 @@ jobs:
           $candidate = Join-Path $root 'native-candidate-aot.exe'
           $sourceControl = @($env:SOLID_PARENT_CONTROL, $env:SOLID_ERROR_CONTROL, $env:SOLID_FIXTURE_CONTROL, $env:SOLID_COMBINED_CONTROL, $env:SOLID_CYCLE_CONTROL) -contains 'true'
           if ($env:SOLID_MONITOR_CONTROL -eq 'true') {
-            if (-not $sourceControl) { $candidate = $baseline }
+            if (-not $sourceControl -and $env:SOLID_CANARY_RUNTIME -ne 'true') { $candidate = $baseline }
             $env:BN_MONITOR_CONTROLLER = Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/monitored-launch.ts'
+            if ($env:SOLID_CANARY_RUNTIME -eq 'true') { $env:BN_CANARY_BOTH_SAMPLED = '1' }
           }
           Copy-Item -LiteralPath $candidate -Destination (Join-Path $root 'native-candidate-aot.bin')
           if ($env:SOLID_DEVELOPMENT_CONTROL -eq 'true') { $baseline = $distributed; $candidate = $distributed }
