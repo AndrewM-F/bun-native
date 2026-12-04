@@ -38,6 +38,10 @@ describe('standalone package source contracts (inert fixtures; no install, app b
       '@babel/helper-module-imports@7.29.7'
     )
     expect(Object.keys(subset.packages)).not.toContain('code-foundry')
+    const reactTypes = dependencyClosure(lock, { '@types/react': '19.3.3' })
+    expect(reactTypes.packages['@types/react']).toEqual(lock.packages['@types/react'])
+    const cliLint = dependencyClosure(lock, { oxlint: '1.95.0' })
+    expect(cliLint.packages.oxlint).toEqual(lock.packages.oxlint)
     expect(subset.packages['debug']![2]['optionalPeers']).toEqual(['supports-color'])
     expect(subset.packages['supports-color']).toBeUndefined()
     const seeded = seedConsumerLock(subset, {
@@ -239,7 +243,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
           expect(pkg.devDependencies['@types/bun']).toBe('1.4.4')
           if (framework === 'react')
             expect(pkg.devDependencies).toMatchObject({
-              '@types/react': '19.3.0',
+              '@types/react': '19.3.3',
               '@types/react-reconciler': '0.34.1',
             })
           expect(fixtureJSON(pkg)).not.toContain('workspace:')
