@@ -3757,7 +3757,7 @@ jobs:
           retention-days: 30
 
   canary-origin-trace-build:
-    name: Build current canary with bounded Windows collector trace
+    name: ${{ inputs.retention-diagnostic == 'canary-origin-trace-build' && 'Build current canary with bounded Windows collector trace' || 'Build matching uninstrumented current canary' }}
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-origin-trace-build", "canary-source-baseline-build"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 240
