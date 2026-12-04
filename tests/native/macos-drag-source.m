@@ -400,10 +400,17 @@ static NSDictionary *command(NSString *line) {
             post_mouse(kCGEventLeftMouseDragged, CGPointMake(start.x + 4 * step, start.y));
             pause_ms(20);
         }
+        // Optional diagnostic: ensure AppKit observed the source-side move
+        // before the pointer crosses to the target. The direct control does
+        // not add any motion or wait here.
+        NSInteger sourceReposts = -1;
+        const char *trackSource = getenv("BUN_NATIVE_DRAG_TRACK_SOURCE");
+        if (trackSource && trackSource[0] == '1' && trackSource[1] == '\0')
+            sourceReposts = drag_to(CGPointMake(start.x + 12, start.y));
         NSInteger reposts = drag_to(point);
         return @{@"entered": @YES, @"legacyFilenames": @(legacyFilenames),
             @"screenPoint": @[@(point.x), @(point.y)], @"sessionMoves": @(session_moves(NULL)),
-            @"reposts": @(reposts)};
+            @"sourceReposts": @(sourceReposts), @"reposts": @(reposts)};
     }
     if ([verb isEqualToString:@"move"]) {
         CGPoint point = target_point(rest);
