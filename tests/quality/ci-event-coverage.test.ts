@@ -70,13 +70,17 @@ for (const path of readyOnlyWorkflows) {
   })
 }
 
-test('Electrobun preflight runs only for its explicit dispatch input', () => {
+test('Electrobun trials run only for explicit dispatch inputs', () => {
   const source = readFileSync(join(root, '.github/workflows/benchmark-comparison.yml'), 'utf8')
   const jobs = (Bun.YAML.parse(source) as { jobs: Record<string, { if?: string }> }).jobs
   const condition = jobs['electrobun-preflight']?.if ?? ''
   expect(condition).toContain("github.event_name == 'workflow_dispatch'")
   expect(condition).toContain("inputs['electrobun-preflight']")
+  expect(condition).toContain("inputs['electrobun-pairs']")
   expect(condition).toContain('github.event.pull_request.draft == false')
+  for (const name of ['linux', 'macos', 'windows']) {
+    expect(jobs[name]?.if).toContain("inputs['electrobun-pairs']")
+  }
 })
 
 test('draft guards apply to every implementation job, not merely the workflow', () => {

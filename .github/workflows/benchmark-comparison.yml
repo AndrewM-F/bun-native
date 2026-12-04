@@ -29,6 +29,10 @@ on:
         description: Exercise the owned Electrobun calibration window only
         type: boolean
         default: false
+      electrobun-pairs:
+        description: Run alternating fresh-process visible-input pairs after calibration
+        type: boolean
+        default: false
   schedule:
     - cron: '47 6 * * 3'
   pull_request:
@@ -57,7 +61,7 @@ concurrency:
 jobs:
   electrobun-preflight:
     name: Inspect the owned Electrobun calibration window
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight'] && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && (inputs['electrobun-preflight'] || inputs['electrobun-pairs']) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -155,6 +159,26 @@ jobs:
                 --platform "$RUNNER_TEMP/native-platform" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode"
             fi
           done
+      - name: Run alternating visible-input pairs
+        if: inputs['electrobun-pairs']
+        shell: bash
+        run: |
+          set -euo pipefail
+          sysctl -n machdep.cpu.brand_string > "$RUNNER_TEMP/electrobun-evidence/cpu.txt"
+          system_profiler SPDisplaysDataType SPPowerDataType > "$RUNNER_TEMP/electrobun-evidence/hardware.txt"
+          uptime > "$RUNNER_TEMP/electrobun-evidence/load-before.txt"
+          bundle_bun=$(cat "$RUNNER_TEMP/electrobun-evidence/bun-files.txt")
+          bun benchmarks/comparison/visible-pairs.ts --pairs 12 \
+            --app "$RUNNER_TEMP/electrobun-evidence/native-aot" \
+            --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
+            --launcher "$(dirname "$bundle_bun")/launcher" \
+            --helper "$RUNNER_TEMP/electrobun-inventory" \
+            --platform "$RUNNER_TEMP/native-platform" \
+            --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
+            --native-reference "$RUNNER_TEMP/electrobun-evidence/native-calibration/reference.png" \
+            --electrobun-reference "$RUNNER_TEMP/electrobun-evidence/run/window.png" \
+            --output "$RUNNER_TEMP/electrobun-evidence/pairs"
+          uptime > "$RUNNER_TEMP/electrobun-evidence/load-after.txt"
       - name: Retain preflight results and failures
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -169,7 +193,7 @@ jobs:
           retention-days: 14
   linux:
     name: Linux core/Solid/React development and AOT comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && (inputs['electrobun-preflight'] || inputs['electrobun-pairs'])) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -344,7 +368,7 @@ jobs:
   # The hosted VM's paravirtual Metal device is not a physical GPU.
   macos:
     name: macOS core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && (inputs['electrobun-preflight'] || inputs['electrobun-pairs'])) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
@@ -427,7 +451,7 @@ jobs:
   # benchmarks/comparison/windows-processes.ts. The VM has no physical GPU.
   windows:
     name: Windows core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && (inputs['electrobun-preflight'] || inputs['electrobun-pairs'])) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-2022
     timeout-minutes: 75
     defaults:
