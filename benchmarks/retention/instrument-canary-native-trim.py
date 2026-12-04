@@ -14,6 +14,35 @@ def patch_exact(original, expected, marker, replacement):
     return original.replace(marker, replacement, 1)
 
 
+def modify_spawn(original):
+    marker = b"      const linked = spawnSync(compiler, [...request.first, ...rewritten, ...request.last], {"
+    replacement = rb"""      const linkArgs = [...request.first, ...rewritten, ...request.last];
+      let spawnArgs = linkArgs;
+      if (process.platform === "win32" && isCoff) {
+        const boundary = linkArgs.indexOf("/link");
+        if (boundary < 0 || boundary !== linkArgs.lastIndexOf("/link"))
+          throw new BuildError("expected one Windows linker boundary");
+        const quote = (arg: string) => {
+          if (/[\r\n\0]/.test(arg)) throw new BuildError("invalid response-file argument");
+          return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1') + '"';
+        };
+        const driverResponse = join(work, `${request.name}.driver-arguments.rsp`);
+        const linkerResponse = join(work, `${request.name}.linker-arguments.rsp`);
+        if (linkerResponse.includes(",")) throw new BuildError("response path contains a comma");
+        writeFileSync(driverResponse, linkArgs.slice(0, boundary).map(quote).join("\n") + "\n");
+        writeFileSync(linkerResponse, linkArgs.slice(boundary + 1).map(quote).join("\n") + "\n");
+        spawnArgs = [`@${driverResponse}`, `/clang:-Wl,@${linkerResponse}`];
+        if (process.env.RUNNER_TEMP) writeFileSync(join(process.env.RUNNER_TEMP, `canary-trim-${request.name}-invocation.json`), JSON.stringify({ count: linkArgs.length, characters: linkArgs.reduce((n, arg) => n + arg.length, 0), driverCount: boundary, linkerCount: linkArgs.length - boundary - 1 }));
+      }
+      const linked = spawnSync(compiler, spawnArgs, {"""
+    return patch_exact(
+        original,
+        "1ede9c93d05ffae3e35fa465161205d6239de963486780a0f2f41188cf966f09",
+        marker,
+        replacement,
+    )
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: instrument-canary-native-trim.py BUN_SOURCE MANIFEST")
@@ -33,6 +62,7 @@ def main():
         "config": root / "scripts/build/config.ts",
         "linker": root / "scripts/build/trim/linker-coff.ts",
         "objects": root / "scripts/build/trim/coff-objects.ts",
+        "spawn": root / "scripts/build/trim/link.ts",
     }
     original = {name: path.read_bytes() for name, path in paths.items()}
     config = patch_exact(
@@ -53,7 +83,12 @@ def main():
     prior = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(prior)
     objects = prior.modify_neutral_objects(original["objects"])
-    adjusted = {"config": config, "linker": linker, "objects": objects}
+    adjusted = {
+        "config": config,
+        "linker": linker,
+        "objects": objects,
+        "spawn": modify_spawn(original["spawn"]),
+    }
     for name, path in paths.items():
         path.write_bytes(adjusted[name])
     manifest.write_text(

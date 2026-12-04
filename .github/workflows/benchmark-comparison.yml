@@ -3986,6 +3986,7 @@ jobs:
             bun-source/build/release-local/bun.exe
             bun-source/build/release-local/bun-profile.pdb
             ${{ runner.temp }}/canary-*-adjustments.json
+            ${{ runner.temp }}/canary-trim-*-invocation.json
             ${{ runner.temp }}/canary-runtime-hash.json
           if-no-files-found: warn
           retention-days: 30

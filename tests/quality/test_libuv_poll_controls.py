@@ -24,6 +24,21 @@ CANARY_TRIM = load(
 
 
 class SourceGuardTest(unittest.TestCase):
+    def test_canary_spawn_rewrite_requires_exact_single_call(self):
+        marker = b"      const linked = spawnSync(compiler, [...request.first, ...rewritten, ...request.last], {"
+        with self.assertRaises(ValueError):
+            CANARY_TRIM.modify_spawn(marker)
+        with patch.object(CANARY_TRIM.hashlib, "sha256") as digest:
+            digest.return_value.hexdigest.return_value = (
+                "1ede9c93d05ffae3e35fa465161205d6239de963486780a0f2f41188cf966f09"
+            )
+            changed = CANARY_TRIM.modify_spawn(marker)
+            self.assertIn(b"/clang:-Wl,@${linkerResponse}", changed)
+            self.assertIn(b'linkArgs.lastIndexOf("/link")', changed)
+            for invalid in (b"missing", marker + marker):
+                with self.assertRaises(ValueError):
+                    CANARY_TRIM.modify_spawn(invalid)
+
     def test_canary_trim_guard_rejects_changes_and_duplicate_markers(self):
         source = b"before guard after"
         digest = hashlib.sha256(source).hexdigest()
