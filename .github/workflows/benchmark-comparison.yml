@@ -40,6 +40,7 @@ on:
             'canary-native-callers-preview',
             'canary-native-fast-preview',
             'canary-native-original-extended',
+            'canary-native-solid-trace',
             'native-accessibility-frame',
             'timer-collection',
             'runtime-preflight',
@@ -3645,7 +3646,7 @@ jobs:
 
   canary-native-trace:
     name: Compare current canary collector roots on native Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview", "canary-native-fast-preview", "canary-native-original-extended"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview", "canary-native-fast-preview", "canary-native-original-extended", "canary-native-solid-trace"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -3725,12 +3726,15 @@ jobs:
           cargo build --locked --release -p bun-native-host
           if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
           $workload = 'benchmarks/solid/workload.ts'
-          $fixture = 'benchmarks/solid/react.tsx'
+          $isSolid = '${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace'
+          $fixture = if ($isSolid) { 'benchmarks/solid/reactive.tsx' } else { 'benchmarks/solid/react.tsx' }
           Copy-Item $workload (Join-Path $root 'workload-original.ts')
           Copy-Item $fixture (Join-Path $root 'fixture-original.tsx')
           $transform = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/canary-native-trace-workload.py'
           $pin = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-first-observation.py'
-          $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          $env:CONTROL_FRAMEWORK = if ($isSolid) { 'solid' } else { 'react' }
+          $env:CONTROL_ENTRY = $fixture
+          $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:process.env.CONTROL_FRAMEWORK,entry:process.env.CONTROL_ENTRY,outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
           try {
             foreach ($variant in @('original', 'omit-first', 'pin-listener')) {
               Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
@@ -3738,7 +3742,8 @@ jobs:
               python $transform $mode (Join-Path $root 'workload-original.ts') $workload
               if ($LASTEXITCODE -ne 0) { throw 'Workload transform failed' }
               if ($variant -eq 'pin-listener') {
-                python $pin pin-listener (Join-Path $root 'fixture-original.tsx') $fixture
+                $pinMode = if ($isSolid) { 'pin-solid-root' } else { 'pin-listener' }
+                python $pin $pinMode (Join-Path $root 'fixture-original.tsx') $fixture
                 if ($LASTEXITCODE -ne 0) { throw 'Listener pin transform failed' }
               }
               $env:CONTROL_OUT = Join-Path $root $variant
@@ -3762,7 +3767,8 @@ jobs:
           $code = $LASTEXITCODE
           if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
           $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
-          if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains 299 -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned listener control was not observed' }
+          $expectedProbe = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { 297 } else { 299 }
+          if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $expectedProbe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned target control was not observed' }
           foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
           $validator = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/validate-canary-native-trace.py'
           $validateArgs = @($env:BN_COLLECTOR_TRACE_DIR)
@@ -3787,8 +3793,9 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "$variant distributed versus source comparison was invalid" }
               $baseline = $env:BASELINE_SOURCE_RUNTIME
             }
-            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { '--react-canary-extended' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
-            python $driver $hostBinary (Join-Path $root "$variant/application.js") $baseline $env:SOURCE_RUNTIME (Join-Path $root "$variant-baseline-vs-trace") $traceMode
+            $adapterArgs = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { @('--adapter=solid') } else { @() }
+            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { '--solid-canary-trace' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { '--react-canary-extended' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
+            python $driver $hostBinary (Join-Path $root "$variant/application.js") $baseline $env:SOURCE_RUNTIME (Join-Path $root "$variant-baseline-vs-trace") $traceMode @adapterArgs
             if ($LASTEXITCODE -ne 0) { throw "$variant baseline versus trace comparison was invalid" }
           }
       - name: Retain native outcomes and bounded traces

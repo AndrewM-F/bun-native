@@ -50,6 +50,14 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--solid-canary-trace"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
+            PAIRS.adapter_settings(["--solid-canary-trace", "--adapter=solid"]),
+            ("solid", ["--solid-canary-trace"]),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--solid-original-calibration"]),
             (False, True, False, 2, 20),
         )
