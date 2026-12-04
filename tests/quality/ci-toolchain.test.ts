@@ -46,7 +46,7 @@ test('the shared toolchain action installs, caches and restores in one place', (
     return found!
   }
   expect(step('Install checksum-pinned Bun compiler').run).toContain('scripts/install-bun.mjs')
-  expect(step('Install pinned Rust toolchain').run).toBe('rustup show active-toolchain')
+  expect(step('Install pinned Rust toolchain').run).toBe('bash scripts/quality/rust-toolchain.sh')
   const downloads = step('Restore Bun and Cargo downloads')
   expect(downloads.uses).toMatch(/^actions\/cache@[0-9a-f]{40}$/)
   expect(String(downloads.with?.key)).toStartWith('downloads-${{ runner.os }}-${{ runner.arch }}-')

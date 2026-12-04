@@ -57,7 +57,7 @@ runs:
     - name: Install pinned Rust toolchain
       if: inputs.rust == 'true'
       shell: bash
-      run: rustup show active-toolchain
+      run: bash scripts/quality/rust-toolchain.sh
     # One download cache per OS and architecture for every job (it was two,
     # gpui-downloads and native-downloads, with the same paths and inputs).
     - name: Restore Bun and Cargo downloads
