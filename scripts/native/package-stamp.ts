@@ -1,4 +1,4 @@
-import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import toolchain from '../../toolchain.json'
@@ -12,13 +12,14 @@ import { userCache } from './context.ts'
  * the consumer lock, and walks and hashes every installed file. `build`, `create`
  * and `doctor` always do that. The light commands (`check`, `format`, `lint`,
  * `dev` and each watch remount) may instead accept a stamp that the last full
- * verification left in `.bun-native/verified.json`. The stamp records the
+ * verification left in the user cache. The stamp records the
  * manifest digest and the lstat identity (device, inode, mode, size, mtime and
  * ctime in nanoseconds) of every path that verification read: the manifest,
  * each archive, `bun.lock`, `node_modules`, each required package root, each of
- * its directories and installed files, and the verifier's own modules. Any
- * write, replacement, added or removed entry changes one of those identities,
- * and a miss falls back to full verification. A stamp hit trusts file system
+ * its directories and installed files, and the verifier's own modules. Each
+ * directory also records its sorted entry names because its timestamps can
+ * remain unchanged after an addition or removal. A miss falls back to full
+ * verification. A stamp hit trusts file system
  * metadata; it is a cache for local edit loops, not a security boundary.
  */
 export type VerifiedPackageSet = {
@@ -57,7 +58,17 @@ const verifier = [
 async function identity(path: string): Promise<string | undefined> {
   const stats = await lstat(path, { bigint: true })
   if (!stats.isFile() && !stats.isDirectory()) return undefined
-  return [stats.dev, stats.ino, stats.mode, stats.size, stats.mtimeNs, stats.ctimeNs].join(':')
+  const metadata = [
+    stats.dev,
+    stats.ino,
+    stats.mode,
+    stats.size,
+    stats.mtimeNs,
+    stats.ctimeNs,
+  ].join(':')
+  return stats.isDirectory()
+    ? `${metadata}:${JSON.stringify((await readdir(path)).sort())}`
+    : metadata
 }
 
 async function identities(
