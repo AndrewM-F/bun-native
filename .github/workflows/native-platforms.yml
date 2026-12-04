@@ -27,6 +27,30 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      windows-rm-control:
+        description: Compare recursive removal with Bun and Node
+        type: boolean
+        default: false
+      windows-refs-candidate:
+        description: Compare the pinned experimental ReFS runtime with source and distributed controls
+        type: boolean
+        default: false
+      windows-refs-candidate-sha256:
+        description: Independently verified SHA256 of the candidate executable
+        type: string
+        default: ''
+      windows-refs-partial:
+        description: Test the initial fallback, which is expected to fail on read-only ReFS files
+        type: boolean
+        default: false
+      windows-refs-native:
+        description: Also test real native paint and OS input with the experimental runtime
+        type: boolean
+        default: false
+      windows-shard1-repeat:
+        description: Repeat the unchanged Windows packaging and template shard
+        type: boolean
+        default: false
       filetime-repro:
         description: Run the fixed-count Windows filesystem timestamp diagnostic only
         type: boolean
@@ -50,12 +74,499 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: native-platforms-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && (inputs.filetime-repro && '-filetime-repro' || inputs.filetime-rounding && '-filetime-rounding' || '') || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  windows-refs-candidate:
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-refs-candidate
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SHA256: ${{ inputs.windows-refs-candidate-sha256 }}
+      PARTIAL_CONTROL: ${{ inputs.windows-refs-partial }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: ${{ inputs.windows-refs-native && 'true' || 'false' }}
+      - name: Verify and download the two source-pinned builds
+        run: |
+          if ($env:CANDIDATE_SHA256 -notmatch '^[0-9a-fA-F]{64}$') { throw 'An independently verified candidate digest is required' }
+          $root = Join-Path $env:RUNNER_TEMP 'refs-candidate-control'
+          New-Item -ItemType Directory $root | Out-Null
+          "REFS_CONTROL=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $candidateBuild = if ($env:PARTIAL_CONTROL -eq 'true') { @{id='46873298626'; head='c226d9c68702e3b1159408674bb15c39284b9e53'; artifact='windows-refs-fallback-runtime'; label='candidate'} } else { @{id='46877898673'; head='b27e6f68885db6f5a050ede76788712d2509bef3'; artifact='windows-refs-readonly-runtime'; label='candidate'} }
+          foreach ($build in @(@{id='46681571792'; head='39d495a55710d84de3704328a7ef6a9d4f8ff453'; artifact='windows-trim-baseline-runtime'; label='baseline'}, $candidateBuild)) {
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($build.id)" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or -not $run.head_sha.StartsWith($build.head) -or $run.event -ne 'workflow_dispatch') { throw "Unqualified $($build.label) build" }
+            $destination = Join-Path $root $build.label
+            gh run download $build.id --repo $env:GITHUB_REPOSITORY --name $build.artifact --dir $destination
+            if ($LASTEXITCODE -ne 0) { throw "Cannot download $($build.label)" }
+            $binaries = @(Get-ChildItem $destination -Filter bun.exe -File -Recurse)
+            if ($binaries.Count -ne 1) { throw "Expected one $($build.label) executable" }
+            $digest = (Get-FileHash -Algorithm SHA256 $binaries[0].FullName).Hash
+            $expected = if ($build.label -eq 'baseline') { '31b73d70003f6d69d10a4a88434a84170bfea91881625c93c7aea75fbef150eb' } else { $env:CANDIDATE_SHA256 }
+            if ($digest -ne $expected) { throw "$($build.label) digest mismatch: $digest" }
+            & $binaries[0].FullName --revision | Out-File (Join-Path $root "$($build.label)-revision.txt")
+            if ($LASTEXITCODE -ne 0) { throw "Cannot run $($build.label)" }
+            $revision = & $binaries[0].FullName -e 'process.stdout.write(Bun.revision)'
+            if ($LASTEXITCODE -ne 0 -or $revision -ne 'b1007f1177fd402fae67387b8548cae5ae9b5707') { throw "Unexpected $($build.label) runtime revision" }
+            "$($build.label.ToUpper())_BUN=$($binaries[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            $run | ConvertTo-Json -Depth 12 | Out-File (Join-Path $root "$($build.label)-run.json")
+            "$digest $($binaries[0].FullName)" | Out-File (Join-Path $root "$($build.label)-hash.txt")
+          }
+          $adjustment = Get-ChildItem (Join-Path $root 'candidate') -Filter refs-fallback-adjustments.json -File -Recurse | Select-Object -First 1
+          if (-not $adjustment) { throw 'Candidate adjustment receipt is missing' }
+          $receipt = Get-Content -Raw $adjustment.FullName | ConvertFrom-Json
+          if ($receipt.originalSha256 -ne 'd7bc3f9eabd1d61eb1cff46e07ae8340712c2381d11820c5a0984b4c251a22d4' -or ($env:PARTIAL_CONTROL -ne 'true' -and -not $receipt.readonlyRecovery) -or ($env:PARTIAL_CONTROL -eq 'true' -and $receipt.readonlyRecovery)) { throw 'Unexpected candidate source adjustment' }
+          foreach ($name in @('runtime-build-adjustments.json', 'native-trim-adjustments.json')) {
+            $baseline = @(Get-ChildItem (Join-Path $root 'baseline') -Filter $name -File -Recurse)
+            $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter $name -File -Recurse)
+            if ($baseline.Count -ne 1 -or $candidate.Count -ne 1 -or (Get-FileHash $baseline[0].FullName).Hash -ne (Get-FileHash $candidate[0].FullName).Hash) { throw "Mismatched source-build receipt: $name" }
+          }
+      - name: Compile and inspect both AOT controls
+        run: |
+          foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN})) {
+            $output = Join-Path $env:REFS_CONTROL "$($runtime.label)-control.exe"
+            & $runtime.exe -e 'import { compileApplication } from "./scripts/native/compile.ts"; console.log(JSON.stringify(compileApplication("tests/native/windows-refs-control.mjs", process.argv[1], process.cwd(), true)))' $output |
+              Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($runtime.label)-aot-inspection.json")
+            if ($LASTEXITCODE -ne 0) { throw "$($runtime.label) AOT compilation or inspection failed" }
+            "$($runtime.label.ToUpper())_AOT=$output" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+      - name: Prepare an isolated ReFS volume when the runner lacks one
+        run: |
+          $roots = @($env:RUNNER_TEMP, (Join-Path $env:USERPROFILE 'AppData/Local/Temp'))
+          $filesystems = @($roots | ForEach-Object { (Get-Volume -DriveLetter ([IO.Path]::GetPathRoot($_).Substring(0, 1))).FileSystem })
+          if ('ReFS' -in $filesystems) { return }
+          # Only an owned dynamically allocated 8 GiB VHD is modified. Never
+          # select a host disk by number until its image identity, bus, size
+          # and empty partition state have all been independently verified.
+          $vhd = Join-Path $env:RUNNER_TEMP ("bun-native-refs-" + [guid]::NewGuid() + '.vhd')
+          if ($vhd -match '["\r\n]') { throw 'Unsafe VHD path' }
+          $hostDrive = [IO.Path]::GetPathRoot($vhd).Substring(0, 1)
+          if ((Get-Volume -DriveLetter $hostDrive).SizeRemaining -lt 10GB) { throw 'Insufficient scratch space for the isolated ReFS volume' }
+          "REFS_TEST_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $commands = Join-Path $env:RUNNER_TEMP 'refs-vhd-create.txt'
+          @("create vdisk file=`"$vhd`" maximum=8192 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk') | Set-Content -Encoding ascii $commands
+          & diskpart.exe /s $commands | Out-File (Join-Path $env:REFS_CONTROL 'vhd-create.log')
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $vhd)) { throw 'Isolated VHD creation failed' }
+          $image = Get-DiskImage -ImagePath $vhd
+          $disks = @($image | Get-Disk)
+          if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 8GB -or $disks[0].PartitionStyle -ne 'RAW' -or $disks[0].BusType.ToString() -notin @('File Backed Virtual', 'FileBackedVirtual', 'Virtual')) { throw 'The attached image is not the expected empty virtual disk' }
+          $disk = Initialize-Disk -Number $disks[0].Number -PartitionStyle GPT -PassThru
+          $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+          if (-not $partition.DriveLetter) { throw 'No drive letter was assigned to the isolated VHD' }
+          $volume = Format-Volume -DriveLetter $partition.DriveLetter -FileSystem ReFS -NewFileSystemLabel 'BNRefsControl' -Confirm:$false -Force
+          if ($volume.FileSystem -ne 'ReFS') { throw 'The isolated test volume is not ReFS' }
+          "REFS_TEST_ROOT=$($partition.DriveLetter):\" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Compare recursive deletion on both filesystems
+        run: |
+          Get-Volume | Select-Object DriveLetter,FileSystem,FileSystemLabel | ConvertTo-Json | Out-File (Join-Path $env:REFS_CONTROL 'volumes.json')
+          $cases = @(@{label='runner'; root=$env:RUNNER_TEMP}, @{label='user'; root=(Join-Path $env:USERPROFILE 'AppData/Local/Temp')})
+          if ($env:REFS_TEST_ROOT) { $cases += @{label='isolated-refs'; root=$env:REFS_TEST_ROOT} }
+          $failures = @()
+          $filesystems = @()
+          foreach ($case in $cases) {
+            $caseRoot = Join-Path $case.root ("bun-native-refs-" + [guid]::NewGuid())
+            New-Item -ItemType Directory $caseRoot | Out-Null
+            try {
+              $drive = [IO.Path]::GetPathRoot($caseRoot).Substring(0, 1)
+              $filesystem = (Get-Volume -DriveLetter $drive).FileSystem
+              $filesystems += $filesystem
+              "$($case.label) drive $drive filesystem $filesystem" | Add-Content (Join-Path $env:REFS_CONTROL 'case-volumes.txt')
+              foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='baseline-aot'; exe=$env:BASELINE_AOT}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='candidate-aot'; exe=$env:CANDIDATE_AOT}, @{label='node'; exe='node'})) {
+                $dir = Join-Path $caseRoot $runtime.label
+                $env:BN_REFS_ROOT = $dir
+                $output = Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json"
+                if ($runtime.label -like '*-aot') {
+                  & $runtime.exe | Out-File -Encoding utf8 $output
+                } else {
+                  & $runtime.exe 'tests/native/windows-refs-control.mjs' | Out-File -Encoding utf8 $output
+                }
+                $code = $LASTEXITCODE
+                "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
+                $report = Get-Content -Raw (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label).json") | ConvertFrom-Json
+                if ($report.root -ne $dir -or @($report.results).Count -ne 60) { throw "$($case.label) $($runtime.label) did not test the intended directory and workload" }
+                foreach ($result in $report.results) {
+                  if ($result.target -ne (Join-Path $dir "$($result.method)-$($result.shape)-$($result.iteration)") -or $result.sentinel -ne (Join-Path $dir "sentinel-$($result.method)-$($result.iteration)")) { throw "$($case.label) $($runtime.label) used an unexpected target path" }
+                }
+                if ($filesystem -eq 'ReFS' -and $runtime.label -in @('baseline', 'baseline-aot')) {
+                  if ($code -eq 0 -or @($report.results | Where-Object { $_.shape -eq 'file' -and $_.error.code -eq 'EFAULT' }).Count -eq 0) { $failures += "$($case.label) baseline did not reproduce the ReFS EFAULT" }
+                }
+                if ($env:PARTIAL_CONTROL -eq 'true' -and $filesystem -eq 'ReFS' -and $runtime.label -in @('candidate', 'candidate-aot')) {
+                  $readonly = @($report.results | Where-Object { $_.shape -eq 'readonly' })
+                  $other = @($report.results | Where-Object { $_.shape -ne 'readonly' })
+                  if ($code -ne 1 -or $readonly.Count -ne 10 -or $other.Count -ne 50 -or @($readonly | Where-Object { -not $_.error -or -not $_.remains -or -not $_.sentinelIntact }).Count -ne 0 -or @($other | Where-Object { $_.error -or $_.remains -or -not $_.sentinelIntact }).Count -ne 0) { $failures += "$($case.label) $($runtime.label) did not match the qualified partial-fallback expectation" }
+                } elseif ($runtime.label -notin @('baseline', 'baseline-aot') -and $code -ne 0) { $failures += "$($case.label) $($runtime.label) exited $code" }
+              }
+            } finally {
+              node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $caseRoot
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $caseRoot)) { throw "Owned control cleanup failed: $caseRoot" }
+            }
+          }
+          if ('ReFS' -notin $filesystems -or 'NTFS' -notin $filesystems) { $failures += 'Both ReFS and NTFS control volumes are required' }
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Reproduce the original project cleanup failure on ReFS
+        if: inputs.windows-refs-partial == false
+        run: |
+          $roots = @($env:REFS_TEST_ROOT, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE 'AppData/Local/Temp')) | Where-Object { $_ }
+          $refsRoot = $roots | Where-Object { (Get-Volume -DriveLetter ([IO.Path]::GetPathRoot($_).Substring(0, 1))).FileSystem -eq 'ReFS' } | Select-Object -First 1
+          if (-not $refsRoot) { throw 'A ReFS test root is required' }
+          $project = Join-Path $refsRoot ("bun-native-project-" + [guid]::NewGuid())
+          $archive = Join-Path $env:REFS_CONTROL 'project.tar'
+          New-Item -ItemType Directory $project | Out-Null
+          try {
+            git archive --format=tar --output=$archive HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot archive the checked-out source' }
+            tar -xf $archive -C $project
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the source onto ReFS' }
+            Push-Location $project
+            try {
+              $privateTemp = Join-Path $project '.refs-tmp'
+              New-Item -ItemType Directory $privateTemp | Out-Null
+              $previousTemp = $env:TEMP; $previousTmp = $env:TMP; $previousTmpdir = $env:TMPDIR
+              $env:TEMP = $privateTemp; $env:TMP = $privateTemp; $env:TMPDIR = $privateTemp
+              & $env:CANDIDATE_BUN install --frozen-lockfile *> (Join-Path $env:REFS_CONTROL 'project-install.log')
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot install the locked project dependencies' }
+              foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN})) {
+                $log = Join-Path $env:REFS_CONTROL "project-$($runtime.label).log"
+                & $runtime.exe test tests/quality/docs-commands.test.ts *> $log
+                $code = $LASTEXITCODE
+                if ($runtime.label -eq 'baseline' -and ($code -eq 0 -or -not (Select-String -Quiet -Path $log -Pattern 'EFAULT'))) { throw 'The original project test did not reproduce EFAULT' }
+                if ($runtime.label -eq 'candidate' -and $code -ne 0) { throw 'The original project test failed with the candidate runtime' }
+              }
+              & $env:CANDIDATE_BUN test tests/tooling/installer.test.ts tests/tooling/installer-image.test.ts *> (Join-Path $env:REFS_CONTROL 'project-installers.log')
+              if ($LASTEXITCODE -ne 0) { throw 'Installer tests failed on ReFS with the candidate runtime' }
+            } finally {
+              $env:TEMP = $previousTemp; $env:TMP = $previousTmp; $env:TMPDIR = $previousTmpdir
+              Pop-Location
+            }
+          } finally {
+            node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $project
+            if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $project)) { throw 'Owned project cleanup failed' }
+          }
+      - name: Check locked-file failure semantics
+        run: |
+          $root = Join-Path $env:REFS_CONTROL 'locked'
+          New-Item -ItemType Directory $root | Out-Null
+          foreach ($runtime in @(@{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='node'; exe='node'})) {
+            $directory = Join-Path $root $runtime.label
+            New-Item -ItemType Directory $directory | Out-Null
+            $file = Join-Path $directory 'held.txt'
+            [IO.File]::WriteAllText($file, 'held')
+            $handle = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            try {
+              & $runtime.exe -e 'const fs=require("node:fs");try{fs.rmSync(process.argv[1],{recursive:true,force:true});console.log(JSON.stringify({removed:true}));process.exitCode=1}catch(e){console.log(JSON.stringify({removed:false,code:e.code,message:e.message}))}' $directory |
+                Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "locked-$($runtime.label).json")
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $file)) { throw "$($runtime.label) removed an exclusively held file" }
+            } finally {
+              $handle.Dispose()
+            }
+          }
+      - name: Verify native paint and input with the experimental runtime
+        if: inputs.windows-refs-native && !inputs.windows-refs-partial
+        run: |
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $env:BUN_NATIVE_HOST = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $env:BUN_NATIVE_HOST_PROFILE = 'release'
+          Get-FileHash -Algorithm SHA256 $env:BUN_NATIVE_HOST | ConvertTo-Json | Out-File (Join-Path $env:REFS_CONTROL 'native-host-hash.json')
+          $package = Join-Path $env:REFS_CONTROL 'native-package'
+          & $env:CANDIDATE_BUN scripts/quality/compile-aot-entries.ts --entry platform-smoke --outdir $package
+          if ($LASTEXITCODE -ne 0) { throw 'Native AOT compilation failed' }
+          $manifest = Get-Content -Raw (Join-Path $package 'manifest.json') | ConvertFrom-Json
+          if ($manifest.application.inspection.hasCompiledProgram -ne $true -or !$manifest.application.runtimeFeatures -or $manifest.application.runtimeFeatures.jit -eq 'present' -or $manifest.application.runtimeFeatures.jitRemovedRanges.count -le 0) { throw 'Native AOT inspection failed' }
+          python scripts/quality/native-platform-smoke.py --output (Join-Path $env:REFS_CONTROL 'native-development') --mode development --host-profile release --os-input -- $env:CANDIDATE_BUN tests/native/platform-smoke.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Development native paint and input failed' }
+          python scripts/quality/native-platform-smoke.py --output (Join-Path $env:REFS_CONTROL 'native-aot') --mode aot --host-profile release --os-input -- (Join-Path $package $manifest.application.file)
+          if ($LASTEXITCODE -ne 0) { throw 'AOT native paint and input failed' }
+      - name: Detach the owned test volume
+        if: ${{ always() }}
+        run: |
+          if ($env:REFS_TEST_VHD -and (Test-Path -LiteralPath $env:REFS_TEST_VHD)) {
+            $image = Get-DiskImage -ImagePath $env:REFS_TEST_VHD
+            if ($image.Attached) { $image | Dismount-DiskImage }
+            if ((Get-DiskImage -ImagePath $env:REFS_TEST_VHD).Attached) { throw 'Isolated VHD remained attached' }
+            Remove-Item -LiteralPath $env:REFS_TEST_VHD -Force
+          }
+      - name: Retain comparison evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-refs-candidate-control
+          path: |
+            ${{ runner.temp }}/refs-candidate-control/
+            !${{ runner.temp }}/refs-candidate-control/**/bun.exe
+            !${{ runner.temp }}/refs-candidate-control/*-control.exe
+            !${{ runner.temp }}/refs-candidate-control/project.tar
+            !${{ runner.temp }}/refs-candidate-control/native-package/*.exe
+          if-no-files-found: warn
+          retention-days: 30
+  windows-rm-control:
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-rm-control
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: 'false'
+      - name: Compare Bun and Node recursive removal on owned files
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          New-Item -ItemType Directory $root | Out-Null
+          @'
+          import { mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+          import { rm } from 'node:fs/promises';
+          import { join } from 'node:path';
+          import { pathToFileURL } from 'node:url';
+          const root = process.argv[2];
+          const results = [];
+          for (const method of ['async', 'sync']) {
+            for (const shape of ['empty', 'file', 'nested', 'large', 'imported']) {
+              for (let i = 0; i < 10; i++) {
+                const target = join(root, `${method}-${shape}-${i}`);
+                mkdirSync(target);
+                if (shape !== 'empty') writeFileSync(join(target, 'file.txt'), 'control');
+                if (shape === 'nested') {
+                  mkdirSync(join(target, 'nested'));
+                  writeFileSync(join(target, 'nested', 'file.txt'), 'control');
+                }
+                if (shape === 'large') writeFileSync(join(target, 'large.bin'), Buffer.alloc(8 * 1024 * 1024));
+                if (shape === 'imported') {
+                  const module = join(target, 'application.mjs');
+                  writeFileSync(module, `export const value = ${i};\n` + ' '.repeat(512 * 1024));
+                  await import(pathToFileURL(module).href);
+                }
+                let error = null;
+                try {
+                  if (method === 'async') await rm(target, { recursive: true, force: true });
+                  else rmSync(target, { recursive: true, force: true });
+                } catch (e) { error = { code: e.code, message: e.message }; }
+                results.push({ method, shape, iteration: i, error, remains: existsSync(target) });
+              }
+            }
+          }
+          console.log(JSON.stringify({ runtime: process.version, bun: process.versions.bun ?? null, results }, null, 2));
+          if (results.some(x => x.error || x.remains)) process.exitCode = 1;
+          '@ | Set-Content -Encoding utf8 (Join-Path $root 'control.mjs')
+          bun --revision | Out-File (Join-Path $root 'bun-revision.txt')
+          node --version | Out-File (Join-Path $root 'node-version.txt')
+          foreach ($runtime in @('bun', 'node')) {
+            $case = Join-Path $root $runtime
+            New-Item -ItemType Directory $case | Out-Null
+            & $runtime (Join-Path $root 'control.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "$runtime.json")
+            $code = $LASTEXITCODE
+            "$runtime exit $code" | Add-Content (Join-Path $root 'exit-codes.txt')
+          }
+          Get-Content (Join-Path $root 'exit-codes.txt')
+      - name: Compare a separately held exclusive file handle
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          foreach ($runtime in @('bun', 'node')) {
+            $directory = Join-Path $root "locked-$runtime"
+            New-Item -ItemType Directory $directory | Out-Null
+            $file = Join-Path $directory 'held.txt'
+            [IO.File]::WriteAllText($file, 'held by control')
+            $handle = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            try {
+              & $runtime -e 'const fs=require("node:fs/promises"); fs.rm(process.argv[1],{recursive:true,force:true}).then(()=>console.log(JSON.stringify({ok:true})),e=>console.log(JSON.stringify({ok:false,code:e.code,message:e.message})))' $directory |
+                Out-File -Encoding utf8 (Join-Path $root "locked-$runtime.json")
+              if ($LASTEXITCODE -ne 0) { throw "$runtime control process failed" }
+            } finally {
+              $handle.Dispose()
+            }
+          }
+      - name: Isolate the failing filesystem primitive
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          @'
+          import * as fs from 'node:fs';
+          import * as fsp from 'node:fs/promises';
+          import { join, relative } from 'node:path';
+          const root = process.argv[2];
+          const observations = [];
+          const methods = {
+            'rm-dir': p => fs.rmSync(p, { recursive: true, force: true }),
+            'rm-dir-relative': p => fs.rmSync(relative(process.cwd(), p), { recursive: true, force: true }),
+            'rmdir-sync': p => fs.rmdirSync(p),
+            'rmdir-async': p => fsp.rmdir(p),
+            'unlink-dir': p => fs.unlinkSync(p),
+            'read-dir': p => fs.readdirSync(p),
+            'lstat-dir': p => fs.lstatSync(p),
+            'rm-file': p => fs.rmSync(join(p, 'file'), { recursive: true, force: true }),
+            'rm-readonly-file': p => fs.rmSync(join(p, 'file'), { recursive: true, force: true }),
+            'unlink-file': p => fs.unlinkSync(join(p, 'file')),
+          };
+          for (const [method, operation] of Object.entries(methods)) {
+            for (let i = 0; i < 5; i++) {
+              const target = join(root, `${method}-${i}`);
+              fs.mkdirSync(target);
+              if (method.endsWith('-file')) fs.writeFileSync(join(target, 'file'), 'control');
+              if (method === 'rm-readonly-file') fs.chmodSync(join(target, 'file'), 0o444);
+              try { await operation(target); observations.push({method, i, ok:true}); }
+              catch (e) { observations.push({method, i, ok:false, code:e.code, syscall:e.syscall, message:e.message}); }
+            }
+          }
+          console.log(JSON.stringify(observations, null, 2));
+          '@ | Set-Content -Encoding utf8 (Join-Path $root 'primitives.mjs')
+          foreach ($runtime in @('bun', 'node')) {
+            $case = Join-Path $root "primitives-$runtime"
+            New-Item -ItemType Directory $case | Out-Null
+            & $runtime (Join-Path $root 'primitives.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "primitives-$runtime.json")
+            if ($LASTEXITCODE -ne 0) { throw "$runtime primitive control failed" }
+          }
+      - name: Inspect native deletion status and filesystem
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          Get-Volume | Select-Object DriveLetter,FileSystem,FileSystemLabel,DriveType,HealthStatus,SizeRemaining,Size |
+            ConvertTo-Json -Depth 3 | Out-File -Encoding utf8 (Join-Path $root 'volumes.json')
+          fsutil fsinfo volumeinfo D: *> (Join-Path $root 'volume-d.txt')
+          $nativeSource = @'
+          using System;
+          using System.Runtime.InteropServices;
+          using Microsoft.Win32.SafeHandles;
+          public static class NativeDeleteProbe {
+            [StructLayout(LayoutKind.Sequential)] public struct IoStatus { public IntPtr Status; public IntPtr Information; }
+            [StructLayout(LayoutKind.Sequential)] public struct Disposition { public uint Flags; }
+            [StructLayout(LayoutKind.Sequential)] public struct LegacyDisposition { public byte DeleteFile; }
+            [StructLayout(LayoutKind.Sequential)] public struct BasicInfo { public long CreationTime, LastAccessTime, LastWriteTime, ChangeTime; public uint FileAttributes; }
+            [StructLayout(LayoutKind.Sequential)] public struct UnicodeString { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+            [StructLayout(LayoutKind.Sequential)] public struct ObjectAttributes { public uint Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+            static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern SafeFileHandle ReOpenFile(SafeFileHandle original, uint access, uint share, uint flags);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern bool GetFileInformationByHandleEx(SafeFileHandle handle, int kind, out BasicInfo info, uint size);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref BasicInfo info, uint size);
+            [DllImport("ntdll.dll")]
+            static extern int NtSetInformationFile(SafeFileHandle handle, out IoStatus status, ref Disposition info, uint length, int informationClass);
+            [DllImport("ntdll.dll", EntryPoint="NtSetInformationFile")]
+            static extern int NtSetLegacyInformationFile(SafeFileHandle handle, out IoStatus status, ref LegacyDisposition info, uint length, int informationClass);
+            [DllImport("ntdll.dll")]
+            static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attributes, out IoStatus status, IntPtr allocationSize, uint fileAttributes, uint share, uint disposition, uint options, IntPtr eaBuffer, uint eaLength);
+            public static string Probe(string path) {
+              using (var handle = CreateFileW(path, 0x00110000, 7, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero)) {
+                if (handle.IsInvalid) return "CreateFileW error " + Marshal.GetLastWin32Error();
+                var info = new Disposition { Flags = 0x13 };
+                IoStatus io;
+                int status = NtSetInformationFile(handle, out io, ref info, 4, 64);
+                return "NtSetInformationFile status 0x" + unchecked((uint)status).ToString("x8");
+              }
+            }
+            public static string ProbeNt(string path, bool directory, bool recoverReadonly) {
+              string ntPath = @"\??\" + System.IO.Path.GetFullPath(path);
+              IntPtr chars = Marshal.StringToHGlobalUni(ntPath);
+              IntPtr namePtr = Marshal.AllocHGlobal(Marshal.SizeOf<UnicodeString>());
+              try {
+                var name = new UnicodeString { Length = checked((ushort)(ntPath.Length * 2)), MaximumLength = checked((ushort)(ntPath.Length * 2)), Buffer = chars };
+                Marshal.StructureToPtr(name, namePtr, false);
+                var attributes = new ObjectAttributes { Length = (uint)Marshal.SizeOf<ObjectAttributes>(), ObjectName = namePtr };
+                IoStatus io;
+                SafeFileHandle handle;
+                int opened = NtCreateFile(out handle, 0x00110000, ref attributes, out io, IntPtr.Zero, 0, 7, 1, directory ? 0x00200001u : 0x00200040u, IntPtr.Zero, 0);
+                using (handle) {
+                  if (opened != 0) return "NtCreateFile status 0x" + unchecked((uint)opened).ToString("x8");
+                  var info = new Disposition { Flags = 0x13 };
+                  int status = NtSetInformationFile(handle, out io, ref info, 4, 64);
+                  string result = "NtCreateFile 0x00000000; NtSetInformationFile status 0x" + unchecked((uint)status).ToString("x8");
+                  if (unchecked((uint)status) == 0xc00000bb) {
+                    var legacy = new LegacyDisposition { DeleteFile = 1 };
+                    int fallback = NtSetLegacyInformationFile(handle, out io, ref legacy, 1, 13);
+                    result += "; legacy fallback status 0x" + unchecked((uint)fallback).ToString("x8");
+                    if (recoverReadonly && unchecked((uint)fallback) == 0xc0000121) {
+                      using (var attributesHandle = ReOpenFile(handle, 0x180, 7, 0x02200000)) {
+                        if (attributesHandle.IsInvalid) return result + "; ReOpenFile error " + Marshal.GetLastWin32Error();
+                        BasicInfo current;
+                        if (!GetFileInformationByHandleEx(attributesHandle, 0, out current, (uint)Marshal.SizeOf<BasicInfo>())) return result + "; read attributes error " + Marshal.GetLastWin32Error();
+                        if ((current.FileAttributes & 1) == 0) return result + "; not readonly";
+                        var updated = new BasicInfo { FileAttributes = (current.FileAttributes & ~1u) | 0x20u };
+                        if (!SetFileInformationByHandle(attributesHandle, 0, ref updated, (uint)Marshal.SizeOf<BasicInfo>())) return result + "; write attributes error " + Marshal.GetLastWin32Error();
+                        int retried = NtSetLegacyInformationFile(handle, out io, ref legacy, 1, 13);
+                        result += "; readonly recovery status 0x" + unchecked((uint)retried).ToString("x8");
+                      }
+                    }
+                  }
+                  return result;
+                }
+              } finally { Marshal.FreeHGlobal(namePtr); Marshal.FreeHGlobal(chars); }
+            }
+          }
+          '@
+          Add-Type -TypeDefinition $nativeSource
+          for ($trial = 0; $trial -lt 5; $trial++) {
+            $file = Join-Path $root "native-delete-$trial.txt"
+            [IO.File]::WriteAllText($file, 'control')
+            [NativeDeleteProbe]::Probe($file) | Add-Content (Join-Path $root 'native-delete-status.txt')
+            $ntFile = Join-Path $root "nt-delete-$trial.txt"
+            [IO.File]::WriteAllText($ntFile, 'control')
+            [NativeDeleteProbe]::ProbeNt($ntFile, $false, $false) | Add-Content (Join-Path $root 'nt-delete-status.txt')
+            $ntDirectory = Join-Path $root "nt-delete-directory-$trial"
+            New-Item -ItemType Directory $ntDirectory | Out-Null
+            [NativeDeleteProbe]::ProbeNt($ntDirectory, $true, $false) | Add-Content (Join-Path $root 'nt-delete-directory-status.txt')
+            $readonlyFile = Join-Path $root "nt-delete-readonly-$trial.txt"
+            [IO.File]::WriteAllText($readonlyFile, 'control')
+            [IO.File]::SetAttributes($readonlyFile, [IO.FileAttributes]::ReadOnly)
+            [NativeDeleteProbe]::ProbeNt($readonlyFile, $false, $false) | Add-Content (Join-Path $root 'nt-delete-readonly-status.txt')
+            if (Test-Path -LiteralPath $readonlyFile) { [IO.File]::SetAttributes($readonlyFile, [IO.FileAttributes]::Normal) }
+            $recoveryFile = Join-Path $root "nt-delete-recovery-$trial.txt"
+            [IO.File]::WriteAllText($recoveryFile, 'control')
+            [IO.File]::SetAttributes($recoveryFile, [IO.FileAttributes]::ReadOnly)
+            [NativeDeleteProbe]::ProbeNt($recoveryFile, $false, $true) | Add-Content (Join-Path $root 'nt-delete-recovery-status.txt')
+            if (Test-Path -LiteralPath $recoveryFile) { [IO.File]::SetAttributes($recoveryFile, [IO.FileAttributes]::Normal) }
+          }
+          Get-Content (Join-Path $root 'native-delete-status.txt')
+      - name: Compare the same runtime on system and temporary volumes
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          $systemCase = Join-Path $env:USERPROFILE "bun-native-rm-control-$env:GITHUB_RUN_ID"
+          New-Item -ItemType Directory $systemCase | Out-Null
+          foreach ($runtime in @('bun', 'node')) {
+            $case = Join-Path $systemCase $runtime
+            New-Item -ItemType Directory $case | Out-Null
+            & $runtime (Join-Path $root 'control.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "system-volume-$runtime.json")
+            "$runtime system volume exit $LASTEXITCODE" | Add-Content (Join-Path $root 'system-volume-exits.txt')
+          }
+          Remove-Item -Recurse -Force $systemCase
+      - name: Compare workspace removals alongside actual CLI fixture cleanup
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'recursive-rm-control'
+          for ($trial = 0; $trial -lt 4; $trial++) {
+            & bun test tests/tooling/cli-lint.test.ts *> (Join-Path $root "cli-lint-$trial.log")
+            "cli-lint $trial exit $LASTEXITCODE" | Add-Content (Join-Path $root 'fixture-exits.txt')
+            foreach ($runtime in @('bun', 'node')) {
+              $case = Join-Path $env:GITHUB_WORKSPACE ".rm-control-$trial-$runtime"
+              New-Item -ItemType Directory $case | Out-Null
+              & $runtime (Join-Path $root 'control.mjs') $case | Out-File -Encoding utf8 (Join-Path $root "workspace-$trial-$runtime.json")
+              "$runtime $trial exit $LASTEXITCODE" | Add-Content (Join-Path $root 'fixture-exits.txt')
+            }
+          }
+          Get-Content (Join-Path $root 'fixture-exits.txt')
+      - name: Retain complete control results
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-recursive-rm-control
+          path: ${{ runner.temp }}/recursive-rm-control/
+          if-no-files-found: warn
+          retention-days: 30
   windows-filetime-rounding:
     name: Windows FILETIME rounding control
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.filetime-rounding && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
@@ -141,7 +652,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.windows-rm-control && !inputs.windows-refs-candidate))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
@@ -152,23 +663,7 @@ jobs:
     # runs in every shard unless it excludes shard 3.
     strategy:
       fail-fast: false
-      matrix:
-        os: [macos-15, windows-2022]
-        shard: [1, 2, 3]
-        exclude:
-          - os: windows-2022
-            shard: 3
-        include:
-          - os: macos-15
-            shards: 3
-            python: python3
-            binary: bun-native-host
-            application: platform-smoke
-          - os: windows-2022
-            shards: 2
-            python: python
-            binary: bun-native-host.exe
-            application: platform-smoke.exe
+      matrix: ${{ fromJSON(inputs.windows-shard1-repeat && '{"include":[{"os":"windows-2022","shard":1,"shards":2,"python":"python","binary":"bun-native-host.exe","application":"platform-smoke.exe"}]}' || '{"include":[{"os":"macos-15","shard":1,"shards":3,"python":"python3","binary":"bun-native-host","application":"platform-smoke"},{"os":"macos-15","shard":2,"shards":3,"python":"python3","binary":"bun-native-host","application":"platform-smoke"},{"os":"macos-15","shard":3,"shards":3,"python":"python3","binary":"bun-native-host","application":"platform-smoke"},{"os":"windows-2022","shard":1,"shards":2,"python":"python","binary":"bun-native-host.exe","application":"platform-smoke.exe"},{"os":"windows-2022","shard":2,"shards":2,"python":"python","binary":"bun-native-host.exe","application":"platform-smoke.exe"}]}') }}
     defaults:
       run:
         shell: pwsh
