@@ -32,6 +32,7 @@ on:
             'native-solid-original-extended',
             'native-current-aot-sample',
             'native-sync-aot-pairs',
+            'native-historical-aot-pairs',
             'native-concurrent-jit-control',
             'native-concurrent-jit-calibration',
             'native-osr-jit-calibration',
@@ -4353,7 +4354,7 @@ jobs:
 
   native-current-aot-sample:
     name: Sample unchanged JIT-free AOT retention (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-current-aot-sample", "native-sync-aot-pairs"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-current-aot-sample", "native-sync-aot-pairs", "native-historical-aot-pairs"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -4366,6 +4367,8 @@ jobs:
     env:
       ADAPTER: ${{ matrix.adapter }}
       SYNC_AOT: ${{ inputs.retention-diagnostic == 'native-sync-aot-pairs' }}
+      HISTORICAL_AOT: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' }}
+      BN_CANDIDATE_BUN_REVISION: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || '' }}
       GH_TOKEN: ${{ github.token }}
     defaults:
       run:
@@ -4411,6 +4414,22 @@ jobs:
           $basePatch = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-sync-plan-adjustments.json -File -Recurse)
           $candidatePatch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-sync-plan-adjustments.json -File -Recurse)
           if ($basePatch.Count -ne 0 -or $candidatePatch.Count -ne 1 -or (Get-FileHash $candidatePatch[0].FullName).Hash -cne 'A1064A310D11EA8A89B7D2272D9DAF74BAE4DD2301252CACC63F51B5D6EAB22B') { throw 'Unexpected synchronization patch' }
+      - name: Install the original pinned compiler
+        if: inputs.retention-diagnostic == 'native-historical-aot-pairs'
+        run: |
+          $manifest = Join-Path $env:RUNNER_TEMP 'historical-toolchain.json'
+          $content = gh api 'repos/AndrewM-F/bun-native/contents/toolchain.json?ref=d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' --jq .content
+          if ($LASTEXITCODE -ne 0) { throw 'Historical toolchain manifest unavailable' }
+          [IO.File]::WriteAllBytes($manifest, [Convert]::FromBase64String(($content -join '')))
+          if ((Get-FileHash -Algorithm SHA256 $manifest).Hash -cne '9F4D9362CB4CC38C0F4E705295789A0CBFEC46FFDD007E0541B9441A7C3003A7') { throw 'Historical manifest mismatch' }
+          $destination = Join-Path $env:RUNNER_TEMP 'historical-bun'
+          node scripts/install-bun.mjs --destination $destination --manifest $manifest
+          if ($LASTEXITCODE -ne 0) { throw 'Historical compiler installation failed' }
+          $old = Join-Path $destination 'bun.exe'
+          if ((& $old -e 'process.stdout.write(Bun.revision)') -cne 'b1007f1177fd402fae67387b8548cae5ae9b5707' -or $LASTEXITCODE -ne 0) { throw 'Historical compiler revision mismatch' }
+          "BASE_COMPILER=$((Get-Command bun.exe).Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CANDIDATE_COMPILER=$old" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $old | ConvertTo-Json | Set-Content (Join-Path $env:RUNNER_TEMP 'historical-compiler-hash.json')
       - name: Build native host and source-matched Solid controls
         run: |
           if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
@@ -4442,7 +4461,7 @@ jobs:
               bun -e $bundle
               if ($LASTEXITCODE -ne 0) { throw "$variant bundle failed" }
               $module = Join-Path $env:CONTROL_OUT 'application.js'
-              $compilers = if ($env:SYNC_AOT -eq 'true') { @(@{ name = 'base'; path = $env:BASE_COMPILER }, @{ name = 'candidate'; path = $env:CANDIDATE_COMPILER }) } else { @(@{ name = 'application'; path = (Get-Command bun.exe).Source }) }
+              $compilers = if ($env:SYNC_AOT -eq 'true' -or $env:HISTORICAL_AOT -eq 'true') { @(@{ name = 'base'; path = $env:BASE_COMPILER }, @{ name = 'candidate'; path = $env:CANDIDATE_COMPILER }) } else { @(@{ name = 'application'; path = (Get-Command bun.exe).Source }) }
               foreach ($compiler in $compilers) {
                 $app = Join-Path $env:CONTROL_OUT "$($compiler.name).exe"
                 & $compiler.path --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "$variant-$($compiler.name)-compile.log")
@@ -4461,7 +4480,7 @@ jobs:
         run: |
           $root = $env:AOT_SAMPLE_ROOT
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
-          $names = if ($env:SYNC_AOT -eq 'true') { @('base', 'candidate') } else { @('application') }
+          $names = if ($env:SYNC_AOT -eq 'true' -or $env:HISTORICAL_AOT -eq 'true') { @('base', 'candidate') } else { @('application') }
           foreach ($name in $names) {
             $runtime = Join-Path $root "pin-root/$name.exe"
             $nonce = [guid]::NewGuid().ToString()
@@ -4471,15 +4490,16 @@ jobs:
             if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
             $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
             $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
-            if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned render-root positive control was not observed' }
+            $expectedRevision = if ($env:HISTORICAL_AOT -eq 'true' -and $name -eq 'candidate') { 'b1007f1177fd402fae67387b8548cae5ae9b5707' } else { 'eb788fcfeac80f6e701a25086672237775e02fe3' }
+            if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne $expectedRevision -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned render-root positive control was not observed' }
             foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
           }
           $global:LASTEXITCODE = 0
       - name: Sample unchanged native AOT workload
         run: |
           $root = $env:AOT_SAMPLE_ROOT
-          $baseline = Join-Path $root $(if ($env:SYNC_AOT -eq 'true') { 'baseline/base.exe' } else { 'baseline/application.exe' })
-          $candidate = Join-Path $root $(if ($env:SYNC_AOT -eq 'true') { 'baseline/candidate.exe' } else { 'baseline/application.exe' })
+          $baseline = Join-Path $root $(if ($env:SYNC_AOT -eq 'true' -or $env:HISTORICAL_AOT -eq 'true') { 'baseline/base.exe' } else { 'baseline/application.exe' })
+          $candidate = Join-Path $root $(if ($env:SYNC_AOT -eq 'true' -or $env:HISTORICAL_AOT -eq 'true') { 'baseline/candidate.exe' } else { 'baseline/application.exe' })
           $module = Join-Path $root 'baseline/application.js'
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
@@ -4496,6 +4516,8 @@ jobs:
           name: native-current-aot-${{ matrix.adapter }}
           path: |
             ${{ runner.temp }}/native-current-aot-${{ matrix.adapter }}/
+            ${{ runner.temp }}/historical-compiler-hash.json
+            ${{ runner.temp }}/historical-toolchain.json
             !${{ runner.temp }}/native-current-aot-${{ matrix.adapter }}/**/*.exe
           if-no-files-found: warn
           retention-days: 30
