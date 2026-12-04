@@ -105,6 +105,7 @@ try {
     port: number
     nonce: string
     mode: string
+    argv: string[]
   }
   assert(
     Number.isInteger(ready.pid) &&
@@ -117,6 +118,7 @@ try {
   verifiedInput = identity(ready.pid)
   let owned = descendants(ready.pid, rows)
   result['inputProcess'] = verifiedInput
+  result['inputArgv'] = ready.argv
   result['launcherExitCode'] = child.exitCode
   result['launcherProcesses'] = descendants(child.pid, rows)
   const ancestry = []
@@ -193,6 +195,7 @@ try {
   result['afterFinish'] = {
     launcher: afterFinish.find((row) => row.pid === child.pid) ?? null,
     input: afterFinish.find((row) => row.pid === ready.pid) ?? null,
+    inputParent: afterFinish.find((row) => row.pid === ancestry[1]?.pid) ?? null,
     reportExists: existsSync(reportFile),
   }
   assert.equal(exit, 0, 'Fixture must exit cleanly')

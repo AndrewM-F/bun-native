@@ -105,8 +105,13 @@ const windowCreatedMs = performance.now()
 if (inputMode && inputReady && inputNonce)
   writeFileSync(
     inputReady,
-    JSON.stringify({ port: server.port, pid: process.pid, nonce: inputNonce, mode: inputMode }) +
-      '\n',
+    JSON.stringify({
+      port: server.port,
+      pid: process.pid,
+      nonce: inputNonce,
+      mode: inputMode,
+      argv: process.argv.slice(0, 3),
+    }) + '\n',
     { flag: 'wx', mode: 0o600 }
   )
 void window
