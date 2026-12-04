@@ -90,7 +90,7 @@ jobs:
           launcher="$RUNNER_TEMP/electrobun-app/build/stable-macos-arm64/workload-baseline.app/Contents/MacOS/launcher"
           shasum -a 256 "$launcher" > "$RUNNER_TEMP/electrobun-evidence/launcher.sha256"
           bun benchmarks/electrobun/visible-preflight.ts --launcher "$launcher" \
-            --helper "$RUNNER_TEMP/electrobun-inventory" --output "$RUNNER_TEMP/electrobun-evidence/run"
+            --helper "$RUNNER_TEMP/electrobun-inventory" --output "$RUNNER_TEMP/electrobun-evidence/run" --direct
       - name: Retain preflight results and failures
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

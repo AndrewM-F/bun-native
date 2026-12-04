@@ -5,7 +5,12 @@ import { parseArgs } from 'node:util'
 import { decodePng } from '../../tests/native/png.ts'
 
 const { values } = parseArgs({
-  options: { launcher: { type: 'string' }, helper: { type: 'string' }, output: { type: 'string' } },
+  options: {
+    launcher: { type: 'string' },
+    helper: { type: 'string' },
+    output: { type: 'string' },
+    direct: { type: 'boolean', default: false },
+  },
   strict: true,
 })
 if (
@@ -22,7 +27,10 @@ const output = values.output
 const startedAt = Date.now()
 const readyFile = join(output, 'ready.json')
 const reportFile = join(output, 'report.json')
-const child = Bun.spawn([values.launcher], {
+const bundleBun = join(dirname(values.launcher), 'bun')
+const bundleEntry = join(dirname(dirname(values.launcher)), 'Resources/app/bun/index.js')
+const command = values.direct ? [bundleBun, bundleEntry] : [values.launcher]
+const child = Bun.spawn(command, {
   stdout: Bun.file(join(output, 'stdout.log')),
   stderr: Bun.file(join(output, 'stderr.log')),
   env: {
@@ -32,7 +40,11 @@ const child = Bun.spawn([values.launcher], {
     EB_INPUT_MODE: 'calibration',
   },
 })
-const result: Record<string, unknown> = { status: 'running', launcherPid: child.pid }
+const result: Record<string, unknown> = {
+  status: 'running',
+  launcherPid: child.pid,
+  launchMode: values.direct ? 'direct-bundled-bun' : 'self-extracting-launcher',
+}
 let verifiedInput: { pid: number; command: string; started: string } | undefined
 const save = () =>
   writeFileSync(join(output, 'preflight.json'), JSON.stringify(result, null, 2) + '\n')
