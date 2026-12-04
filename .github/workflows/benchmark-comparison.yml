@@ -4139,6 +4139,8 @@ jobs:
             foreach ($log in $logs) {
               if (-not (Select-String -Path $log.FullName -Pattern 'BN_JIT_PLAN_COUNTS before=\d+ after=\d+' -Quiet)) { throw "Plan counts absent from $($log.FullName)" }
             }
+            python diagnostic/benchmarks/retention/analyze-jit-plan-count.py $env:SYNC_ROOT (Join-Path $env:SYNC_ROOT 'plan-count-analysis.json')
+            if ($LASTEXITCODE -ne 0) { throw 'Plan count analysis failed' }
           }
       - name: Retain every control and failure
         if: ${{ always() }}
