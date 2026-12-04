@@ -3729,8 +3729,8 @@ jobs:
           $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
           if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains 299 -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned listener control was not observed' }
           foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
-          $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
-          python -c 'import importlib.util,sys,pathlib; s=importlib.util.spec_from_file_location("pairs",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.inspect_native_trace(pathlib.Path(sys.argv[2]),canary=True)' $driver $env:BN_COLLECTOR_TRACE_DIR
+          $validator = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/validate-canary-native-trace.py'
+          python $validator $env:BN_COLLECTOR_TRACE_DIR
           if ($LASTEXITCODE -ne 0) { throw 'Pinned collector trace was invalid' }
           Remove-Item Env:BN_COLLECTOR_TRACE_DIR
           $global:LASTEXITCODE = 0
