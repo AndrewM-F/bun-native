@@ -33,6 +33,7 @@ on:
             'native-current-aot-sample',
             'native-sync-aot-pairs',
             'native-historical-aot-pairs',
+            'native-midpoint-aot-pairs',
             'native-concurrent-jit-control',
             'native-concurrent-jit-calibration',
             'native-osr-jit-calibration',
@@ -4354,7 +4355,7 @@ jobs:
 
   native-current-aot-sample:
     name: Sample unchanged JIT-free AOT retention (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-current-aot-sample", "native-sync-aot-pairs", "native-historical-aot-pairs"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-current-aot-sample", "native-sync-aot-pairs", "native-historical-aot-pairs", "native-midpoint-aot-pairs"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -4367,8 +4368,8 @@ jobs:
     env:
       ADAPTER: ${{ matrix.adapter }}
       SYNC_AOT: ${{ inputs.retention-diagnostic == 'native-sync-aot-pairs' }}
-      HISTORICAL_AOT: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' }}
-      BN_CANDIDATE_BUN_REVISION: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || '' }}
+      HISTORICAL_AOT: ${{ contains(fromJSON('["native-historical-aot-pairs", "native-midpoint-aot-pairs"]'), inputs.retention-diagnostic) }}
+      BN_CANDIDATE_BUN_REVISION: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || inputs.retention-diagnostic == 'native-midpoint-aot-pairs' && '0966e99d8f357833a147af2a4bce7d66321829c1' || '' }}
       GH_TOKEN: ${{ github.token }}
     defaults:
       run:
@@ -4415,13 +4416,26 @@ jobs:
           $candidatePatch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-sync-plan-adjustments.json -File -Recurse)
           if ($basePatch.Count -ne 0 -or $candidatePatch.Count -ne 1 -or (Get-FileHash $candidatePatch[0].FullName).Hash -cne 'A1064A310D11EA8A89B7D2272D9DAF74BAE4DD2301252CACC63F51B5D6EAB22B') { throw 'Unexpected synchronization patch' }
       - name: Install the original pinned compiler
-        if: inputs.retention-diagnostic == 'native-historical-aot-pairs'
+        if: env.HISTORICAL_AOT == 'true'
         run: |
           $manifest = Join-Path $env:RUNNER_TEMP 'historical-toolchain.json'
-          $content = gh api 'repos/AndrewM-F/bun-native/contents/toolchain.json?ref=d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' --jq .content
-          if ($LASTEXITCODE -ne 0) { throw 'Historical toolchain manifest unavailable' }
-          [IO.File]::WriteAllBytes($manifest, [Convert]::FromBase64String(($content -join '')))
-          if ((Get-FileHash -Algorithm SHA256 $manifest).Hash -cne '9F4D9362CB4CC38C0F4E705295789A0CBFEC46FFDD007E0541B9441A7C3003A7') { throw 'Historical manifest mismatch' }
+          if ($env:BN_CANDIDATE_BUN_REVISION -eq 'b1007f1177fd402fae67387b8548cae5ae9b5707') {
+            $content = gh api 'repos/AndrewM-F/bun-native/contents/toolchain.json?ref=d4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' --jq .content
+            if ($LASTEXITCODE -ne 0) { throw 'Historical toolchain manifest unavailable' }
+            [IO.File]::WriteAllBytes($manifest, [Convert]::FromBase64String(($content -join '')))
+            if ((Get-FileHash -Algorithm SHA256 $manifest).Hash -cne '9F4D9362CB4CC38C0F4E705295789A0CBFEC46FFDD007E0541B9441A7C3003A7') { throw 'Historical manifest mismatch' }
+          } else {
+            $pin = Get-Content -Raw toolchain.json | ConvertFrom-Json -AsHashtable
+            $pin.bun.revision = $env:BN_CANDIDATE_BUN_REVISION
+            $pin.bun.cliRevision = '1.4.6-canary.1+0966e99d8'
+            $pin.bun.packages['win32-x64'] = @{
+              name = '@oven/bun-windows-x64'; version = '1.4.5-canary.20261125.1+0966e99'
+              url = 'https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.5-canary.20261125.1.tgz'
+              integrity = 'sha512-BsabZZITTCKAsyVvbKnXlupKsOap+8Xlu4OeQBhtbKwZpIRv9lH3HLb4Ao9Fu3k8yeZvVcTDMQUXFqRtEJ18BA=='
+              unpackedSize = 160364547
+            }
+            $pin | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8 $manifest
+          }
           $destination = Join-Path $env:RUNNER_TEMP 'historical-bun'
           $githubPath = $env:GITHUB_PATH
           try {
@@ -4430,7 +4444,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Historical compiler installation failed' }
           } finally { $env:GITHUB_PATH = $githubPath }
           $old = Join-Path $destination 'bun.exe'
-          if ((& $old -e 'process.stdout.write(Bun.revision)') -cne 'b1007f1177fd402fae67387b8548cae5ae9b5707' -or $LASTEXITCODE -ne 0) { throw 'Historical compiler revision mismatch' }
+          if ((& $old -e 'process.stdout.write(Bun.revision)') -cne $env:BN_CANDIDATE_BUN_REVISION -or $LASTEXITCODE -ne 0) { throw 'Historical compiler revision mismatch' }
           "BASE_COMPILER=$((Get-Command bun.exe).Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CANDIDATE_COMPILER=$old" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Get-FileHash -Algorithm SHA256 $old | ConvertTo-Json | Set-Content (Join-Path $env:RUNNER_TEMP 'historical-compiler-hash.json')
@@ -4494,7 +4508,7 @@ jobs:
             if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
             $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
             $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
-            $expectedRevision = if ($env:HISTORICAL_AOT -eq 'true' -and $name -eq 'candidate') { 'b1007f1177fd402fae67387b8548cae5ae9b5707' } else { 'eb788fcfeac80f6e701a25086672237775e02fe3' }
+            $expectedRevision = if ($env:HISTORICAL_AOT -eq 'true' -and $name -eq 'candidate') { $env:BN_CANDIDATE_BUN_REVISION } else { 'eb788fcfeac80f6e701a25086672237775e02fe3' }
             if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne $expectedRevision -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned render-root positive control was not observed' }
             foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
           }
