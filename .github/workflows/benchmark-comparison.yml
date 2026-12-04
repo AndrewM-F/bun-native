@@ -4153,6 +4153,8 @@ jobs:
               $data = Get-Content -Raw $report.FullName | ConvertFrom-Json -AsHashtable
               if (-not $data.ContainsKey('firstRetentionGcMs') -or -not [double]::IsFinite([double]$data.firstRetentionGcMs) -or $data.firstRetentionGcMs -lt 0) { throw "Missing first-GC timing: $($report.FullName)" }
             }
+            python diagnostic/benchmarks/retention/analyze-first-gc-duration.py $env:SYNC_ROOT (Join-Path $env:SYNC_ROOT 'first-gc-analysis.json')
+            if ($LASTEXITCODE -ne 0) { throw 'First-GC duration analysis failed' }
           }
           if ($env:PLAN_COUNT -eq 'true') {
             $logs = @(Get-ChildItem $env:SYNC_ROOT -Filter output.log -Recurse | Where-Object { $_.Directory.Name -match '-candidate$' })
