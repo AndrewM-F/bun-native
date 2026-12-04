@@ -3672,12 +3672,16 @@ jobs:
           $transform = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-first-observation.py'
           $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
           try {
-            foreach ($variant in @('baseline', 'omit-first', 'pin-listener')) {
+            foreach ($variant in @('baseline', 'omit-first', 'empty-iteration', 'pin-listener')) {
               Copy-Item (Join-Path $root 'workload-original.ts') $workload -Force
               Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
               if ($variant -eq 'omit-first') {
                 python $transform omit-first (Join-Path $root 'workload-original.ts') $workload
                 if ($LASTEXITCODE -ne 0) { throw 'First-observation transform failed' }
+              }
+              if ($variant -eq 'empty-iteration') {
+                python $transform empty-iteration (Join-Path $root 'workload-original.ts') $workload
+                if ($LASTEXITCODE -ne 0) { throw 'Empty-iteration transform failed' }
               }
               if ($variant -eq 'pin-listener') {
                 python $transform pin-listener (Join-Path $root 'fixture-original.tsx') $fixture
@@ -3719,6 +3723,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native calibration was invalid' }
           python $driver $hostBinary (Join-Path $root 'baseline/application.js') $runtime $runtime (Join-Path $root 'pairs') --react-first-observation
           if ($LASTEXITCODE -ne 0) { throw 'Native comparison was invalid' }
+          $env:BN_CONTROL_MODULE = Join-Path $root 'empty-iteration/application.js'
+          python $driver $hostBinary (Join-Path $root 'baseline/application.js') $runtime $runtime (Join-Path $root 'empty-iteration-pairs') --react-first-observation
+          if ($LASTEXITCODE -ne 0) { throw 'Empty-iteration comparison was invalid' }
+          python $driver $hostBinary (Join-Path $root 'omit-first/application.js') $runtime $runtime (Join-Path $root 'omit-vs-empty-pairs') --react-first-observation
+          if ($LASTEXITCODE -ne 0) { throw 'Omission versus iteration comparison was invalid' }
       - name: Retain every control and failure
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

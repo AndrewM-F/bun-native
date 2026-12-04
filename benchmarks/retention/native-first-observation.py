@@ -19,6 +19,19 @@ def omit_first(source):
     return replace_once(source, before, "      const firstReachable: number[] = []\n")
 
 
+def empty_iteration(source):
+    before = (
+        "      const firstReachable = probes.flatMap((probe, index) =>\n"
+        "        probe.deref() === undefined ? [] : [index]\n"
+        "      )\n"
+    )
+    return replace_once(
+        source,
+        before,
+        "      const firstReachable: number[] = probes.flatMap(() => [])\n",
+    )
+
+
 def pin_listener(source):
     before = "  if (!content.current) throw new Error('React content ref was not attached at native readiness')\n"
     return replace_once(
@@ -30,7 +43,11 @@ def pin_listener(source):
 
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in ("omit-first", "pin-listener"):
+    if len(sys.argv) != 4 or sys.argv[1] not in (
+        "omit-first",
+        "empty-iteration",
+        "pin-listener",
+    ):
         raise ValueError("Expected mode, source and output")
     source = Path(sys.argv[2]).read_text(encoding="utf-8")
     output = omit_first(source) if sys.argv[1] == "omit-first" else pin_listener(source)
