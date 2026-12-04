@@ -4057,7 +4057,8 @@ jobs:
           $module = Join-Path $env:SYNC_ROOT 'original/application.js'
           $calibration = if ($env:ADAPTER -eq 'solid') { '--solid-sync-calibration' } else { '--react-sync-calibration' }
           $original = if ($env:ADAPTER -eq 'solid') { '--solid-original-extended' } else { '--react-original-extended' }
-          $adapterArgs = if ($env:ADAPTER -eq 'solid') { @('--adapter=solid') } else { @() }
+          $adapterArgs = @()
+          if ($env:ADAPTER -eq 'solid') { $adapterArgs += '--adapter=solid' }
           python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_CANDIDATE (Join-Path $env:SYNC_ROOT 'calibration') $calibration @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Calibration comparison was invalid' }
           python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_CANDIDATE (Join-Path $env:SYNC_ROOT 'original-pairs') $original @adapterArgs
@@ -4303,7 +4304,8 @@ jobs:
           $module = Join-Path $root 'baseline/application.js'
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
-          $adapterArgs = if ($env:ADAPTER -eq 'solid') { @('--adapter=solid') } else { @() }
+          $adapterArgs = @()
+          if ($env:ADAPTER -eq 'solid') { $adapterArgs += '--adapter=solid' }
           python $driver $hostBinary $module $runtime $runtime (Join-Path $root 'calibration') --aot-current-calibration @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native paint calibration was invalid' }
           python $driver $hostBinary $module $runtime $runtime (Join-Path $root 'original-pairs') --aot-current-extended @adapterArgs
