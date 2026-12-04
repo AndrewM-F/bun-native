@@ -46,6 +46,7 @@ on:
             'canary-sync-plans-build',
             'canary-plan-count-build',
             'canary-sync-plans-native',
+            'canary-plan-count-native',
             'canary-sync-plans-aot-probe',
             'canary-sync-plans-aot-explicit-trim',
             'canary-trim-base-build',
@@ -4008,7 +4009,7 @@ jobs:
 
   canary-sync-plans-native:
     name: Compare explicit-GC JIT plan control (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-sync-plans-native'
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-sync-plans-native", "canary-plan-count-native"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -4025,6 +4026,7 @@ jobs:
       ADAPTER: ${{ matrix.adapter }}
       GH_TOKEN: ${{ github.token }}
       CONTROL_RUN: ${{ inputs.runtime-build-run }}
+      PLAN_COUNT: ${{ inputs.retention-diagnostic == 'canary-plan-count-native' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4042,27 +4044,32 @@ jobs:
         run: |
           if ($env:CONTROL_RUN -notmatch '^\d+$') { throw 'Expected source-build run ID' }
           $run = gh run view $env:CONTROL_RUN --json conclusion,headSha | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.headSha -cne '935a75f515495cb804d68afd255fc18eb3869c04') { throw 'Unexpected diagnostic source build' }
+          $expectedHead = if ($env:PLAN_COUNT -eq 'true') { '7033e95f369902bd14811d658b4cc0703b920d8a' } else { '935a75f515495cb804d68afd255fc18eb3869c04' }
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.headSha -cne $expectedHead) { throw 'Unexpected diagnostic source build' }
           if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
           $root = Join-Path $env:RUNNER_TEMP "sync-plan-$env:ADAPTER"
           New-Item -ItemType Directory $root | Out-Null
           "SYNC_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           gh run download 47292513975 --repo $env:GITHUB_REPOSITORY --name windows-canary-source-baseline-runtime --dir (Join-Path $root 'base')
           if ($LASTEXITCODE -ne 0) { throw 'Source-matched baseline unavailable' }
-          gh run download $env:CONTROL_RUN --repo $env:GITHUB_REPOSITORY --name windows-canary-sync-plans-runtime --dir (Join-Path $root 'candidate')
+          $artifact = if ($env:PLAN_COUNT -eq 'true') { 'windows-canary-plan-count-runtime' } else { 'windows-canary-sync-plans-runtime' }
+          gh run download $env:CONTROL_RUN --repo $env:GITHUB_REPOSITORY --name $artifact --dir (Join-Path $root 'candidate')
           if ($LASTEXITCODE -ne 0) { throw 'Candidate unavailable' }
           $base = @(Get-ChildItem (Join-Path $root 'base') -Filter bun.exe -File -Recurse)
           $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter bun.exe -File -Recurse)
           $baseAdjust = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-build-adjustments.json -File -Recurse)
           $candidateAdjust = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-build-adjustments.json -File -Recurse)
-          $patch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-sync-plan-adjustments.json -File -Recurse)
+          $patchName = if ($env:PLAN_COUNT -eq 'true') { 'canary-plan-count-adjustments.json' } else { 'canary-sync-plan-adjustments.json' }
+          $patch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter $patchName -File -Recurse)
           $candidateHash = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-runtime-hash.json -File -Recurse)
           if ($base.Count -ne 1 -or $candidate.Count -ne 1 -or $baseAdjust.Count -ne 1 -or $candidateAdjust.Count -ne 1 -or $patch.Count -ne 1 -or $candidateHash.Count -ne 1) { throw 'Ambiguous runtime evidence' }
           if ((Get-FileHash $base[0].FullName).Hash -ne 'B97A3BB29EE82C0764E0589B6D3C2099280616A3CD89D347A75311A71DEF7987') { throw 'Baseline runtime mismatch' }
           if ((Get-FileHash $candidate[0].FullName).Hash -ne (Get-Content -Raw $candidateHash[0].FullName | ConvertFrom-Json).Hash) { throw 'Candidate runtime mismatch' }
           if ((Get-FileHash $baseAdjust[0].FullName).Hash -ne (Get-FileHash $candidateAdjust[0].FullName).Hash) { throw 'Build adjustments differ' }
           $manifest = Get-Content -Raw $patch[0].FullName | ConvertFrom-Json
-          if ($manifest.originalSha256.bun -cne '03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032' -or $manifest.originalSha256.webkit -cne 'a64c0b1f921b068e21e529ad104d5c24e4a1f220dd3a2486cbc475d5d043aeb9' -or $manifest.adjustedSha256.bun -cne '654f091364367315d8ce9a3d0d420210f18f4b27c00415b755200410de6bf9c6' -or $manifest.adjustedSha256.webkit -cne '1588ec13c4626a1dc1bfc84dbbd7ddc08864378744e4cbc83a126f3734739a2a') { throw 'Unexpected diagnostic patch' }
+          if ($env:PLAN_COUNT -eq 'true') {
+            if ($manifest.originalSha256 -cne '03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032' -or $manifest.adjustedSha256 -cne '18ff5122229352cd3e0028d5cf1bc150b47dbbaa996f8c0779d03be7073f3eaf') { throw 'Unexpected plan-count patch' }
+          } elseif ($manifest.originalSha256.bun -cne '03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032' -or $manifest.originalSha256.webkit -cne 'a64c0b1f921b068e21e529ad104d5c24e4a1f220dd3a2486cbc475d5d043aeb9' -or $manifest.adjustedSha256.bun -cne '654f091364367315d8ce9a3d0d420210f18f4b27c00415b755200410de6bf9c6' -or $manifest.adjustedSha256.webkit -cne '1588ec13c4626a1dc1bfc84dbbd7ddc08864378744e4cbc83a126f3734739a2a') { throw 'Unexpected diagnostic patch' }
           foreach ($runtime in @($base[0].FullName, $candidate[0].FullName)) { if ((& $runtime -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected runtime revision' } }
           "SYNC_BASE=$($base[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SYNC_CANDIDATE=$($candidate[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -4126,6 +4133,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Calibration comparison was invalid' }
           python $driver $hostBinary $module $env:SYNC_BASE $env:SYNC_CANDIDATE (Join-Path $env:SYNC_ROOT 'original-pairs') $original @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Full workload comparison was invalid' }
+          if ($env:PLAN_COUNT -eq 'true') {
+            $logs = @(Get-ChildItem $env:SYNC_ROOT -Filter output.log -Recurse | Where-Object { $_.Directory.Name -match '-candidate$' })
+            if ($logs.Count -ne 130) { throw "Expected 130 candidate logs, found $($logs.Count)" }
+            foreach ($log in $logs) {
+              if (-not (Select-String -Path $log.FullName -Pattern 'BN_JIT_PLAN_COUNTS before=\d+ after=\d+' -Quiet)) { throw "Plan counts absent from $($log.FullName)" }
+            }
+          }
       - name: Retain every control and failure
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
