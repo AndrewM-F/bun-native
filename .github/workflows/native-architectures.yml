@@ -306,6 +306,8 @@ jobs:
           {
             git rev-parse HEAD
             uname -a
+            sw_vers
+            sysctl -n machdep.cpu.brand_string
             xcodebuild -version
           } > "$RUNNER_TEMP/open-pairs-toolchain.txt"
       - uses: ./.github/actions/native-toolchain

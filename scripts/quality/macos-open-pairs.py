@@ -42,6 +42,7 @@ def main():
                 "bun",
                 "tests/native/platform-smoke.ts",
             ]
+            load = os.getloadavg()
             started = time.monotonic_ns()
             process = subprocess.Popen(
                 command,
@@ -94,6 +95,7 @@ def main():
                 "timedOut": timed_out,
                 "status": status,
                 "wallMs": duration,
+                "preLaunchLoad": load,
                 "parseError": parse_error,
                 "openMs": (returned - entered) / 1_000_000
                 if entered is not None and returned is not None
