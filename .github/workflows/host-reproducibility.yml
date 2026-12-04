@@ -116,7 +116,7 @@ jobs:
               $lld = Join-Path (rustc --print sysroot) 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
               if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $lld -PathType Leaf)) { throw 'Rust LLD is unavailable' }
               $separator = [string][char]31
-              $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$lld${separator}-C${separator}linker-flavor=msvc-lld"
+              $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$lld${separator}-C${separator}linker-flavor=lld-link"
               $expectedLinker = 'rust-lld.exe'
             }
             # Rust logs the command it actually executes. Keep the raw trace
