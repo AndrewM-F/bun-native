@@ -30,6 +30,32 @@ def report(nonce="same"):
 
 
 class NativeRuntimePairsTest(unittest.TestCase):
+    def test_development_control_runs_the_selected_module(self):
+        self.assertEqual(
+            PAIRS.mode_settings(["--solid-development-calibration"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--solid-development-extended"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
+            PAIRS.adapter_settings(["--solid-development-extended", "--adapter=solid"]),
+            ("solid", ["--solid-development-extended"]),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "baseline.js"
+            candidate = Path(directory) / "candidate.js"
+            base.touch()
+            candidate.touch()
+            self.assertEqual(
+                PAIRS.launch_module(base, str(candidate), "baseline"), base
+            )
+            self.assertEqual(
+                PAIRS.launch_module(base, str(candidate), "candidate"),
+                candidate.resolve(),
+            )
+
     def test_monitor_evidence_requires_one_positive_sample_count(self):
         self.assertEqual(
             PAIRS.monitored_samples('noise\n{"monitoredSamples": 42}\n'), 42

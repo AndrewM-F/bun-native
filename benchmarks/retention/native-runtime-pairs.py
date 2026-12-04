@@ -15,6 +15,14 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def launch_module(module, control_module, name):
+    return (
+        Path(control_module).resolve(strict=True)
+        if control_module and name == "candidate"
+        else module
+    )
+
+
 def monitored_samples(log):
     records = re.findall(r'"monitoredSamples"\s*:\s*(\d+)', log)
     if len(records) != 1 or int(records[0]) < 1:
@@ -67,6 +75,8 @@ def mode_settings(args):
         [],
         ["--calibration"],
         ["--performance"],
+        ["--solid-development-calibration"],
+        ["--solid-development-extended"],
         ["--aot-jit-present"],
         ["--aot-jit-present-extended"],
         ["--aot-jit-present-calibration"],
@@ -95,12 +105,19 @@ def mode_settings(args):
     )
     calibration = args in (
         ["--calibration"],
+        ["--solid-development-calibration"],
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed-calibration"],
     )
     performance = args in (["--performance"], ["--aot-trimmed-performance"])
     mounts = 2 if calibration else 100
-    iterations = 1000 if performance or (aot and not calibration) else 20
+    iterations = (
+        1000
+        if performance
+        or (aot and not calibration)
+        or args == ["--solid-development-extended"]
+        else 20
+    )
     return aot, calibration, performance, mounts, iterations
 
 
@@ -129,6 +146,8 @@ def adapter_settings(args):
                 ["--aot-trimmed-fast-edges"],
                 ["--aot-trimmed-calibration"],
                 ["--aot-trimmed-extended"],
+                ["--solid-development-calibration"],
+                ["--solid-development-extended"],
             )
         )
     ):
@@ -222,6 +241,7 @@ def main():
         or mode_args
         in (
             ["--aot-jit-present-extended"],
+            ["--solid-development-extended"],
             ["--aot-trimmed-extended"],
             ["--aot-trimmed-trace"],
             ["--aot-trimmed-root-callers"],
@@ -244,9 +264,9 @@ def main():
     control_kind = os.environ.get("BN_CONTROL_KIND")
     monitor = os.environ.get("BN_MONITOR_CONTROLLER")
     if monitor and (
-        adapter != "solid" or not aot or (baseline != candidate and not control_module)
+        adapter != "solid" or (baseline != candidate and not control_module)
     ):
-        raise ValueError("Monitor comparison requires matching Solid AOT sources")
+        raise ValueError("Monitor comparison requires matching Solid sources")
     if monitor:
         monitor = str(Path(monitor).resolve(strict=True))
     if bool(control_module) != bool(control_kind) or (
@@ -269,9 +289,11 @@ def main():
             ["--aot-trimmed-extended"],
             ["--aot-jit-present-calibration"],
             ["--aot-jit-present-extended"],
+            ["--solid-development-calibration"],
+            ["--solid-development-extended"],
         )
     ):
-        raise ValueError("Solid control requires the untraced Solid AOT modes")
+        raise ValueError("Solid control requires an untraced Solid mode")
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
     execution = (
         "JIT-removed AOT diagnostic"
@@ -310,7 +332,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args == ['--solid-development-extended'] else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -326,7 +348,7 @@ def main():
         nonce = str(uuid.uuid4())
         command = [str(runtimes[name])]
         if not aot:
-            command.append(str(module))
+            command.append(str(launch_module(module, control_module, name)))
         command += [
             "--host",
             str(host),
@@ -356,7 +378,11 @@ def main():
             trace_dir = dest / "collector-trace"
             trace_dir.mkdir()
             env["BN_COLLECTOR_TRACE_DIR"] = str(trace_dir)
-        if not performance and not aot:
+        if (
+            not performance
+            and not aot
+            and mode_args != ["--solid-development-extended"]
+        ):
             env["BUN_JSC_useDFGJIT"] = "0"
         env.pop("BUN_NATIVE_EVIDENCE_LOG", None)
         env.pop("BUN_NATIVE_EVIDENCE_NONCE", None)
