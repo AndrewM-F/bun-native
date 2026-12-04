@@ -3809,6 +3809,7 @@ jobs:
           path: |
             ${{ runner.temp }}/canary-native-trace/
             !${{ runner.temp }}/canary-native-trace/**/*.exe
+            !${{ runner.temp }}/canary-native-trace/**/*.pdb
           if-no-files-found: warn
           retention-days: 30
 
