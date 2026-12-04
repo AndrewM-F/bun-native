@@ -97,3 +97,18 @@ test('event contract parsing supports both activity syntaxes and fails closed', 
     'missing pull_request.types'
   )
 })
+
+test('macOS open sampling requires an explicit diagnostic dispatch', () => {
+  const source = readFileSync(join(root, '.github/workflows/native-architectures.yml'), 'utf8')
+  const workflow = Bun.YAML.parse(source) as {
+    on: { workflow_dispatch: { inputs: Record<string, { default: boolean }> } }
+    jobs: Record<string, { steps: { name?: string; env?: Record<string, string> }[] }>
+  }
+  expect(workflow.on.workflow_dispatch.inputs['macos-open-sample']?.default).toBe(false)
+  const smoke = workflow.jobs['macos-x64']?.steps.find(
+    (step) => step.name === 'Development actual native paint and lifecycle'
+  )
+  expect(smoke?.env?.['BUN_NATIVE_MACOS_OPEN_SAMPLE']).toBe(
+    "${{ github.event_name == 'workflow_dispatch' && inputs.macos-open-sample && '1' || '0' }}"
+  )
+})
