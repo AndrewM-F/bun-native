@@ -591,7 +591,21 @@ test('updates remain usable while an older release executable is running', async
       await Bun.sleep(10)
     expect(existsSync(ready)).toBe(true)
     expect(await installVersion(2)).toMatchObject({ code: 0, err: '' })
-    expect(await installVersion(3)).toMatchObject({ code: 0, err: '' })
+    const third = await installVersion(3)
+    const observed = JSON.parse(await readFile(join(root, 'state.json'), 'utf8')) as {
+      current: { version: string }
+      previous: { version: string }
+    }
+    const versions = await readdir(join(root, 'versions'))
+    console.log(
+      JSON.stringify({
+        third,
+        current: observed.current.version,
+        previous: observed.previous.version,
+        versions,
+      })
+    )
+    expect(third).toMatchObject({ code: 0, err: '' })
     expect(child.exitCode).toBeNull()
   } finally {
     await writeFile(stop, '')
