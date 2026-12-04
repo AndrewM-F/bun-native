@@ -37,7 +37,13 @@ SOURCES = {
 }
 
 
-def plan(root):
+WEAK_SOURCE = (
+    "webkit-source/Source/JavaScriptCore/runtime/JSWeakObjectRef.cpp",
+    "75cf87f1f6986795288992a3e38ce152b658d91ff4d09137504414d031affad2",
+)
+
+
+def plan(root, callers=False):
     sources = {}
     for key, (relative, expected) in SOURCES.items():
         data = (root / relative).read_bytes()
@@ -58,16 +64,27 @@ def plan(root):
         b"TinyBloomFilter<uintptr_t> boxedWasmCalleeFilter, MarkHook&, const void* = nullptr) WTF_REQUIRES_SHARED_CAPABILITY(markerWithWorldStoppedRole);",
     )
     machine = TRACE.transform_machine(sources["machine"])
-    return dict(
+    adjusted = dict(
         zip(SOURCES, (roots, visitor, bindings, declaration, machine), strict=True)
     )
+    if callers:
+        weak = (root / WEAK_SOURCE[0]).read_bytes()
+        if TRACE.sha(weak) != WEAK_SOURCE[1]:
+            raise ValueError("Unexpected canary WeakRef source")
+        adjusted["visitor"] = TRACE.transform_null_parent_callers(visitor)
+        adjusted["bindings"] = TRACE.transform_unwind(
+            TRACE.transform_clear_bounds(bindings)
+        )
+        adjusted["weak"] = TRACE.transform_weak_refs(weak)
+    return adjusted
 
 
 def main():
     if (
         os.name != "nt"
         or os.environ.get("GITHUB_ACTIONS") != "true"
-        or len(sys.argv) != 2
+        or len(sys.argv) not in (2, 3)
+        or (len(sys.argv) == 3 and sys.argv[2] != "--callers")
     ):
         raise ValueError(
             "Requires a disposable Windows Actions source checkout and manifest"
@@ -79,11 +96,17 @@ def main():
         or manifest.exists()
     ):
         raise ValueError("Unexpected manifest path")
-    adjusted = plan(root)
+    callers = len(sys.argv) == 3
+    adjusted = plan(root, callers=callers)
+    source_paths = SOURCES | ({"weak": WEAK_SOURCE} if callers else {})
     header = root / "webkit-source/Source/JavaScriptCore/heap/BNCollectorTraceBuffer.h"
     if header.exists():
         raise ValueError("Trace header already exists")
     data = (HERE / "collector-trace-buffer.h").read_bytes()
+    unwind_path = root / "bun-source/src/jsc/bindings/BNCollectorUnwind.h"
+    unwind_data = (HERE / "collector-unwind.h").read_bytes() if callers else None
+    if callers and unwind_path.exists():
+        raise ValueError("Unwind header already exists")
     manifest.write_text(
         json.dumps(
             {
@@ -91,14 +114,15 @@ def main():
                 "webkit": "0a29185701b5388b499ea9112f5003a3549e3423",
                 "sources": {
                     name: {
-                        "originalSha256": SOURCES[name][1],
+                        "originalSha256": source_paths[name][1],
                         "adjustedSha256": TRACE.sha(value),
                     }
                     for name, value in adjusted.items()
                 },
                 "headerSha256": TRACE.sha(data),
-                "eventKinds": list(range(1, 9)),
-                "scope": "development conservative scan only; incomplete edges and overflow invalidate absence claims",
+                "eventKinds": list(range(1, 18)) if callers else list(range(1, 9)),
+                "unwindHeaderSha256": TRACE.sha(unwind_data) if callers else None,
+                "scope": "development conservative scan and optional caller trace; incomplete edges and overflow invalidate absence claims",
             },
             indent=2,
         )
@@ -106,8 +130,10 @@ def main():
         encoding="utf-8",
     )
     header.write_bytes(data)
+    if callers:
+        unwind_path.write_bytes(unwind_data)
     for name, value in adjusted.items():
-        (root / SOURCES[name][0]).write_bytes(value)
+        (root / source_paths[name][0]).write_bytes(value)
 
 
 if __name__ == "__main__":

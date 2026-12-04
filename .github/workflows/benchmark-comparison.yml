@@ -29,6 +29,7 @@ on:
             'first-observation',
             'native-react-first-observation',
             'canary-origin-trace-build',
+            'canary-callers-trace-build',
             'canary-source-baseline-build',
             'canary-native-trace',
             'canary-native-trace-preflight',
@@ -3784,8 +3785,8 @@ jobs:
           retention-days: 30
 
   canary-origin-trace-build:
-    name: ${{ inputs.retention-diagnostic == 'canary-origin-trace-build' && 'Build current canary with bounded Windows collector trace' || 'Build matching uninstrumented current canary' }}
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-origin-trace-build", "canary-source-baseline-build"]'), inputs.retention-diagnostic)
+    name: ${{ inputs.retention-diagnostic == 'canary-source-baseline-build' && 'Build matching uninstrumented current canary' || inputs.retention-diagnostic == 'canary-callers-trace-build' && 'Build current canary with caller tracing' || 'Build current canary with bounded Windows collector trace' }}
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-origin-trace-build", "canary-callers-trace-build", "canary-source-baseline-build"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 240
     permissions:
@@ -3837,8 +3838,10 @@ jobs:
           if ((bun -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected bootstrap Bun' }
           python diagnostic/benchmarks/retention/shorten-canary-build.py (Join-Path $env:GITHUB_WORKSPACE 'bun-source') (Join-Path $env:GITHUB_WORKSPACE 'webkit-source') (Join-Path $env:RUNNER_TEMP 'canary-build-adjustments.json') --strong-timer
           if ($LASTEXITCODE -ne 0) { throw 'Canary build adjustment failed' }
-          if ('${{ inputs.retention-diagnostic }}' -eq 'canary-origin-trace-build') {
-            python diagnostic/benchmarks/retention/instrument-canary-collector.py (Join-Path $env:RUNNER_TEMP 'canary-trace-adjustments.json')
+          if ('${{ inputs.retention-diagnostic }}' -in @('canary-origin-trace-build', 'canary-callers-trace-build')) {
+            $traceArgs = @((Join-Path $env:RUNNER_TEMP 'canary-trace-adjustments.json'))
+            if ('${{ inputs.retention-diagnostic }}' -eq 'canary-callers-trace-build') { $traceArgs += '--callers' }
+            python diagnostic/benchmarks/retention/instrument-canary-collector.py @traceArgs
             if ($LASTEXITCODE -ne 0) { throw 'Canary trace adjustment failed' }
           }
       - name: Provision verified native build tools
@@ -3889,9 +3892,10 @@ jobs:
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ${{ inputs.retention-diagnostic == 'canary-origin-trace-build' && 'windows-canary-origin-trace-runtime' || 'windows-canary-source-baseline-runtime' }}
+          name: ${{ inputs.retention-diagnostic == 'canary-source-baseline-build' && 'windows-canary-source-baseline-runtime' || inputs.retention-diagnostic == 'canary-callers-trace-build' && 'windows-canary-callers-trace-runtime' || 'windows-canary-origin-trace-runtime' }}
           path: |
             bun-source/build/release-local/bun.exe
+            bun-source/build/release-local/bun-profile.pdb
             ${{ runner.temp }}/canary-*-adjustments.json
             ${{ runner.temp }}/canary-runtime-hash.json
           if-no-files-found: warn
