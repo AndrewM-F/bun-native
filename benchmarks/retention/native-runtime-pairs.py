@@ -322,16 +322,20 @@ def main():
     aliases = {
         "--solid-sync-calibration": "--solid-original-calibration",
         "--react-sync-calibration": "--react-first-calibration",
+        "--aot-current-calibration": "--aot-trimmed-calibration",
+        "--aot-current-extended": "--aot-trimmed-extended",
     }
     raw_args = sys.argv[6:]
-    sync_calibration = bool(raw_args and raw_args[0] in aliases)
-    if sync_calibration:
-        raw_args = [aliases[raw_args[0]], *raw_args[1:]]
+    selected_alias = raw_args[0] if raw_args and raw_args[0] in aliases else None
+    if selected_alias:
+        raw_args = [aliases[selected_alias], *raw_args[1:]]
     adapter, mode_args = adapter_settings(raw_args)
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
-        30
-        if sync_calibration
+        100
+        if selected_alias == "--aot-current-extended"
+        else 30
+        if selected_alias
         else 100
         if mode_args in (["--react-original-extended"], ["--solid-original-extended"])
         else 80
@@ -510,7 +514,7 @@ def main():
                 if concurrent_control
                 else {},
                 "pairs": pair_count,
-                "syncPlanCalibration": sync_calibration,
+                "diagnosticAlias": selected_alias,
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",

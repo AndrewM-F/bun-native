@@ -30,6 +30,7 @@ on:
             'native-react-first-observation',
             'native-react-original-extended',
             'native-solid-original-extended',
+            'native-current-aot-sample',
             'native-concurrent-jit-control',
             'native-concurrent-jit-calibration',
             'native-osr-jit-calibration',
@@ -4204,6 +4205,114 @@ jobs:
         with:
           name: native-concurrent-${{ matrix.adapter }}
           path: ${{ runner.temp }}/native-concurrent-${{ matrix.adapter }}/
+          if-no-files-found: warn
+          retention-days: 30
+
+  native-current-aot-sample:
+    name: Sample unchanged JIT-free AOT retention (${{ matrix.adapter }})
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'native-current-aot-sample'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        adapter: [react, solid]
+    env:
+      ADAPTER: ${{ matrix.adapter }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Build native host and source-matched Solid controls
+        run: |
+          if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
+          if ((bun -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected Bun revision' }
+          $root = Join-Path $env:RUNNER_TEMP 'native-current-aot-${{ matrix.adapter }}'
+          New-Item -ItemType Directory $root | Out-Null
+          "AOT_SAMPLE_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $fixture = if ($env:ADAPTER -eq 'solid') { 'benchmarks/solid/reactive.tsx' } else { 'benchmarks/solid/react.tsx' }
+          $env:CONTROL_FRAMEWORK = $env:ADAPTER
+          $env:CONTROL_ENTRY = $fixture
+          Copy-Item $fixture (Join-Path $root 'fixture-original.tsx')
+          $transform = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-first-observation.py'
+          $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:process.env.CONTROL_FRAMEWORK,entry:process.env.CONTROL_ENTRY,outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          try {
+            foreach ($variant in @('baseline', 'pin-root')) {
+              Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
+              if ($variant -eq 'pin-root') {
+                $pinMode = if ($env:ADAPTER -eq 'solid') { 'pin-solid-root' } else { 'pin-listener' }
+                python $transform $pinMode (Join-Path $root 'fixture-original.tsx') $fixture
+                if ($LASTEXITCODE -ne 0) { throw 'Root pin transform failed' }
+              }
+              $env:CONTROL_OUT = Join-Path $root $variant
+              bun -e $bundle
+              if ($LASTEXITCODE -ne 0) { throw "$variant bundle failed" }
+              $module = Join-Path $env:CONTROL_OUT 'application.js'
+              $app = Join-Path $env:CONTROL_OUT 'application.exe'
+              bun --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "$variant-compile.log")
+              if ($LASTEXITCODE -ne 0) { throw "$variant compilation failed" }
+              $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
+              bun -e $inspect $app *> (Join-Path $root "$variant-inspection.json")
+              if ($LASTEXITCODE -ne 0) { throw "$variant AOT inspection failed" }
+              Get-FileHash -Algorithm SHA256 $fixture, $module, $app | ConvertTo-Json | Set-Content (Join-Path $root "$variant-hashes.json")
+            }
+          } finally {
+            Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
+          }
+          Get-FileHash -Algorithm SHA256 -Path @((Resolve-Path 'target/release/bun-native-host.exe').Path, (Get-Command bun.exe).Source) | ConvertTo-Json | Set-Content (Join-Path $root 'runtime-hashes.json')
+      - name: Verify a deliberately pinned target remains observable
+        run: |
+          $root = $env:AOT_SAMPLE_ROOT
+          $runtime = Join-Path $root 'pin-root/application.exe'
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $nonce = [guid]::NewGuid().ToString()
+          $report = Join-Path $root 'pinned-result.json'
+          & $runtime --host $hostBinary --output $report --nonce $nonce --mode aot --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $root 'pinned-output.log')
+          $code = $LASTEXITCODE
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
+          $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
+          $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
+          if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned render-root positive control was not observed' }
+          foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
+          $global:LASTEXITCODE = 0
+      - name: Sample unchanged native AOT workload
+        run: |
+          $root = $env:AOT_SAMPLE_ROOT
+          $runtime = Join-Path $root 'baseline/application.exe'
+          $module = Join-Path $root 'baseline/application.js'
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
+          $adapterArgs = if ($env:ADAPTER -eq 'solid') { @('--adapter=solid') } else { @() }
+          python $driver $hostBinary $module $runtime $runtime (Join-Path $root 'calibration') --aot-current-calibration @adapterArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Native paint calibration was invalid' }
+          python $driver $hostBinary $module $runtime $runtime (Join-Path $root 'original-pairs') --aot-current-extended @adapterArgs
+          if ($LASTEXITCODE -ne 0) { throw 'Original native comparison was invalid' }
+      - name: Retain every control and failure
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-current-aot-${{ matrix.adapter }}
+          path: |
+            ${{ runner.temp }}/native-current-aot-${{ matrix.adapter }}/
+            !${{ runner.temp }}/native-current-aot-${{ matrix.adapter }}/**/*.exe
           if-no-files-found: warn
           retention-days: 30
 
