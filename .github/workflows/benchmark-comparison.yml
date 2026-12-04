@@ -4369,7 +4369,7 @@ jobs:
       ADAPTER: ${{ matrix.adapter }}
       SYNC_AOT: ${{ inputs.retention-diagnostic == 'native-sync-aot-pairs' }}
       HISTORICAL_AOT: ${{ contains(fromJSON('["native-historical-aot-pairs", "native-midpoint-aot-pairs"]'), inputs.retention-diagnostic) }}
-      BN_CANDIDATE_BUN_REVISION: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || inputs.retention-diagnostic == 'native-midpoint-aot-pairs' && '447ff870b60927c12b8d389c117d5993cedb7567' || '' }}
+      BN_CANDIDATE_BUN_REVISION: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || inputs.retention-diagnostic == 'native-midpoint-aot-pairs' && '7bb427f3be953a1a9bf575ee8c87dc0946106de1' || '' }}
       GH_TOKEN: ${{ github.token }}
     defaults:
       run:
@@ -4427,12 +4427,12 @@ jobs:
           } else {
             $pin = Get-Content -Raw toolchain.json | ConvertFrom-Json -AsHashtable
             $pin.bun.revision = $env:BN_CANDIDATE_BUN_REVISION
-            $pin.bun.cliRevision = '1.4.4-canary.1+447ff870b'
+            $pin.bun.cliRevision = '1.4.6-canary.1+7bb427f3b'
             $pin.bun.packages['win32-x64'] = @{
-              name = '@oven/bun-windows-x64'; version = '1.4.4-canary.20261111.1+447ff87'
-              url = 'https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.4-canary.20261111.1.tgz'
-              integrity = 'sha512-IqYJxVia0CsWEvrkbjekcL8QNiNJm44PrzkShyeHwDq5GuJeRyQcXVWGsyq2malzVHRKE63C2U6KXkc3gy2Xdw=='
-              unpackedSize = 154190851
+              name = '@oven/bun-windows-x64'; version = '1.4.5-canary.20261120.1+7bb427f'
+              url = 'https://registry.npmjs.org/@oven/bun-windows-x64/-/bun-windows-x64-1.4.5-canary.20261120.1.tgz'
+              integrity = 'sha512-tekkM05MRHeosfwWD26hKJ1c9HB4qmQqQkjPfBQhFAljPoA1hj5N5YqPSNYtgRWn69tPJv7mnnzyDJLE3gLOyQ=='
+              unpackedSize = 166242819
             }
             $pin | ConvertTo-Json -Depth 30 | Set-Content -Encoding utf8 $manifest
           }
