@@ -36,12 +36,25 @@ def paint_identity(value):
     return renderer, nodes
 
 
-def check(root):
+def check(root, specs=None):
     blocks = []
     paints = None
     target = None
     hosts = {}
-    for index, commit in enumerate(COMMITS):
+    if specs is None:
+        specs = [
+            {
+                "commit": commit,
+                "host": HOSTS[index],
+                "revision": REVISIONS[commit],
+                "dirty": False,
+            }
+            for index, commit in enumerate(COMMITS)
+        ]
+    if not specs:
+        raise ValueError("comparison has no blocks")
+    for index, spec in enumerate(specs):
+        commit = spec["commit"]
         directory = root / f"block-{index}"
         if (root / f"block-{index}.exit").read_text().strip() != "0":
             raise ValueError(f"block {index} exited unsuccessfully")
@@ -49,8 +62,8 @@ def check(root):
         if (
             report["status"] != "passed"
             or report["source"]["commit"] != commit
-            or report["source"]["dirty"]
-            or report["toolchain"]["bunRevision"] != REVISIONS[commit]
+            or report["source"]["dirty"] is not spec["dirty"]
+            or report["toolchain"]["bunRevision"] != spec["revision"]
         ):
             raise ValueError(f"block {index} failed or has the wrong source")
         if target is None:
@@ -60,7 +73,7 @@ def check(root):
         if any(item["status"] != "passed" for item in report["launches"]):
             raise ValueError(f"block {index} contains a failed launch")
         host = report["nativeHost"]["sha256"]
-        host_source = HOSTS[index]
+        host_source = spec["host"]
         if host_source in hosts and hosts[host_source] != host:
             raise ValueError(f"block {index} changed its native host")
         hosts[host_source] = host
@@ -126,7 +139,7 @@ def check(root):
                 "samples_ms": summary,
             }
         )
-    if len(set(hosts.values())) != 2:
+    if len(set(hosts.values())) != len(hosts):
         raise ValueError("comparison variants did not use distinct native hosts")
     return {
         "blocks": blocks,
