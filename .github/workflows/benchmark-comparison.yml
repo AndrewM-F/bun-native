@@ -3870,7 +3870,7 @@ jobs:
           retention-days: 30
 
   canary-origin-trace-build:
-    name: ${{ inputs.retention-diagnostic == 'canary-trim-lto-off-build' && 'Build trimmable canary without LTO' || inputs.retention-diagnostic == 'canary-source-baseline-build' && 'Build matching uninstrumented current canary' || inputs.retention-diagnostic == 'canary-fast-trace-build' && 'Build current canary with fast-edge tracing' || inputs.retention-diagnostic == 'canary-callers-trace-build' && 'Build current canary with caller tracing' || 'Build current canary with bounded Windows collector trace' }}
+    name: ${{ inputs.retention-diagnostic == 'canary-plan-count-build' && 'Build current canary with JIT plan counts' || inputs.retention-diagnostic == 'canary-trim-lto-off-build' && 'Build trimmable canary without LTO' || inputs.retention-diagnostic == 'canary-source-baseline-build' && 'Build matching uninstrumented current canary' || inputs.retention-diagnostic == 'canary-fast-trace-build' && 'Build current canary with fast-edge tracing' || inputs.retention-diagnostic == 'canary-callers-trace-build' && 'Build current canary with caller tracing' || 'Build current canary with bounded Windows collector trace' }}
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-origin-trace-build", "canary-callers-trace-build", "canary-fast-trace-build", "canary-source-baseline-build", "canary-sync-plans-build", "canary-plan-count-build", "canary-trim-base-build", "canary-trim-candidate-build", "canary-trim-lto-off-build"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 240
@@ -4008,7 +4008,7 @@ jobs:
           retention-days: 30
 
   canary-sync-plans-native:
-    name: Compare explicit-GC JIT plan control (${{ matrix.adapter }})
+    name: ${{ inputs.retention-diagnostic == 'canary-plan-count-native' && 'Compare JIT plan counts' || 'Compare explicit-GC JIT plan control' }} (${{ matrix.adapter }})
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-sync-plans-native", "canary-plan-count-native"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
