@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.37.11](https://github.com/AndrewM-F/bun-native/compare/v0.37.10...v0.37.11) (2026-12-04)
+
+
+### Bug Fixes
+
+* **benchmark:** reject incomplete paired runs ([#831](https://github.com/AndrewM-F/bun-native/issues/831)) ([4163114](https://github.com/AndrewM-F/bun-native/commit/4163114fa0d698b60b295367ec5a1dbc382823d3))
+* **ci:** retry transient Rust toolchain network failures ([#832](https://github.com/AndrewM-F/bun-native/issues/832)) ([13dfa26](https://github.com/AndrewM-F/bun-native/commit/13dfa26781b99a345421ae154077543531ac30e7))
+* **deps:** update Windows bindings and compatible dependencies ([#835](https://github.com/AndrewM-F/bun-native/issues/835)) ([12c56c4](https://github.com/AndrewM-F/bun-native/commit/12c56c420fc5d4c4b02ba50a1b8b4519ca58afa4))
+* **tooling:** detect directory changes despite timestamp collisions ([#833](https://github.com/AndrewM-F/bun-native/issues/833)) ([3292f58](https://github.com/AndrewM-F/bun-native/commit/3292f58f1c2be85e44187743d77a9fe577bb51a6))
+
+
+### Performance
+
+* **protocol:** avoid leaf deletion traversal allocation ([#830](https://github.com/AndrewM-F/bun-native/issues/830)) ([291f4c0](https://github.com/AndrewM-F/bun-native/commit/291f4c04ff947b44de6cbc31f146af97eea786d8))
+* **renderer:** optimize wide sibling reorders ([#836](https://github.com/AndrewM-F/bun-native/issues/836)) ([5eea501](https://github.com/AndrewM-F/bun-native/commit/5eea5011bd95950d2733f793b434905f8dd6684a))
+
+
+### Tests
+
+* **macos:** capture stalled owned window opens ([#841](https://github.com/AndrewM-F/bun-native/issues/841)) ([f6f0325](https://github.com/AndrewM-F/bun-native/commit/f6f0325635d9767b7ffd3af8fb3c7919db11ecf2))
+* **update:** isolate rollback lifecycle cases ([#834](https://github.com/AndrewM-F/bun-native/issues/834)) ([8370729](https://github.com/AndrewM-F/bun-native/commit/8370729d1274cde27cd91c0594fecbc60cfee557))
+* **windows:** retain filetime subprocess failure details ([#837](https://github.com/AndrewM-F/bun-native/issues/837)) ([02ded69](https://github.com/AndrewM-F/bun-native/commit/02ded6961180ad24a149ff2ac8703c6b3fe25d38))
+
+
+### Maintenance
+
+* **deps:** update compatible JavaScript tools ([#840](https://github.com/AndrewM-F/bun-native/issues/840)) ([c3d0a3a](https://github.com/AndrewM-F/bun-native/commit/c3d0a3a68efa4f8aef4a224575f112dc8c71f898))
+
 ## [0.37.10](https://github.com/AndrewM-F/bun-native/compare/v0.37.9...v0.37.10) (2026-12-04)
 
 
