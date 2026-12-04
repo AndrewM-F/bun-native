@@ -604,6 +604,7 @@ test('updates remain usable while an older release executable is running', async
       previous: { version: string }
     }
     const versions = await readdir(join(root, 'versions'))
+    const launchAfterUpdate = cli('launch', '--root', root, '--', ...report, '0')
     console.log(
       JSON.stringify({
         third,
@@ -612,9 +613,12 @@ test('updates remain usable while an older release executable is running', async
         versions,
         beforeFiles,
         afterFiles,
+        launchAfterUpdate,
       })
     )
     expect(third).toMatchObject({ code: 0, err: '' })
+    expect(launchAfterUpdate).toMatchObject({ code: 0, err: '' })
+    expect(JSON.parse(launchAfterUpdate.out).label).toBe('live-3')
     expect(child.exitCode).toBeNull()
   } finally {
     await writeFile(stop, '')
