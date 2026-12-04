@@ -148,11 +148,16 @@ jobs:
           app="$RUNNER_TEMP/electrobun-evidence/native-aot"
           host="$GITHUB_WORKSPACE/target/release/bun-native-host"
           for mode in calibration trial; do
-            extra=()
-            if [[ "$mode" == trial ]]; then extra+=(--reference "$RUNNER_TEMP/electrobun-evidence/native-calibration/reference.png"); fi
-            bun benchmarks/comparison/macos-native-input.ts --app "$app" --host "$host" \
-              --platform "$RUNNER_TEMP/native-platform" --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
-              --input "$RUNNER_TEMP/electrobun-input" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode" "${extra[@]}"
+            if [[ "$mode" == trial ]]; then
+              bun benchmarks/comparison/macos-native-input.ts --app "$app" --host "$host" \
+                --platform "$RUNNER_TEMP/native-platform" --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
+                --input "$RUNNER_TEMP/electrobun-input" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode" \
+                --reference "$RUNNER_TEMP/electrobun-evidence/native-calibration/reference.png"
+            else
+              bun benchmarks/comparison/macos-native-input.ts --app "$app" --host "$host" \
+                --platform "$RUNNER_TEMP/native-platform" --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
+                --input "$RUNNER_TEMP/electrobun-input" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode"
+            fi
           done
       - name: Retain preflight results and failures
         if: ${{ always() }}
