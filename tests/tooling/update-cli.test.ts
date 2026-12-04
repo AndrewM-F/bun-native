@@ -614,15 +614,13 @@ test.each(['verified', 'script'] as const)(
               )
             ).created[0] as string,
           ]
-    const child = Bun.spawn(
-      [
-        ...prefix,
-        '-e',
-        `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
-      const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`,
-      ],
-      { stdout: 'pipe', stderr: 'pipe' }
+    const waitScript = join(work, 'wait.js')
+    await writeFile(
+      waitScript,
+      `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
+      const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`
     )
+    const child = Bun.spawn([...prefix, waitScript], { stdout: 'pipe', stderr: 'pipe' })
     try {
       const deadline = Date.now() + 30_000
       while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)

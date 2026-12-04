@@ -79,7 +79,7 @@ export function launcherScript(platform: Platform, root: string): string {
       'set "BUN_NATIVE_DATA_DIR=%BUN_NATIVE_ROOT%\\data"',
       '"%BUN_NATIVE_ROOT%\\%release%\\application.exe" %*',
       'set "result=%ERRORLEVEL%"',
-      'if "%result%"=="0" rmdir "%lease%"',
+      'rmdir "%lease%"',
       'exit /b %result%',
       '',
     ].join('\r\n')
@@ -99,7 +99,7 @@ export function launcherScript(platform: Platform, root: string): string {
     'export BUN_NATIVE_DATA_DIR',
     '"$BUN_NATIVE_ROOT/$release/application" "$@"',
     'result=$?',
-    '[ "$result" -ne 0 ] || rmdir "$lease"',
+    'rmdir "$lease"',
     'exit "$result"',
     '',
   ].join('\n')

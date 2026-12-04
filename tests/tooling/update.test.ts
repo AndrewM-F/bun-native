@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+  acquireReleaseLease,
   currentRelease,
   dataDirectory,
   directorySource,
@@ -718,4 +719,27 @@ test('release-update CLI rejects incomplete commands and never overwrites its ou
     data: 'removed',
   })
   expect(existsSync(root)).toBe(false)
+})
+
+test('launch leases reject stale releases and an uninstall barrier without leaving markers', async () => {
+  const root = join(await temporary(), 'install')
+  const first = await release('one', 1)
+  const state = await install(
+    root,
+    verifyUpdate(first.bytes, first.signature, signed, requirements),
+    directorySource(first.payload)
+  )
+  const leaseRoot = join(root, 'leases', state.current.directory.slice('versions/'.length))
+  await writeFile(join(root, 'uninstalling'), '')
+  await expect(acquireReleaseLease(root, state.current)).rejects.toThrow('current release changed')
+  expect(await readdir(leaseRoot)).toEqual([])
+  await recover(root)
+  const second = await release('two', 2)
+  await install(
+    root,
+    verifyUpdate(second.bytes, second.signature, signed, requirements),
+    directorySource(second.payload)
+  )
+  await expect(acquireReleaseLease(root, state.current)).rejects.toThrow('current release changed')
+  expect(await readdir(leaseRoot)).toEqual([])
 })

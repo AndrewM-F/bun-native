@@ -122,7 +122,7 @@ export async function runVerified(
     clearInterval(poll)
     await settle()
     if (health) await rm(health, { force: true })
-    if (code === 0) await releaseLease()
+    await releaseLease()
     const signal = child.signalCode as NodeJS.Signals | null
     return signal ? 128 + (constants.signals[signal] ?? 0) : code
   } finally {
