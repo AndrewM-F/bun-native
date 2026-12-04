@@ -89,7 +89,7 @@ jobs:
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected diagnostic revision' }
           $changed = @(git diff --name-only df31d170925cb51a1c78ba9acda53e1d6a686cd0 HEAD)
-          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/drag-drop.ts', 'tests/native/macos-drag-source.m') }).Count -gt 0) { throw 'Unexpected changes to main application or screen-reader fixture' }
+          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/drag-drop.ts', 'tests/native/macos-drag-source.m', 'tests/native/screen-reader.ts', 'tests/native/macos-accessibility-oracle.m') }).Count -gt 0) { throw 'Unexpected changes to main application or screen-reader fixture' }
           $root = Join-Path $env:RUNNER_TEMP 'macos-screen-reader-repeat'
           New-Item -ItemType Directory $root | Out-Null
           "SCREEN_REPEAT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -121,16 +121,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'VoiceOver setup failed' }
           bun scripts/quality/compile-aot-entries.ts --entry screen-reader --outdir (Join-Path $env:SCREEN_REPEAT 'package')
           if ($LASTEXITCODE -ne 0) { throw 'AOT fixture compilation or inspection failed' }
-      - name: Run five development and AOT repetitions
+      - name: Compare selection tracing in development and AOT
         run: |
           $package = Join-Path $env:SCREEN_REPEAT 'package'
           $manifest = Get-Content -Raw (Join-Path $package 'manifest.json') | ConvertFrom-Json
           $failures = @()
           try {
-            for ($i = 1; $i -le 5; $i++) {
+            for ($i = 1; $i -le 15; $i++) {
               $modes = if (($i % 2) -eq 1) { @('development', 'aot') } else { @('aot', 'development') }
               foreach ($mode in $modes) {
-                $evidence = Join-Path $env:SCREEN_REPEAT "$mode-$i"
+                $variants = if (($i % 2) -eq 1) { @('plain', 'trace') } else { @('trace', 'plain') }
+                foreach ($variant in $variants) {
+                $env:BUN_NATIVE_SR_SELECTION_TRACE = if ($variant -eq 'trace') { '1' } else { '0' }
+                $evidence = Join-Path $env:SCREEN_REPEAT "$mode-$variant-$i"
                 New-Item -ItemType Directory $evidence | Out-Null
                 $env:BUN_NATIVE_SR_EVIDENCE = $evidence
                 $env:BUN_NATIVE_SR_MODE = $mode
@@ -142,8 +145,9 @@ jobs:
                 $timedOut = !$process.WaitForExit(180000)
                 if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
                 $exitCode = $process.ExitCode
-                @{ mode = $mode; repetition = $i; timedOut = $timedOut; exitCode = $exitCode } | ConvertTo-Json | Out-File (Join-Path $evidence 'run-result.json')
-                if ($timedOut -or $exitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $evidence 'result.json') -PathType Leaf)) { $failures += "$mode repetition $i failed" }
+                @{ mode = $mode; variant = $variant; repetition = $i; timedOut = $timedOut; exitCode = $exitCode } | ConvertTo-Json | Out-File (Join-Path $evidence 'run-result.json')
+                if ($timedOut -or $exitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $evidence 'result.json') -PathType Leaf)) { $failures += "$mode $variant repetition $i failed" }
+                }
               }
             }
           } finally {

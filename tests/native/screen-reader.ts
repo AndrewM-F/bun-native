@@ -861,6 +861,22 @@ try {
       spoken = false
     })
     await Bun.sleep(settle)
+    if (
+      mac &&
+      process.env['BUN_NATIVE_SR_SELECTION_TRACE'] === '1' &&
+      ['Left', 'Home', 'Right', 'Shift+End', 'Backspace'].includes(label)
+    ) {
+      try {
+        console.log(
+          JSON.stringify({
+            selectionDiagnostic: label,
+            focused: JSON.parse(await run([axOracle!, 'focused-selection', String(pid)])),
+          })
+        )
+      } catch (error) {
+        console.error(JSON.stringify({ selectionDiagnostic: label, error: String(error) }))
+      }
+    }
     const phrases = reader.utterances().slice(from)
     // Capture only after the speech deadline and settle, so this diagnostic
     // cannot extend the existing window for a phrase to pass.
