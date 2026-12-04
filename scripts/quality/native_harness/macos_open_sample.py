@@ -53,7 +53,7 @@ def watch(app, host, output, nonce, stop):
             result = subprocess.run(
                 ["/usr/bin/sample", str(row["pid"]), "1"],
                 capture_output=True,
-                timeout=4,
+                timeout=8,
                 check=False,
             )
             (output / "open-stall-sample.txt").write_bytes(result.stdout[:262144])
@@ -69,13 +69,17 @@ def watch(app, host, output, nonce, stop):
             return
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         # The sampler is diagnostic only; retain a bounded type, never suppress smoke failure.
-        (output / "open-stall-sample.json").write_text(
-            json.dumps(
-                {
-                    "status": "unavailable",
-                    "phase": phase,
-                    "errorType": type(error).__name__,
-                }
-            )
-            + "\n"
-        )
+        metadata = {
+            "status": "unavailable",
+            "phase": phase,
+            "errorType": type(error).__name__,
+        }
+        if (
+            phase == "sample"
+            and isinstance(error, subprocess.TimeoutExpired)
+            and error.output
+        ):
+            partial = error.output[:262144]
+            (output / "open-stall-sample.txt").write_bytes(partial)
+            metadata["partialBytes"] = len(partial)
+        (output / "open-stall-sample.json").write_text(json.dumps(metadata) + "\n")

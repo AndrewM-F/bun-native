@@ -27,7 +27,9 @@ class OpenSampleTests(unittest.TestCase):
         )
         self.assertIsNone(sample.pending_open([{**enter, "source": "transport"}]))
 
-    def exercise(self, owned_pid, exit_code=0, changed_start=False):
+    def exercise(
+        self, owned_pid, exit_code=0, changed_start=False, sample_timeout=False
+    ):
         enter = {
             "source": "native",
             "phase": "open_window_enter",
@@ -64,6 +66,11 @@ class OpenSampleTests(unittest.TestCase):
                 patch.object(
                     sample.subprocess,
                     "run",
+                    side_effect=subprocess.TimeoutExpired(
+                        "sample", 8, output=b"partial stack"
+                    )
+                    if sample_timeout
+                    else None,
                     return_value=SimpleNamespace(
                         returncode=exit_code, stdout=b"stack", stderr=b""
                     ),
@@ -81,6 +88,20 @@ class OpenSampleTests(unittest.TestCase):
         self.assertEqual(metadata["status"], "sampled")
         self.assertEqual(output, b"stack")
         self.assertEqual(run.call_args.args[0], ["/usr/bin/sample", "12", "1"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 8)
+
+    def test_preserves_bounded_partial_sample_on_timeout(self):
+        metadata, output, _ = self.exercise(12, sample_timeout=True)
+        self.assertEqual(
+            metadata,
+            {
+                "status": "unavailable",
+                "phase": "sample",
+                "errorType": "TimeoutExpired",
+                "partialBytes": 13,
+            },
+        )
+        self.assertEqual(output, b"partial stack")
 
     def test_refuses_a_different_owned_host(self):
         metadata, output, run = self.exercise(13)

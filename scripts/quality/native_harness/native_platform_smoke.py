@@ -609,7 +609,8 @@ def main():
     finally:
         stop_open_sampler.set()
         if open_sampler is not None:
-            open_sampler.join(timeout=5)
+            # Two bounded process-table reads and the sample may still be in flight.
+            open_sampler.join(timeout=20)
         # The trusted fixture checks abort while awaiting every private command,
         # then joins the runtime's bounded native shutdown and child exit.
         (output / "abort").touch()
