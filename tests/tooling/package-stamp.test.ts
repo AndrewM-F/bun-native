@@ -1,7 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { mkdir, readFile, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { stampFile } from '../../scripts/native/package-stamp.ts'
 import { createProject, readProject } from '../../scripts/native/project.ts'
@@ -85,6 +95,29 @@ describe('standalone verification stamp (inert installed package fixture)', () =
 
       const shadow = join(core, 'src/index.js')
       await writeFile(shadow, 'throw new Error("unlisted")\n')
+      // Simulate a directory timestamp collision: Windows can report the
+      // same identity before and after an entry is added. Preserve any
+      // recorded directory listing while matching the current metadata.
+      const file = stampFile(project)
+      const collisionStamp = await Bun.file(file).json()
+      const sourceDirectory = join(core, 'src')
+      const metadata = await lstat(sourceDirectory, { bigint: true })
+      const directoryKey = 'node_modules/@bun-native/core/src'
+      const identity = collisionStamp.entries[directoryKey].split(':') as string[]
+      identity.splice(
+        0,
+        6,
+        ...[
+          metadata.dev,
+          metadata.ino,
+          metadata.mode,
+          metadata.size,
+          metadata.mtimeNs,
+          metadata.ctimeNs,
+        ].map(String)
+      )
+      collisionStamp.entries[directoryKey] = identity.join(':')
+      await writeFile(file, JSON.stringify(collisionStamp))
       await expect(readProject(repository, project, stamped)).rejects.toThrow(
         'file inventory differs'
       )
@@ -142,7 +175,6 @@ describe('standalone verification stamp (inert installed package fixture)', () =
       await markStamp(project)
 
       // A stamp for another framework, a corrupt stamp or a missing one is a miss.
-      const file = stampFile(project)
       const stamp = await Bun.file(file).json()
       await writeFile(file, JSON.stringify({ ...stamp, framework: 'react' }))
       expect(await hit(project)).toBe(false)
