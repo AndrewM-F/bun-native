@@ -4423,8 +4423,12 @@ jobs:
           [IO.File]::WriteAllBytes($manifest, [Convert]::FromBase64String(($content -join '')))
           if ((Get-FileHash -Algorithm SHA256 $manifest).Hash -cne '9F4D9362CB4CC38C0F4E705295789A0CBFEC46FFDD007E0541B9441A7C3003A7') { throw 'Historical manifest mismatch' }
           $destination = Join-Path $env:RUNNER_TEMP 'historical-bun'
-          node scripts/install-bun.mjs --destination $destination --manifest $manifest
-          if ($LASTEXITCODE -ne 0) { throw 'Historical compiler installation failed' }
+          $githubPath = $env:GITHUB_PATH
+          try {
+            Remove-Item Env:GITHUB_PATH
+            node scripts/install-bun.mjs --destination $destination --manifest $manifest
+            if ($LASTEXITCODE -ne 0) { throw 'Historical compiler installation failed' }
+          } finally { $env:GITHUB_PATH = $githubPath }
           $old = Join-Path $destination 'bun.exe'
           if ((& $old -e 'process.stdout.write(Bun.revision)') -cne 'b1007f1177fd402fae67387b8548cae5ae9b5707' -or $LASTEXITCODE -ne 0) { throw 'Historical compiler revision mismatch' }
           "BASE_COMPILER=$((Get-Command bun.exe).Source)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
