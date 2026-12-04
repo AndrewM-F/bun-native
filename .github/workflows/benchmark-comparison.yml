@@ -148,6 +148,10 @@ on:
         description: Compare Solid controls using the pinned distributed Windows compiler
         type: boolean
         default: false
+      solid-canary-runtime:
+        description: Compare the pinned compiler with the independently verified newer distributed canary
+        type: boolean
+        default: false
       solid-monitor-control:
         description: Compare one Solid executable with and without Windows process sampling
         type: boolean
@@ -1741,6 +1745,7 @@ jobs:
       SOLID_FIXTURE_CONTROL: ${{ inputs.solid-fixture-control == true }}
       SOLID_COMBINED_CONTROL: ${{ inputs.solid-combined-control == true }}
       SOLID_DISTRIBUTED_RUNTIME: ${{ inputs.solid-distributed-runtime == true }}
+      SOLID_CANARY_RUNTIME: ${{ inputs.solid-canary-runtime == true }}
       SOLID_MONITOR_CONTROL: ${{ inputs.solid-monitor-control == true }}
       SOLID_CYCLE_CONTROL: ${{ inputs.solid-cycle-control == true }}
       SOLID_DEVELOPMENT_CONTROL: ${{ inputs.solid-development-control == true }}
@@ -1882,9 +1887,10 @@ jobs:
           $otherControl = @($env:SOLID_PARENT_CONTROL, $env:SOLID_ERROR_CONTROL, $env:SOLID_FIXTURE_CONTROL, $env:SOLID_COMBINED_CONTROL) -contains 'true'
           if ($env:SOLID_CYCLE_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $otherControl)) { throw 'Cycle control requires the distributed runtime and excludes other source controls' }
           $sourceControl = $otherControl -or $env:SOLID_CYCLE_CONTROL -eq 'true'
+          if ($env:SOLID_CANARY_RUNTIME -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or $sourceControl -or $env:SOLID_MONITOR_CONTROL -eq 'true' -or $env:SOLID_DEVELOPMENT_CONTROL -eq 'true')) { throw 'Canary comparison requires unchanged distributed AOT fixtures and excludes other controls' }
           if ($env:SOLID_DEVELOPMENT_CONTROL -eq 'true' -and ($env:SOLID_DISTRIBUTED_RUNTIME -ne 'true' -or -not $sourceControl)) { throw 'Development control requires the distributed runtime and one source control' }
           if ($env:SOLID_MONITOR_CONTROL -eq 'true' -and $env:SOLID_DISTRIBUTED_RUNTIME -ne 'true') { throw 'Monitor control requires the distributed runtime' }
-          if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or (-not $sourceControl -and $env:SOLID_MONITOR_CONTROL -ne 'true'))) { throw 'Distributed control requires one Solid source or monitor control' }
+          if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true' -and ($env:TRACE_ADAPTER -ne 'solid' -or $env:TRACE_FAST_EDGES -ne 'true' -or (-not $sourceControl -and $env:SOLID_MONITOR_CONTROL -ne 'true' -and $env:SOLID_CANARY_RUNTIME -ne 'true'))) { throw 'Distributed control requires one Solid source, monitor, or canary control' }
           $expectedRevision = if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') { '17f3a9490386a459c78cd897ee22fcf562bf3747' } elseif ($env:TRACE_ADAPTER -eq 'solid') { '76f38cc652d0b65e9258de9924a0a504692c970c' } elseif ($env:NOINLINE -eq 'true' -or $env:TRACE_COMBINED -eq 'true') { 'c801653a1dd37d738122b7e99f5af8923efc377f' } else { 'd4074b2ee22cb5d6a9926cae9193bbbd6d2803ef' }
           if ($LASTEXITCODE -ne 0 -or $revision -ne $expectedRevision) { throw 'Unexpected main source revision' }
           $sources = @{
@@ -2023,17 +2029,32 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native diagnostic bundle failed' }
           $module = Join-Path $env:CONTROL_OUT 'application.js'
           $inspect = if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') { 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); let runtime=null; let runtimeInspectionError=null; try { runtime=inspectBunRuntime(process.argv[1]) } catch (error) { runtimeInspectionError=String(error) } console.log(JSON.stringify({graph,runtime,runtimeInspectionError},null,2)); if (!graph.hasCompiledProgram) throw new Error("Expected compiled program")' } else { 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")' }
+          if ($env:SOLID_CANARY_RUNTIME -eq 'true') { $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")' }
           if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') {
             $distributed = (Get-Command bun.exe -ErrorAction Stop).Source
             $revision = & $distributed -e 'console.log(Bun.revision)'
             if ($LASTEXITCODE -ne 0 -or $revision -cne 'b1007f1177fd402fae67387b8548cae5ae9b5707') { throw 'Unexpected distributed compiler revision' }
             Get-FileHash -Algorithm SHA256 $distributed | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'distributed-compiler-hash.json')
+            if ($env:SOLID_CANARY_RUNTIME -eq 'true') {
+              $archive = npm pack '@oven/bun-windows-x64@1.4.5-canary.20261203.1' --silent --pack-destination $root
+              if ($LASTEXITCODE -ne 0 -or @($archive).Count -ne 1) { throw 'Canary package download failed' }
+              if ((Get-FileHash -Algorithm SHA512 (Join-Path $root $archive)).Hash -ne 'a2bc011c30bf66916e34f65c05abc9d5f4d188063bf4dae73685a69d828e79d5bef6bbb7d2fdf709b0603462c5d82bb8453cda7edde8f56f0bb7caa7ba9a2358') { throw 'Canary archive checksum mismatch' }
+              tar -xzf (Join-Path $root $archive) -C $root
+              if ($LASTEXITCODE -ne 0) { throw 'Canary package extraction failed' }
+              $canary = Join-Path $root 'package/bin/bun.exe'
+              if ((Get-FileHash -Algorithm SHA256 $canary).Hash -ne 'ede5c62705ecc4ce403dd4e1d6b70ae9e05b2fb86e35fb18cbeceb2131249644') { throw 'Canary executable checksum mismatch' }
+              $canaryRevision = & $canary -e 'process.stdout.write(Bun.revision)'
+              if ($LASTEXITCODE -ne 0 -or $canaryRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected canary compiler revision' }
+              $env:BN_CANDIDATE_BUN_REVISION = $canaryRevision
+              Get-FileHash -Algorithm SHA256 $canary | ConvertTo-Json | Set-Content -Encoding utf8 (Join-Path $root 'canary-compiler-hash.json')
+            }
           }
           foreach ($entry in @(@{name='baseline'; runtime=$env:BASELINE_RUNTIME}, @{name='candidate'; runtime=$env:SOURCE_RUNTIME})) {
             $app = Join-Path $root "native-$($entry.name)-aot.exe"
             $entryModule = $module
             $entryRuntime = $entry.runtime
             if ($env:SOLID_DISTRIBUTED_RUNTIME -eq 'true') { $entryRuntime = $distributed }
+            if ($env:SOLID_CANARY_RUNTIME -eq 'true' -and $entry.name -eq 'candidate') { $entryRuntime = $canary }
             if ($entry.name -eq 'candidate' -and ($env:SOLID_PARENT_CONTROL -eq 'true' -or $env:SOLID_ERROR_CONTROL -eq 'true' -or $env:SOLID_FIXTURE_CONTROL -eq 'true' -or $env:SOLID_COMBINED_CONTROL -eq 'true' -or $env:SOLID_CYCLE_CONTROL -eq 'true')) {
               if ($env:SOLID_CYCLE_CONTROL -eq 'true') {
                 python (Join-Path $env:GITHUB_WORKSPACE 'benchmarks/retention/solid-cycle-control.py') benchmarks/solid/workload.ts (Join-Path $root 'solid-cycle-control.json')

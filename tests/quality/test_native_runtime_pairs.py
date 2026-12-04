@@ -30,6 +30,20 @@ def report(nonce="same"):
 
 
 class NativeRuntimePairsTest(unittest.TestCase):
+    def test_runtime_revisions_are_bound_separately_and_must_be_complete(self):
+        baseline, candidate = "a" * 40, "b" * 40
+        self.assertEqual(
+            PAIRS.runtime_revisions(baseline),
+            {"baseline": baseline, "candidate": baseline},
+        )
+        self.assertEqual(
+            PAIRS.runtime_revisions(baseline, candidate),
+            {"baseline": baseline, "candidate": candidate},
+        )
+        for bad in ("c" * 39, "F" * 40, "z" * 40):
+            with self.assertRaises(ValueError):
+                PAIRS.runtime_revisions(baseline, bad)
+
     def test_development_control_runs_the_selected_module(self):
         self.assertEqual(
             PAIRS.mode_settings(["--solid-development-calibration"]),
