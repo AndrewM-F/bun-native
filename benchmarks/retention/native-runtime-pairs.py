@@ -104,8 +104,10 @@ def mode_settings(args):
         ["--solid-canary-fast"],
         ["--solid-concurrent-jit"],
         ["--solid-concurrent-calibration"],
+        ["--solid-concurrent-calibration-extended"],
         ["--react-concurrent-jit"],
         ["--react-concurrent-calibration"],
+        ["--react-concurrent-calibration-extended"],
         ["--react-first-calibration"],
         ["--react-first-observation"],
         ["--react-original-extended"],
@@ -144,8 +146,10 @@ def mode_settings(args):
         ["--solid-development-calibration"],
         ["--solid-original-calibration"],
         ["--solid-concurrent-calibration"],
+        ["--solid-concurrent-calibration-extended"],
         ["--solid-canary-caller-calibration"],
         ["--react-concurrent-calibration"],
+        ["--react-concurrent-calibration-extended"],
         ["--react-first-calibration"],
         ["--aot-jit-present-calibration"],
         ["--aot-trimmed-calibration"],
@@ -212,6 +216,7 @@ def adapter_settings(args):
                 ["--solid-canary-fast"],
                 ["--solid-concurrent-jit"],
                 ["--solid-concurrent-calibration"],
+                ["--solid-concurrent-calibration-extended"],
             )
         )
     ):
@@ -227,6 +232,7 @@ def adapter_settings(args):
             ["--solid-canary-fast"],
             ["--solid-concurrent-jit"],
             ["--solid-concurrent-calibration"],
+            ["--solid-concurrent-calibration-extended"],
         )
         and adapter != "solid"
     ):
@@ -320,7 +326,13 @@ def main():
         else 50
         if mode_args == ["--solid-canary-trace"]
         else 30
-        if mode_args in (["--solid-concurrent-jit"], ["--react-concurrent-jit"])
+        if mode_args
+        in (
+            ["--solid-concurrent-jit"],
+            ["--react-concurrent-jit"],
+            ["--solid-concurrent-calibration-extended"],
+            ["--react-concurrent-calibration-extended"],
+        )
         else 30
         if mode_args
         in (
@@ -369,6 +381,8 @@ def main():
         ["--react-concurrent-jit"],
         ["--solid-concurrent-calibration"],
         ["--react-concurrent-calibration"],
+        ["--solid-concurrent-calibration-extended"],
+        ["--react-concurrent-calibration-extended"],
     )
     canary_trace = mode_args in (
         ["--react-canary-trace"],
@@ -479,7 +493,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--solid-canary-callers'], ['--solid-canary-caller-calibration'], ['--solid-canary-fast'], ['--solid-concurrent-jit'], ['--react-concurrent-jit'], ['--solid-concurrent-calibration'], ['--react-concurrent-calibration'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--solid-canary-callers'], ['--solid-canary-caller-calibration'], ['--solid-canary-fast'], ['--solid-concurrent-jit'], ['--react-concurrent-jit'], ['--solid-concurrent-calibration'], ['--react-concurrent-calibration'], ['--solid-concurrent-calibration-extended'], ['--react-concurrent-calibration-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -543,6 +557,8 @@ def main():
                 ["--react-concurrent-jit"],
                 ["--solid-concurrent-calibration"],
                 ["--react-concurrent-calibration"],
+                ["--solid-concurrent-calibration-extended"],
+                ["--react-concurrent-calibration-extended"],
                 ["--react-first-calibration"],
                 ["--react-first-observation"],
                 ["--react-original-extended"],

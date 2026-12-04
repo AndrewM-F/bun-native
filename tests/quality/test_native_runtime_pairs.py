@@ -50,6 +50,14 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--react-concurrent-calibration-extended"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
+            PAIRS.mode_settings(["--solid-concurrent-calibration-extended"]),
+            (False, True, False, 2, 20),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--react-concurrent-calibration"]),
             (False, True, False, 2, 20),
         )

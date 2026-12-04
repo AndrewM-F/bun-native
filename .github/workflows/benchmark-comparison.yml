@@ -31,6 +31,7 @@ on:
             'native-react-original-extended',
             'native-solid-original-extended',
             'native-concurrent-jit-control',
+            'native-concurrent-jit-calibration',
             'canary-origin-trace-build',
             'canary-callers-trace-build',
             'canary-fast-trace-build',
@@ -3935,7 +3936,7 @@ jobs:
 
   native-concurrent-jit-control:
     name: Compare concurrent JIT retention on native Windows (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'native-concurrent-jit-control'
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-concurrent-jit-control", "native-concurrent-jit-calibration"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     strategy:
@@ -4042,13 +4043,15 @@ jobs:
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
           $adapterArgs = @()
           if ($env:ADAPTER -eq 'solid') { $adapterArgs += '--adapter=solid' }
-          $calibrationMode = if ($env:ADAPTER -eq 'solid') { '--solid-concurrent-calibration' } else { '--react-concurrent-calibration' }
+          $calibrationMode = if ('${{ inputs.retention-diagnostic }}' -eq 'native-concurrent-jit-calibration') { if ($env:ADAPTER -eq 'solid') { '--solid-concurrent-calibration-extended' } else { '--react-concurrent-calibration-extended' } } elseif ($env:ADAPTER -eq 'solid') { '--solid-concurrent-calibration' } else { '--react-concurrent-calibration' }
           $comparisonMode = if ($env:ADAPTER -eq 'solid') { '--solid-concurrent-jit' } else { '--react-concurrent-jit' }
           python $driver $hostBinary (Join-Path $root 'original/application.js') $runtime $runtime (Join-Path $root 'calibration') $calibrationMode @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native paint calibration was invalid' }
-          foreach ($variant in @('original', 'omit-first')) {
-            python $driver $hostBinary (Join-Path $root "$variant/application.js") $runtime $runtime (Join-Path $root "$variant-pairs") $comparisonMode @adapterArgs
-            if ($LASTEXITCODE -ne 0) { throw "$variant concurrent-JIT comparison was invalid" }
+          if ('${{ inputs.retention-diagnostic }}' -eq 'native-concurrent-jit-control') {
+            foreach ($variant in @('original', 'omit-first')) {
+              python $driver $hostBinary (Join-Path $root "$variant/application.js") $runtime $runtime (Join-Path $root "$variant-pairs") $comparisonMode @adapterArgs
+              if ($LASTEXITCODE -ne 0) { throw "$variant concurrent-JIT comparison was invalid" }
+            }
           }
       - name: Retain every control and failure
         if: ${{ always() }}
