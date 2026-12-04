@@ -33,6 +33,7 @@ on:
             'native-concurrent-jit-control',
             'native-concurrent-jit-calibration',
             'native-osr-jit-calibration',
+            'native-osr-jit-control',
             'canary-origin-trace-build',
             'canary-callers-trace-build',
             'canary-fast-trace-build',
@@ -3937,7 +3938,7 @@ jobs:
 
   native-concurrent-jit-control:
     name: Compare concurrent JIT retention on native Windows (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-concurrent-jit-control", "native-concurrent-jit-calibration", "native-osr-jit-calibration"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-concurrent-jit-control", "native-concurrent-jit-calibration", "native-osr-jit-calibration", "native-osr-jit-control"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     strategy:
@@ -3949,7 +3950,7 @@ jobs:
         shell: pwsh
     env:
       ADAPTER: ${{ matrix.adapter }}
-      BN_RETENTION_JSC_CONTROL: ${{ inputs.retention-diagnostic == 'native-osr-jit-calibration' && 'useOSREntryToDFG' || 'useConcurrentJIT' }}
+      BN_RETENTION_JSC_CONTROL: ${{ contains(fromJSON('["native-osr-jit-calibration", "native-osr-jit-control"]'), inputs.retention-diagnostic) && 'useOSREntryToDFG' || 'useConcurrentJIT' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -4051,7 +4052,7 @@ jobs:
           $comparisonMode = if ($env:ADAPTER -eq 'solid') { '--solid-concurrent-jit' } else { '--react-concurrent-jit' }
           python $driver $hostBinary (Join-Path $root 'original/application.js') $runtime $runtime (Join-Path $root 'calibration') $calibrationMode @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native paint calibration was invalid' }
-          if ('${{ inputs.retention-diagnostic }}' -eq 'native-concurrent-jit-control') {
+          if ('${{ inputs.retention-diagnostic }}' -in @('native-concurrent-jit-control', 'native-osr-jit-control')) {
             foreach ($variant in @('original', 'omit-first')) {
               python $driver $hostBinary (Join-Path $root "$variant/application.js") $runtime $runtime (Join-Path $root "$variant-pairs") $comparisonMode @adapterArgs
               if ($LASTEXITCODE -ne 0) { throw "$variant concurrent-JIT comparison was invalid" }
