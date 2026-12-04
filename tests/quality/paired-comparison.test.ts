@@ -97,6 +97,7 @@ describe('ABBA pairing (#677)', () => {
 
 describe('ABBA driver orchestration', () => {
   const bunNativeRecord = {
+    status: 'passed',
     builds: {
       core: {
         shippedBytes: {
@@ -125,6 +126,7 @@ describe('ABBA driver orchestration', () => {
     ],
   }
   const electrobunRecord = {
+    status: 'passed',
     artifacts: {
       appBundleBytes: 95_645_696,
       diskImageBytes: 33_131_223,
@@ -136,7 +138,14 @@ describe('ABBA driver orchestration', () => {
     ],
   }
 
-  function harness(options: { failBlock?: number } = {}) {
+  function harness(
+    options: {
+      failBlock?: number
+      failedReport?: number
+      failedLaunch?: number
+      failedInput?: number
+    } = {}
+  ) {
     const work = mkdtempSync(join(tmpdir(), 'paired-'))
     const output = join(work, 'run')
     mkdirSync(output)
@@ -145,14 +154,22 @@ describe('ABBA driver orchestration', () => {
       seen.push(command)
       const index = seen.length - 1
       const directory = command.replace('harness ', '')
-      if (index === options.failBlock) return 1
       mkdirSync(directory, { recursive: true })
       const file = index === 0 || index === 3 ? 'comparison.json' : 'electrobun.json'
+      const record = file === 'comparison.json' ? bunNativeRecord : electrobunRecord
       writeFileSync(
         join(directory, file),
-        JSON.stringify(file === 'comparison.json' ? bunNativeRecord : electrobunRecord)
+        JSON.stringify({
+          ...record,
+          status: index === options.failedReport ? 'completed-with-failures' : 'passed',
+          launches:
+            index === options.failedLaunch
+              ? [...record.launches, { status: 'failed' }]
+              : record.launches,
+          ...(index === options.failedInput ? { inputLaunches: [{ status: 'failed' }] } : {}),
+        })
       )
-      return 0
+      return index === options.failBlock ? 1 : 0
     }
     const commands = {
       'bun-native': 'harness {output}',
@@ -188,7 +205,7 @@ describe('ABBA driver orchestration', () => {
     }
   })
 
-  test('a block that produces no record makes the run incomplete', () => {
+  test('a failing process with a retained report makes the run incomplete', () => {
     const { work, output, spawn, commands } = harness({ failBlock: 1 })
     try {
       const { report, complete } = runPaired({ output, commands, spawn })
@@ -196,11 +213,28 @@ describe('ABBA driver orchestration', () => {
       expect(report.status).toBe('incomplete')
       expect(report.comparisons).toEqual([])
       expect(report.blocks.filter((block) => !block.succeeded)).toHaveLength(1)
+      expect(report.blocks[1]?.error).toContain('harness exited 1')
       expect(report.recordedWallMs).toBeNull()
     } finally {
       rmSync(work, { recursive: true, force: true })
     }
   })
+
+  test.each([{ failedReport: 0 }, { failedLaunch: 2 }, { failedInput: 3 }])(
+    'rejects a report with failures and continues all four blocks: %p',
+    (options) => {
+      const { work, output, seen, spawn, commands } = harness(options)
+      try {
+        const { report, complete } = runPaired({ output, commands, spawn })
+        expect(complete).toBe(false)
+        expect(seen).toHaveLength(4)
+        expect(report.comparisons).toEqual([])
+        expect(report.blocks.filter((block) => !block.succeeded)).toHaveLength(1)
+      } finally {
+        rmSync(work, { recursive: true, force: true })
+      }
+    }
+  )
 })
 
 describe('artifact, build and CPU facts (#677)', () => {
