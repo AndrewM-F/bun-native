@@ -34,7 +34,7 @@ class LinuxInputHistoryTest(unittest.TestCase):
                 "source": {"commit": commit, "dirty": False},
                 "toolchain": {"bunRevision": HISTORY.REVISIONS[commit]},
                 "target": {"os": "linux", "cpuModels": ["test"]},
-                "nativeHost": {"sha256": commit},
+                "nativeHost": {"sha256": HISTORY.HOSTS[index]},
                 "launches": [
                     {
                         "status": "passed",
@@ -82,7 +82,7 @@ class LinuxInputHistoryTest(unittest.TestCase):
 
     def test_accepts_only_complete_matched_blocks(self):
         result = HISTORY.check(self.root)
-        self.assertEqual(len(result["blocks"]), 4)
+        self.assertEqual(len(result["blocks"]), 8)
         self.assertEqual(result["block_medians_ms"][0]["aot"], 2.0)
 
     def test_failed_input_and_wrong_paint_are_rejected(self):
@@ -104,10 +104,10 @@ class LinuxInputHistoryTest(unittest.TestCase):
             HISTORY.check(self.root)
 
     def test_same_native_host_is_rejected(self):
-        for index in (1, 2):
+        for index in (1, 3, 4, 6):
             self.mutate(
                 index,
-                lambda report: report["nativeHost"].update(sha256=HISTORY.COMMITS[0]),
+                lambda report: report["nativeHost"].update(sha256="base"),
             )
         with self.assertRaisesRegex(ValueError, "distinct native hosts"):
             HISTORY.check(self.root)
@@ -151,12 +151,49 @@ class LinuxInputHistoryTest(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(
-            (output / "order.txt").read_text(), "0 base\n1 suspect\n2 suspect\n3 base\n"
+            (output / "order.txt").read_text(),
+            "0 base base\n1 suspect suspect\n2 suspect base\n3 base suspect\n"
+            "4 base suspect\n5 suspect base\n6 suspect suspect\n7 base base\n",
         )
         self.assertEqual(
-            [(output / f"block-{i}.exit").read_text().strip() for i in range(4)],
-            ["0", "1", "1", "0"],
+            [(output / f"block-{i}.exit").read_text().strip() for i in range(8)],
+            ["0", "1", "1", "0", "0", "1", "1", "0"],
         )
+
+    def test_driver_pairs_each_source_with_its_runtime_and_requested_host(self):
+        base, suspect = self.root / "base", self.root / "suspect"
+        base.mkdir()
+        suspect.mkdir()
+        for name in ("old", "current"):
+            directory = self.root / name
+            directory.mkdir()
+            executable = directory / "bun"
+            executable.write_text(f'#!/usr/bin/env bash\nprintf "{name} %s\\n" "$3"\n')
+            executable.chmod(0o755)
+        output = self.root / "observed"
+        subprocess.run(
+            [
+                "bash",
+                str(ROOT / "benchmarks/comparison/linux-input-history.sh"),
+                str(base),
+                str(suspect),
+                str(self.root / "hosts"),
+                str(output),
+            ],
+            env={
+                **os.environ,
+                "BUN_NATIVE_HISTORY_BASE_BUN_DIR": str(self.root / "old"),
+                "BUN_NATIVE_HISTORY_SUSPECT_BUN_DIR": str(self.root / "current"),
+            },
+            capture_output=True,
+            check=True,
+        )
+        for index, commit in enumerate(HISTORY.COMMITS):
+            runtime = "old" if commit == HISTORY.COMMITS[0] else "current"
+            host = self.root / "hosts" / HISTORY.HOSTS[index]
+            self.assertEqual(
+                (output / f"block-{index}.stdout").read_text(), f"{runtime} {host}\n"
+            )
 
 
 if __name__ == "__main__":

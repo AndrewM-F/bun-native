@@ -75,7 +75,7 @@ jobs:
             exit 1
           fi
           sha256sum "$RUNNER_TEMP/input-hosts/"* > "$RUNNER_TEMP/input-history/hosts.sha256"
-      - name: Run all four blocks in one isolated X11 session
+      - name: Run all eight blocks in one isolated X11 session
         timeout-minutes: 60
         env:
           BUN_NATIVE_HISTORY_BASE_BUN_DIR: ${{ runner.temp }}/bun-native-old

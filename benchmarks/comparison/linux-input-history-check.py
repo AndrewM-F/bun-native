@@ -12,7 +12,12 @@ COMMITS = (
     "df31d170925cb51a1c78ba9acda53e1d6a686cd0",
     "df31d170925cb51a1c78ba9acda53e1d6a686cd0",
     "d67794d1bde2eeb3621f2cd1f96d1379ea87a400",
+    "d67794d1bde2eeb3621f2cd1f96d1379ea87a400",
+    "df31d170925cb51a1c78ba9acda53e1d6a686cd0",
+    "df31d170925cb51a1c78ba9acda53e1d6a686cd0",
+    "d67794d1bde2eeb3621f2cd1f96d1379ea87a400",
 )
+HOSTS = ("base", "suspect", "base", "suspect", "suspect", "base", "suspect", "base")
 REVISIONS = {
     "d67794d1bde2eeb3621f2cd1f96d1379ea87a400": "b1007f1177fd402fae67387b8548cae5ae9b5707",
     "df31d170925cb51a1c78ba9acda53e1d6a686cd0": "eb788fcfeac80f6e701a25086672237775e02fe3",
@@ -55,9 +60,10 @@ def check(root):
         if any(item["status"] != "passed" for item in report["launches"]):
             raise ValueError(f"block {index} contains a failed launch")
         host = report["nativeHost"]["sha256"]
-        if commit in hosts and hosts[commit] != host:
+        host_source = HOSTS[index]
+        if host_source in hosts and hosts[host_source] != host:
             raise ValueError(f"block {index} changed its native host")
-        hosts[commit] = host
+        hosts[host_source] = host
         aot = report["builds"]["core"]["aot"]
         artifact = directory / "core" / "application"
         with artifact.open("rb") as stream:
@@ -112,7 +118,14 @@ def check(root):
             )
         ):
             raise ValueError(f"block {index} has unexpected launches")
-        blocks.append({"index": index, "commit": commit, "samples_ms": summary})
+        blocks.append(
+            {
+                "index": index,
+                "commit": commit,
+                "host": host_source,
+                "samples_ms": summary,
+            }
+        )
     if len(set(hosts.values())) != 2:
         raise ValueError("comparison variants did not use distinct native hosts")
     return {
