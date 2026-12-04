@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { calibratePixels, pixelDistance } from '../../benchmarks/comparison/pixel-observer.ts'
+import { labelRegion } from '../../benchmarks/comparison/macos-pixels.ts'
 import type { DecodedPng } from '../native/png.ts'
 
 function image(values: number[]): DecodedPng {
@@ -24,5 +25,23 @@ describe('visible input pixel calibration', () => {
     expect(() => calibratePixels(dark, light, light, region)).toThrow('do not distinguish')
     expect(() => pixelDistance(dark, image([0]), region)).toThrow('dimensions')
     expect(() => pixelDistance(dark, dark, { ...region, x: 1 })).toThrow('outside')
+  })
+
+  test('maps the label rectangle through window insets and capture scale', () => {
+    const frame: DecodedPng = { width: 1280, height: 1360, rgb: () => 0 }
+    expect(labelRegion(frame, { width: 640, height: 680, contentTop: 28, contentLeft: 0 })).toEqual(
+      {
+        x: 16,
+        y: 80,
+        width: 320,
+        height: 56,
+      }
+    )
+    expect(() =>
+      labelRegion(frame, { width: 640, height: 600, contentTop: 28, contentLeft: 0 })
+    ).toThrow('dimensions')
+    expect(() =>
+      labelRegion(frame, { width: 640, height: 680, contentTop: -1, contentLeft: 0 })
+    ).toThrow('geometry')
   })
 })

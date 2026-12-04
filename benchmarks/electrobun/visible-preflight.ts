@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { dirname, isAbsolute, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { decodePng } from '../../tests/native/png.ts'
+import { captureWindow, labelRegion } from '../comparison/macos-pixels.ts'
 import { calibratePixels } from '../comparison/pixel-observer.ts'
 
 const { values } = parseArgs({
@@ -223,17 +224,7 @@ try {
   }
   result['activation'] = helper(values.input!, ['activate', String(window.pid)])
   function capture(name: string) {
-    const started = performance.now()
-    const path = join(output, name)
-    const response = Bun.spawnSync(['screencapture', '-x', '-o', `-l${window.id}`, path], {
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: 10000,
-    })
-    if (response.exitCode !== 0)
-      throw new Error('Owned window capture failed: ' + response.stderr.toString())
-    const image = decodePng(readFileSync(path))
-    return { image, durationMs: performance.now() - started }
+    return captureWindow(window.id, join(output, name))
   }
   const first = capture(values.trial ? 'initial-1.png' : 'window.png')
   const image = first.image
@@ -250,14 +241,12 @@ try {
   if (values.trial) {
     const second = capture('initial-2.png')
     const reference = decodePng(readFileSync(values.reference!))
-    const scale = image.width / window.bounds.Width
-    assert(scale >= 1 && Math.abs(image.height - window.bounds.Height * scale) <= 1)
-    const region = {
-      x: Math.round(8 * scale),
-      y: Math.round((window.contentTop + 12) * scale),
-      width: Math.round(160 * scale),
-      height: Math.round(28 * scale),
-    }
+    const region = labelRegion(image, {
+      width: window.bounds.Width,
+      height: window.bounds.Height,
+      contentTop: window.contentTop,
+      contentLeft: 0,
+    })
     const observer = calibratePixels(image, second.image, reference, region)
     result['calibration'] = {
       region,
