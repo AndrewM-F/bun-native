@@ -73,7 +73,10 @@ jobs:
         with:
           rust: 'false'
       - name: Exercise live previous release
-        run: bun test tests/tooling/update-cli.test.ts -t 'updates remain usable while an older release executable is running'
+        run: |
+          bun test tests/tooling/update-cli.test.ts -t 'updates remain usable while an older release executable is running'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test tests/tooling/update-cli.test.ts -t 'a killed launcher leaves its lease'
 
   windows-filetime-rounding:
     name: Windows FILETIME rounding control

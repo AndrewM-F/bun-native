@@ -668,3 +668,63 @@ test.each(['verified', 'script'] as const)(
   },
   120_000
 )
+
+test('a killed launcher leaves its lease and blocks uninstall', async () => {
+  const work = await temporary()
+  const root = join(work, 'install')
+  const ready = join(work, 'ready')
+  const stop = join(work, 'stop')
+  const script = join(work, 'wait.js')
+  const payload = await executableBuild('lease')
+  const manifest = join(work, 'lease.json')
+  ok(
+    'manifest',
+    payload,
+    '--product',
+    'dev.bun-native.lease',
+    '--version',
+    '1.0.0',
+    '--sequence',
+    '1',
+    '--unsigned-experimental',
+    '--out',
+    manifest
+  )
+  ok('install', manifest, '--root', root, '--payload', payload, '--unsigned-experimental')
+  await writeFile(
+    script,
+    `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
+    const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`
+  )
+  const launcher = Bun.spawn(
+    [
+      process.execPath,
+      join(repository, 'scripts/release-update.ts'),
+      'launch',
+      '--root',
+      root,
+      '--',
+      script,
+    ],
+    { stdout: 'ignore', stderr: 'ignore' }
+  )
+  try {
+    const deadline = Date.now() + 30_000
+    while (!existsSync(ready) && launcher.exitCode === null && Date.now() < deadline)
+      await Bun.sleep(10)
+    expect(existsSync(ready)).toBe(true)
+    launcher.kill('SIGKILL')
+    await launcher.exited
+    const groups = await readdir(join(root, 'leases'))
+    expect(groups.length).toBe(1)
+    expect((await readdir(join(root, 'leases', groups[0]!))).length).toBe(1)
+    expect(cli('uninstall', '--root', root).err).toContain('unresolved launch lease')
+    expect(existsSync(join(root, 'state.json'))).toBe(true)
+  } finally {
+    await writeFile(stop, '')
+    if (launcher.exitCode === null) {
+      launcher.kill('SIGKILL')
+      await launcher.exited
+    }
+  }
+}, 120_000)
