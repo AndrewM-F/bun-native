@@ -187,6 +187,45 @@ class CollectorTraceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             INSTRUMENT.transform(updated_roots, visitor, bindings)
 
+    def test_modern_slot_trace_preserves_array_pointer_untagging(self):
+        call = b"genericAddPointer<lookForWasmCallees>(*it, markingVersion, newlyAllocatedVersion, jsGCFilter, boxedWasmCalleeFilter, markHook);"
+        roots = (
+            b'#include "ConservativeRoots.h"\n'
+            b"TinyBloomFilter<uintptr_t> boxedWasmCalleeFilter, MarkHook& markHook)\n{\n    pointer = removeArrayPtrTag(pointer);\n"
+            b"        if (isJSCellKind(cellKind))\n            markHook.markKnownJSCell(static_cast<JSCell*>(p));\n"
+            b"void ConservativeRoots::genericAddSpan(void* begin, void* end, MarkHook& markHook)\n"
+            b"    RELEASE_ASSERT(isPointerAligned(end));\n"
+            + call
+            + b"\n"
+            + call
+            + b"\n"
+        )
+        visitor = (
+            b"WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN\n"
+            b"ALWAYS_INLINE void SlotVisitor::appendUnbarriered(JSCell* cell)\n{\n"
+            b"ALWAYS_INLINE void SlotVisitor::appendHiddenUnbarriered(JSCell* cell)\n{\n"
+        )
+        bindings = (
+            b"size_t JSC__VM__runGC(JSC::VM* vm, bool sync)\n{\n"
+            b"    JSC::JSLockHolder lock(vm);\n"
+            b"    return vm->heap.sizeAfterLastFullCollection();\n}\n"
+        )
+        result, _, _ = INSTRUMENT.transform(
+            roots, visitor, bindings, normal_edges=True, scan_slots=True, modern=True
+        )
+        self.assertEqual(result.count(b"pointer = removeArrayPtrTag(pointer);"), 1)
+        self.assertEqual(result.count(b"markHook, it);"), 2)
+        self.assertIn(b"BNCollectorTraceRecord(4, bnSlot, p)", result)
+        with self.assertRaises(ValueError):
+            INSTRUMENT.transform(
+                roots.replace(b"removeArrayPtrTag", b"different"),
+                visitor,
+                bindings,
+                normal_edges=True,
+                scan_slots=True,
+                modern=True,
+            )
+
     def test_missing_source_marker_fails_closed(self):
         with self.assertRaises(ValueError):
             INSTRUMENT.transform(b"wrong", b"wrong", b"wrong")
@@ -261,7 +300,9 @@ class CollectorTraceTests(unittest.TestCase):
         self.assertEqual(result.count(b"BNCollectorTraceFrames();"), 2)
         cleared = INSTRUMENT.transform_unwind(source, clear_after=True)
         self.assertEqual(
-            cleared.count(b"BNCollectorTraceFrames();\n        clearStackBelowCaller();"),
+            cleared.count(
+                b"BNCollectorTraceFrames();\n        clearStackBelowCaller();"
+            ),
             2,
         )
         self.assertEqual(cleared.count(b"clearStackBelowCaller();"), 4)

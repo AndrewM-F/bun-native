@@ -193,7 +193,9 @@ def transform_compiled_slots(data):
     return prefix + start + compiled + end + suffix
 
 
-def transform(roots, visitor, bindings, normal_edges=False, scan_slots=False):
+def transform(
+    roots, visitor, bindings, normal_edges=False, scan_slots=False, modern=False
+):
     if scan_slots and not normal_edges:
         raise ValueError("Slot tracing requires normal edges")
     roots = replace_once(
@@ -210,10 +212,17 @@ def transform(roots, visitor, bindings, normal_edges=False, scan_slots=False):
         b"        if (isJSCellKind(cellKind)) {\n            BNCollectorTraceRecord(1, pointer, p);\n            markHook.markKnownJSCell(static_cast<JSCell*>(p));\n        }\n",
     )
     if scan_slots:
+        suffix = (
+            b"\n{\n    pointer = removeArrayPtrTag(pointer);"
+            if modern
+            else b"\n{\n    ASSERT(m_heap.worldIsStopped());"
+        )
         roots = replace_once(
             roots,
-            b"TinyBloomFilter<uintptr_t> boxedWasmCalleeFilter, MarkHook& markHook)\n{\n    ASSERT(m_heap.worldIsStopped());",
-            b"TinyBloomFilter<uintptr_t> boxedWasmCalleeFilter, MarkHook& markHook, const void* bnSlot)\n{\n    ASSERT(m_heap.worldIsStopped());",
+            b"TinyBloomFilter<uintptr_t> boxedWasmCalleeFilter, MarkHook& markHook)"
+            + suffix,
+            b"TinyBloomFilter<uintptr_t> boxedWasmCalleeFilter, MarkHook& markHook, const void* bnSlot)"
+            + suffix,
         )
         roots = replace_once(
             roots,

@@ -28,6 +28,7 @@ on:
             'shutdown',
             'first-observation',
             'native-react-first-observation',
+            'canary-origin-trace-build',
             'native-accessibility-frame',
             'timer-collection',
             'runtime-preflight',
@@ -3628,6 +3629,118 @@ jobs:
         with:
           name: native-accessibility-frame
           path: ${{ runner.temp }}/native-accessibility-frame/
+          if-no-files-found: warn
+          retention-days: 30
+
+  canary-origin-trace-build:
+    name: Build current canary with bounded Windows collector trace
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-origin-trace-build'
+    runs-on: windows-2022
+    timeout-minutes: 240
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: 'false'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: oven-sh/bun
+          ref: eb788fcfeac80f6e701a25086672237775e02fe3
+          path: bun-source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          repository: oven-sh/WebKit
+          ref: 0a29185701b5388b499ea9112f5003a3549e3423
+          path: webkit-source
+          sparse-checkout: |
+            Source
+            Tools
+            icu
+          persist-credentials: false
+      - name: Verify source identities and apply bounded instrumentation
+        run: |
+          if ((git -C bun-source rev-parse HEAD) -ne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected Bun source' }
+          if ((git -C webkit-source rev-parse HEAD) -ne '0a29185701b5388b499ea9112f5003a3549e3423') { throw 'Unexpected WebKit source' }
+          if ((bun -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected bootstrap Bun' }
+          python diagnostic/benchmarks/retention/shorten-canary-build.py (Join-Path $env:GITHUB_WORKSPACE 'bun-source') (Join-Path $env:GITHUB_WORKSPACE 'webkit-source') (Join-Path $env:RUNNER_TEMP 'canary-build-adjustments.json') --strong-timer
+          if ($LASTEXITCODE -ne 0) { throw 'Canary build adjustment failed' }
+          python diagnostic/benchmarks/retention/instrument-canary-collector.py (Join-Path $env:RUNNER_TEMP 'canary-trace-adjustments.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Canary trace adjustment failed' }
+      - name: Provision verified native build tools
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'llvm-23.1.1.msi'
+          Invoke-WebRequest -Uri 'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.1/LLVM-23.1.1-win64.msi' -OutFile $installer
+          if ((Get-FileHash -Algorithm SHA256 $installer).Hash -ne '11af43ba261a1158090dd6f0da40d7a34f32dbfb4a76b43240bffa1ebb140984') { throw 'LLVM installer digest mismatch' }
+          $install = Start-Process msiexec.exe -ArgumentList @('/i', $installer, '/qn', '/norestart', 'INSTALLDIR=C:\LLVM23') -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "LLVM installer failed: $($install.ExitCode)" }
+          choco install nasm cygwin --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build tools failed' }
+          rustup toolchain install nightly-2026-11-14 --profile minimal --component rust-src --component llvm-tools
+          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain install failed' }
+      - name: Build diagnostic runtime from source
+        run: |
+          $source = Join-Path $env:GITHUB_WORKSPACE 'bun-source'
+          $webkit = Join-Path $env:GITHUB_WORKSPACE 'webkit-source'
+          if ((Test-Path 'D:\b') -or (Test-Path 'D:\w')) { throw 'Short build paths already exist' }
+          try {
+            Move-Item $source 'D:\b'
+            Move-Item $webkit 'D:\w'
+            Set-Location 'D:\b'
+            . (Join-Path (Join-Path (Get-Location).Path 'scripts') 'vs-shell.ps1')
+            $paths = @($env:PATH, [Environment]::GetEnvironmentVariable('PATH', 'Machine'), [Environment]::GetEnvironmentVariable('PATH', 'User')) -join ';'
+            $cleanPath = ($paths -split ';' | Where-Object { $_ -and $_ -notmatch '(?i)strawberry' }) -join ';'
+            $env:PATH = "C:\LLVM23\bin;C:\Program Files\NASM;$cleanPath;C:\Program Files\Git\usr\bin;C:\cygwin64\bin"
+            $env:BUN_WEBKIT_PATH = 'D:\w'
+            $env:RUSTUP_TOOLCHAIN = 'nightly-2026-11-14'
+            $env:BUILDKITE_COMMIT = 'eb788fcfeac80f6e701a25086672237775e02fe3'
+            $env:GITHUB_SHA = $env:BUILDKITE_COMMIT
+            $env:GIT_SHA = $env:BUILDKITE_COMMIT
+            clang --version
+            rustc --version --verbose
+            bun install --frozen-lockfile
+            if ($LASTEXITCODE -ne 0) { throw 'Bun source dependency install failed' }
+            bun scripts/build.ts --profile=release-local --lto=on --build-dir=build/release-local
+            if ($LASTEXITCODE -ne 0) { throw 'Diagnostic source build failed' }
+            $runtime = Resolve-Path build/release-local/bun.exe
+            Get-FileHash -Algorithm SHA256 $runtime | ConvertTo-Json | Set-Content (Join-Path $env:RUNNER_TEMP 'canary-runtime-hash.json')
+            $revision = & $runtime -e 'process.stdout.write(Bun.revision)'
+            if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Built runtime revision mismatch' }
+          } finally {
+            Set-Location $env:GITHUB_WORKSPACE
+            if (Test-Path 'D:\b') { Move-Item 'D:\b' $source }
+            if (Test-Path 'D:\w') { Move-Item 'D:\w' $webkit }
+          }
+      - name: Retain diagnostic runtime and identities
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-canary-origin-trace-runtime
+          path: |
+            bun-source/build/release-local/bun.exe
+            ${{ runner.temp }}/canary-*-adjustments.json
+            ${{ runner.temp }}/canary-runtime-hash.json
           if-no-files-found: warn
           retention-days: 30
 
