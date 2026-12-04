@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { calibratePixels, pixelDistance } from '../../benchmarks/comparison/pixel-observer.ts'
 import {
+  captureWindow,
   labelHasContrast,
   labelRegion,
   stableLabel,
@@ -47,6 +48,16 @@ describe('visible input pixel calibration', () => {
     expect(() =>
       labelRegion(frame, { width: 640, height: 680, contentTop: -1, contentLeft: 0 })
     ).toThrow('geometry')
+    const small: DecodedPng = { width: 160, height: 100, rgb: () => 0 }
+    expect(() =>
+      labelRegion(small, { width: 160, height: 100, contentTop: 0, contentLeft: 0 })
+    ).toThrow('outside')
+  })
+
+  test('rejects invalid window captures before launching a native helper', () => {
+    expect(() => captureWindow(0, '/absolute.png')).toThrow('window id')
+    expect(() => captureWindow(1, 'relative.png')).toThrow('absolute output path')
+    expect(() => captureWindow(Number.NaN, '/absolute.png')).toThrow('window id')
   })
 
   test('rejects blank label pixels before calibration', () => {
