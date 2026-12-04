@@ -12,8 +12,6 @@ const { values } = parseArgs({
     app: { type: 'string' },
     host: { type: 'string' },
     platform: { type: 'string' },
-    accessibility: { type: 'string' },
-    input: { type: 'string' },
     output: { type: 'string' },
     reference: { type: 'string' },
   },
@@ -24,17 +22,8 @@ if (
   !values.app ||
   !values.host ||
   !values.platform ||
-  !values.accessibility ||
-  !values.input ||
   !values.output ||
-  ![
-    values.app,
-    values.host,
-    values.platform,
-    values.accessibility,
-    values.input,
-    values.output,
-  ].every(isAbsolute) ||
+  ![values.app, values.host, values.platform, values.output].every(isAbsolute) ||
   (values.reference !== undefined && !isAbsolute(values.reference))
 )
   throw new Error('Expected macOS and absolute app, host, helper and output paths')

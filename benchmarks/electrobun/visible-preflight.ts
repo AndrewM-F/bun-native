@@ -15,7 +15,7 @@ const { values } = parseArgs({
     trial: { type: 'boolean', default: false },
     reference: { type: 'string' },
     accessibility: { type: 'string' },
-    input: { type: 'string' },
+    platform: { type: 'string' },
   },
   strict: true,
 })
@@ -28,8 +28,8 @@ if (
 )
   throw new Error('Expected macOS and absolute launcher, helper and output paths')
 if (
-  !values.input ||
-  !isAbsolute(values.input) ||
+  !values.platform ||
+  !isAbsolute(values.platform) ||
   (values.trial &&
     (!values.reference ||
       !isAbsolute(values.reference) ||
@@ -222,7 +222,17 @@ try {
       throw new Error('Input helper failed: ' + response.stderr.toString())
     return JSON.parse(response.stdout.toString())
   }
-  result['activation'] = helper(values.input!, ['activate', String(window.pid)])
+  const platformRequest = { app_pid: child.pid, host: realpathSync(bundleBun), title: window.title }
+  const platform = (action: string, expected?: unknown, extra: Record<string, unknown> = {}) =>
+    helper(values.platform!, [
+      JSON.stringify({ ...platformRequest, action, ...(expected ? { expected } : {}), ...extra }),
+    ])
+  let platformState = platform('observe')
+  assert.equal(platformState.status, 'ready')
+  assert.equal(platformState.window.id, window.id)
+  assert.equal(platformState.host.pid, window.pid)
+  platformState = platform('activate', platformState)
+  result['activation'] = platformState.injection
   function capture(name: string) {
     return captureWindow(window.id, join(output, name))
   }
@@ -285,12 +295,15 @@ try {
       'Owned window changed'
     )
     const started = performance.now()
-    result['click'] = helper(values.input!, [
-      'click',
-      String(window.pid),
-      String(hit.x),
-      String(hit.y),
-    ])
+    const frame = platformState.window.frame as [number, number, number, number]
+    const viewport = platformState.window.titledContentSize as [number, number]
+    const side = (frame[2] - viewport[0]) / 2
+    const top = frame[3] - viewport[1] - side
+    result['click'] = platform('click', platformState, {
+      x: hit.x - frame[0] - side,
+      y: hit.y - frame[1] - top,
+      viewport,
+    })
     const samples = []
     let observed = false
     while (performance.now() - started < 10000 && samples.length < 30) {

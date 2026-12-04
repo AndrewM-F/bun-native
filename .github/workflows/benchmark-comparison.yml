@@ -93,8 +93,8 @@ jobs:
             benchmarks/electrobun/window-inventory.m -o "$RUNNER_TEMP/electrobun-inventory"
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices \
             tests/native/macos-accessibility-oracle.m -o "$RUNNER_TEMP/electrobun-accessibility"
-          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework Carbon \
-            tests/native/macos-input-oracle.m -o "$RUNNER_TEMP/electrobun-input"
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics -framework ApplicationServices \
+            scripts/quality/native-platform-macos.m -o "$RUNNER_TEMP/native-platform"
           build="$RUNNER_TEMP/electrobun-app/build/stable-macos-arm64"
           find "$build" -type f > "$RUNNER_TEMP/electrobun-evidence/build-files.txt"
           archive_list="$RUNNER_TEMP/electrobun-evidence/archive-files.txt"
@@ -118,10 +118,10 @@ jobs:
           test -f "$launcher"
           shasum -a 256 "$launcher" "$bundle_bun" > "$RUNNER_TEMP/electrobun-evidence/launcher.sha256"
           bun benchmarks/electrobun/visible-preflight.ts --launcher "$launcher" \
-            --helper "$RUNNER_TEMP/electrobun-inventory" --input "$RUNNER_TEMP/electrobun-input" \
+            --helper "$RUNNER_TEMP/electrobun-inventory" --platform "$RUNNER_TEMP/native-platform" \
             --output "$RUNNER_TEMP/electrobun-evidence/run"
           bun benchmarks/electrobun/visible-preflight.ts --launcher "$launcher" \
-            --helper "$RUNNER_TEMP/electrobun-inventory" --input "$RUNNER_TEMP/electrobun-input" \
+            --helper "$RUNNER_TEMP/electrobun-inventory" --platform "$RUNNER_TEMP/native-platform" \
             --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
             --reference "$RUNNER_TEMP/electrobun-evidence/run/window.png" \
             --output "$RUNNER_TEMP/electrobun-evidence/trial" --trial
@@ -139,8 +139,6 @@ jobs:
           bun --no-install compile --no-script --production --explain=json "$bundle/application.js" --outfile "$app" > "$RUNNER_TEMP/electrobun-evidence/native-compile.json"
           bun -e 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")' "$app" > "$RUNNER_TEMP/electrobun-evidence/native-inspection.json"
           shasum -a 256 "$host" "$app" "$bundle/application.js" > "$RUNNER_TEMP/electrobun-evidence/native-hashes.txt"
-          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics -framework ApplicationServices \
-            scripts/quality/native-platform-macos.m -o "$RUNNER_TEMP/native-platform"
       - name: Observe native AOT calibration and click
         shell: bash
         run: |
@@ -150,13 +148,11 @@ jobs:
           for mode in calibration trial; do
             if [[ "$mode" == trial ]]; then
               bun benchmarks/comparison/macos-native-input.ts --app "$app" --host "$host" \
-                --platform "$RUNNER_TEMP/native-platform" --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
-                --input "$RUNNER_TEMP/electrobun-input" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode" \
+                --platform "$RUNNER_TEMP/native-platform" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode" \
                 --reference "$RUNNER_TEMP/electrobun-evidence/native-calibration/reference.png"
             else
               bun benchmarks/comparison/macos-native-input.ts --app "$app" --host "$host" \
-                --platform "$RUNNER_TEMP/native-platform" --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
-                --input "$RUNNER_TEMP/electrobun-input" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode"
+                --platform "$RUNNER_TEMP/native-platform" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode"
             fi
           done
       - name: Retain preflight results and failures
