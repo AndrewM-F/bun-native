@@ -533,6 +533,8 @@ jobs:
             assert.equal(native.artifacts.launcher.sha256, build.binary.sha256);
             assert.equal(native.artifacts.launcher.bytes, build.binary.bytes);
             assert.equal(native.artifacts.inspection.hasCompiledProgram, true);
+            assert.equal(native.artifacts.runtimeInspection.jit, "unused");
+            assert.equal(build.runtimeInspection.jit, "unused");
             if (process.env.STREAM_CONTROL === "true") {
               assert.ok(reference.streamEvidence, "Reference stream evidence missing");
               assert.ok(native.streamEvidence, "Native stream evidence missing");

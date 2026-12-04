@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 import { decodePng } from '../../tests/native/png.ts'
 import { inspectBunExecutable } from '../../scripts/native/inspect.ts'
+import { inspectBunRuntime } from '../../scripts/native/inspect-runtime.ts'
 import { compareVisiblePixels } from './visible-pixels.ts'
 import { verifyVisibleText } from './visible-text.ts'
 import { awaitUnobstructedStream, awaitVisibleReadiness } from './visible-readiness.ts'
@@ -60,11 +61,19 @@ const host = reference
 const inspection = reference ? null : inspectBunExecutable(launcher)
 if (inspection)
   assert(inspection.hasCompiledProgram, 'Native fixture is not an inspected Bun AOT executable')
+const runtimeInspection = reference ? null : inspectBunRuntime(launcher)
+if (runtimeInspection)
+  assert.equal(runtimeInspection.jit, 'unused', 'Native fixture retains the JIT')
 function fingerprint(path: string) {
   const bytes = readFileSync(path)
   return { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
 }
-const artifacts = { launcher: fingerprint(launcher), host: fingerprint(host), inspection }
+const artifacts = {
+  launcher: fingerprint(launcher),
+  host: fingerprint(host),
+  inspection,
+  runtimeInspection,
+}
 const streamFingerprint = streamHelper ? fingerprint(streamHelper) : undefined
 mkdirSync(output)
 const reportPath = join(output, 'application.json')

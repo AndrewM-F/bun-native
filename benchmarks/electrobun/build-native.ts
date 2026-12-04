@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { bundleApplication } from '../../scripts/native/bundle.ts'
 import { inspectBunExecutable } from '../../scripts/native/inspect.ts'
+import { inspectBunRuntime } from '../../scripts/native/inspect-runtime.ts'
 import toolchain from '../../toolchain.json'
 
 const { values } = parseArgs({ options: { output: { type: 'string' } }, strict: true })
@@ -46,6 +47,8 @@ const exit = await compiler.exited
 assert.equal(exit, 0, 'Bun AOT compilation failed; see retained compiler logs')
 const inspection = inspectBunExecutable(binary)
 assert(inspection.hasCompiledProgram, 'Artifact lacks the compiled-program flag')
+const runtimeInspection = inspectBunRuntime(binary)
+assert.equal(runtimeInspection.jit, 'unused', 'Artifact retains the Bun JIT')
 const bytes = readFileSync(binary)
 writeFileSync(
   join(output, 'build.json'),
@@ -54,6 +57,7 @@ writeFileSync(
       status: 'passed',
       bunRevision: Bun.revision,
       inspection,
+      runtimeInspection,
       binary: { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') },
     },
     null,
