@@ -57,7 +57,7 @@ concurrency:
 jobs:
   electrobun-preflight:
     name: Inspect the owned Electrobun calibration window
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight'] && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: macos-15
     timeout-minutes: 90
     env:
