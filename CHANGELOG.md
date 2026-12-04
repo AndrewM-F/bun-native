@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.9](https://github.com/AndrewM-F/bun-native/compare/v0.37.8...v0.37.9) (2026-12-04)
+
+
+### Bug Fixes
+
+* **ci:** retry transient CodeQL gate API failures ([#815](https://github.com/AndrewM-F/bun-native/issues/815)) ([c0fdcca](https://github.com/AndrewM-F/bun-native/commit/c0fdccafa4c565dc20376832838f2c357e68bc28))
+
 ## [0.37.8](https://github.com/AndrewM-F/bun-native/compare/v0.37.7...v0.37.8) (2026-12-03)
 
 
