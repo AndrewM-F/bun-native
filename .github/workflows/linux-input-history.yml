@@ -41,7 +41,7 @@ jobs:
       - name: Check out current-main revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: c801653a1dd37d738122b7e99f5af8923efc377f
+          ref: c9d259f4519c46fd015aeb6ef3370a9d8cb09fd7
           path: .bun-native/input-history/suspect
           persist-credentials: false
       - name: Install pinned toolchains and dependencies
