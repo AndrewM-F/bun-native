@@ -41,6 +41,7 @@ on:
             'canary-source-baseline-build',
             'canary-sync-plans-build',
             'canary-sync-plans-native',
+            'canary-sync-plans-aot-probe',
             'canary-native-trace',
             'canary-native-trace-preflight',
             'canary-native-trace-preview',
@@ -4209,6 +4210,84 @@ jobs:
         with:
           name: native-concurrent-${{ matrix.adapter }}
           path: ${{ runner.temp }}/native-concurrent-${{ matrix.adapter }}/
+          if-no-files-found: warn
+          retention-days: 30
+
+  canary-sync-plans-aot-probe:
+    name: Inspect source-built JIT plan control AOT
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-sync-plans-aot-probe'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+      - name: Verify source-built compilers and bundle one fixture
+        run: |
+          if ((git rev-parse HEAD) -cne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
+          $root = Join-Path $env:RUNNER_TEMP 'sync-plan-aot-probe'
+          New-Item -ItemType Directory $root | Out-Null
+          "AOT_PROBE=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $compilers = @(
+            @{ name = 'base'; run = '47292513975'; artifact = 'windows-canary-source-baseline-runtime'; head = 'b5b206e3db4bb91e3f0e2e66b4117ae25394db4a' },
+            @{ name = 'candidate'; run = '47333866064'; artifact = 'windows-canary-sync-plans-runtime'; head = '935a75f515495cb804d68afd255fc18eb3869c04' }
+          )
+          foreach ($item in $compilers) {
+            $run = gh run view $item.run --json status,conclusion,headSha | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -cne $item.head) { throw 'Unexpected source runtime build' }
+            gh run download $item.run --repo $env:GITHUB_REPOSITORY --name $item.artifact --dir (Join-Path $root $item.name)
+            if ($LASTEXITCODE -ne 0) { throw 'Source-built compiler unavailable' }
+            $binary = @(Get-ChildItem (Join-Path $root $item.name) -Filter bun.exe -File -Recurse)
+            if ($binary.Count -ne 1) { throw 'Ambiguous source-built compiler' }
+            $hash = (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash
+            $expected = if ($item.name -eq 'base') { 'B97A3BB29EE82C0764E0589B6D3C2099280616A3CD89D347A75311A71DEF7987' } else { '7848DF1FE950FD6A66EC2FB6C36C53A9CAED5F3136724741398D6DF4AF289ADD' }
+            $revision = & $binary[0].FullName -e 'process.stdout.write(Bun.revision)'
+            if ($LASTEXITCODE -ne 0 -or $hash -cne $expected -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected compiler identity' }
+            "$($item.name) $hash $($run.headSha)" | Out-File -FilePath (Join-Path $root 'compiler-identities.txt') -Append
+            "$($item.name.ToUpperInvariant())_COMPILER=$($binary[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          $baseAdjust = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-build-adjustments.json -File -Recurse)
+          $candidateAdjust = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-build-adjustments.json -File -Recurse)
+          if ($baseAdjust.Count -ne 1 -or $candidateAdjust.Count -ne 1 -or (Get-FileHash $baseAdjust[0].FullName).Hash -ne (Get-FileHash $candidateAdjust[0].FullName).Hash) { throw 'Build adjustments differ' }
+          $env:CONTROL_OUT = Join-Path $root 'bundle'
+          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture bundle failed' }
+          Get-FileHash -Algorithm SHA256 (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $root 'bundle-hash.json')
+      - name: Compile and inspect both actual AOT executables
+        run: |
+          $root = $env:AOT_PROBE
+          $module = Join-Path $root 'bundle/application.js'
+          $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")'
+          $failures = @()
+          foreach ($name in @('base','candidate')) {
+            $runtime = if ($name -eq 'base') { $env:BASE_COMPILER } else { $env:CANDIDATE_COMPILER }
+            $app = Join-Path $root "$name.exe"
+            & $runtime --no-install compile --no-script --production --explain=json $module --outfile $app *> (Join-Path $root "$name-compile.log")
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $app -PathType Leaf)) { $failures += "$name compile failed"; continue }
+            Get-FileHash -Algorithm SHA256 $app | ConvertTo-Json | Set-Content (Join-Path $root "$name-app-hash.json")
+            bun -e $inspect $app *> (Join-Path $root "$name-inspection.json")
+            if ($LASTEXITCODE -ne 0) { $failures += "$name inspection failed" }
+          }
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Retain feasibility evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sync-plan-aot-probe
+          path: |
+            ${{ runner.temp }}/sync-plan-aot-probe/
+            !${{ runner.temp }}/sync-plan-aot-probe/**/*.exe
+            !${{ runner.temp }}/sync-plan-aot-probe/**/*.pdb
           if-no-files-found: warn
           retention-days: 30
 
