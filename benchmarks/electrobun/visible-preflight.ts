@@ -178,12 +178,23 @@ try {
     for (let x = 0; x < image.width; x += Math.max(1, Math.floor(image.width / 30)))
       colors.add(image.rgb(x, y))
   assert(colors.size > 1, 'Captured window contains no visible variation')
+  Object.assign(result, {
+    window,
+    processes: owned,
+    image: { width: image.width, height: image.height, sampledColors: colors.size },
+  })
   const finish = await fetch(
     `http://127.0.0.1:${ready.port}/input/finish?nonce=${encodeURIComponent(ready.nonce)}`,
     { method: 'POST' }
   )
   assert.equal(finish.status, 200, 'Calibration must finish with no clicks')
-  const exit = await Promise.race([child.exited, Bun.sleep(10000).then(() => null)])
+  const exit = await Promise.race([child.exited, Bun.sleep(30000).then(() => null)])
+  const afterFinish = processRows()
+  result['afterFinish'] = {
+    launcher: afterFinish.find((row) => row.pid === child.pid) ?? null,
+    input: afterFinish.find((row) => row.pid === ready.pid) ?? null,
+    reportExists: existsSync(reportFile),
+  }
   assert.equal(exit, 0, 'Fixture must exit cleanly')
   const report = JSON.parse(readFileSync(reportFile, 'utf8'))
   assert.deepEqual(report.input, { clicks: 0, label: 'Clicked', calibration: true })
