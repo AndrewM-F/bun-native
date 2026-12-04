@@ -3979,7 +3979,7 @@ jobs:
         run: |
           if ($env:CONTROL_RUN -notmatch '^\d+$') { throw 'Expected source-build run ID' }
           $run = gh run view $env:CONTROL_RUN --json conclusion,headSha | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.headSha -cne '359c635b787fd6372012fc0f57994061a7c06f93') { throw 'Unexpected diagnostic source build' }
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.headSha -cne '935a75f515495cb804d68afd255fc18eb3869c04') { throw 'Unexpected diagnostic source build' }
           if ((git rev-parse HEAD) -ne '66b1b0121cb419e0604a6c422e0b99f7234d6629') { throw 'Unexpected fixture source' }
           $root = Join-Path $env:RUNNER_TEMP "sync-plan-$env:ADAPTER"
           New-Item -ItemType Directory $root | Out-Null
@@ -3999,7 +3999,7 @@ jobs:
           if ((Get-FileHash $candidate[0].FullName).Hash -ne (Get-Content -Raw $candidateHash[0].FullName | ConvertFrom-Json).Hash) { throw 'Candidate runtime mismatch' }
           if ((Get-FileHash $baseAdjust[0].FullName).Hash -ne (Get-FileHash $candidateAdjust[0].FullName).Hash) { throw 'Build adjustments differ' }
           $manifest = Get-Content -Raw $patch[0].FullName | ConvertFrom-Json
-          if ($manifest.originalSha256 -cne '03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032' -or $manifest.adjustedSha256 -cne 'fd7e5079410eafe6653f7d4d1882ec15dcd5fab44b269326baecc40f9793e0b2') { throw 'Unexpected diagnostic patch' }
+          if ($manifest.originalSha256.bun -cne '03f34e487785f3434fea6bd1cb96a2ec56422205d0987537a2094b2d83f0c032' -or $manifest.originalSha256.webkit -cne 'a64c0b1f921b068e21e529ad104d5c24e4a1f220dd3a2486cbc475d5d043aeb9' -or $manifest.adjustedSha256.bun -cne '654f091364367315d8ce9a3d0d420210f18f4b27c00415b755200410de6bf9c6' -or $manifest.adjustedSha256.webkit -cne '1588ec13c4626a1dc1bfc84dbbd7ddc08864378744e4cbc83a126f3734739a2a') { throw 'Unexpected diagnostic patch' }
           foreach ($runtime in @($base[0].FullName, $candidate[0].FullName)) { if ((& $runtime -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected runtime revision' } }
           "SYNC_BASE=$($base[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SYNC_CANDIDATE=$($candidate[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
