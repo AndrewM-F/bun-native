@@ -28,7 +28,12 @@ class OpenSampleTests(unittest.TestCase):
         self.assertIsNone(sample.pending_open([{**enter, "source": "transport"}]))
 
     def exercise(
-        self, owned_pid, exit_code=0, changed_start=False, sample_timeout=False
+        self,
+        owned_pid,
+        exit_code=0,
+        changed_start=False,
+        sample_timeout=False,
+        sample_output=b"Call graph:\n  1 Thread_123\nBinary Images:\n",
     ):
         enter = {
             "source": "native",
@@ -72,7 +77,7 @@ class OpenSampleTests(unittest.TestCase):
                     if sample_timeout
                     else None,
                     return_value=SimpleNamespace(
-                        returncode=exit_code, stdout=b"stack", stderr=b""
+                        returncode=exit_code, stdout=sample_output, stderr=b""
                     ),
                 ) as run,
             ):
@@ -86,9 +91,15 @@ class OpenSampleTests(unittest.TestCase):
     def test_samples_only_matching_owned_host(self):
         metadata, output, run = self.exercise(12)
         self.assertEqual(metadata["status"], "sampled")
-        self.assertEqual(output, b"stack")
+        self.assertEqual(output, b"Call graph:\n  1 Thread_123\nBinary Images:\n")
         self.assertEqual(run.call_args.args[0], ["/usr/bin/sample", "12", "1"])
         self.assertEqual(run.call_args.kwargs["timeout"], 8)
+
+    def test_reports_successful_command_with_empty_call_graph(self):
+        output = b"Call graph:\n\nBinary Images:\n"
+        metadata, saved, _ = self.exercise(12, sample_output=output)
+        self.assertEqual(metadata["status"], "sample_empty")
+        self.assertEqual(saved, output)
 
     def test_preserves_bounded_partial_sample_on_timeout(self):
         metadata, output, _ = self.exercise(12, sample_timeout=True)
@@ -120,7 +131,7 @@ class OpenSampleTests(unittest.TestCase):
         metadata, output, _ = self.exercise(12, exit_code=1)
         self.assertEqual(metadata["status"], "sample_failed")
         self.assertEqual(metadata["exitCode"], 1)
-        self.assertEqual(output, b"stack")
+        self.assertEqual(output, b"Call graph:\n  1 Thread_123\nBinary Images:\n")
 
     def test_refuses_reused_host_identity(self):
         metadata, output, run = self.exercise(12, changed_start=True)

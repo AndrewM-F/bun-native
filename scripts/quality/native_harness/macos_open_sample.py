@@ -1,6 +1,7 @@
 """Best-effort owned-host stack sample for a stalled macOS window open."""
 
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -38,7 +39,7 @@ def watch(app, host, output, nonce, stop):
             current = pending_open(diagnostics.DRIVER.read_events(event_log, nonce, 0))
             if current != pending:
                 pending, since = current, time.monotonic()
-            if pending is None or time.monotonic() - since < 2.5:
+            if pending is None or time.monotonic() - since < 1.0:
                 continue
             phase = "find_owned_host"
             row = fault.host_row(app, host, observed)
@@ -57,8 +58,18 @@ def watch(app, host, output, nonce, stop):
                 check=False,
             )
             (output / "open-stall-sample.txt").write_bytes(result.stdout[:262144])
+            graph = result.stdout.partition(b"Call graph:")[2].partition(
+                b"Binary Images:"
+            )[0]
+            has_samples = bool(
+                re.search(rb"(?m)^\s*[1-9][0-9]*\s+Thread(?:_|\s)", graph)
+            )
             metadata = {
-                "status": "sampled" if result.returncode == 0 else "sample_failed",
+                "status": "sample_failed"
+                if result.returncode
+                else "sampled"
+                if has_samples
+                else "sample_empty",
                 "pid": row["pid"],
                 "requestId": pending[1],
                 "exitCode": result.returncode,
