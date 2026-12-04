@@ -29,6 +29,7 @@ on:
             'first-observation',
             'native-react-first-observation',
             'canary-origin-trace-build',
+            'canary-native-trace',
             'native-accessibility-frame',
             'timer-collection',
             'runtime-preflight',
@@ -3629,6 +3630,128 @@ jobs:
         with:
           name: native-accessibility-frame
           path: ${{ runner.temp }}/native-accessibility-frame/
+          if-no-files-found: warn
+          retention-days: 30
+
+  canary-native-trace:
+    name: Compare current canary collector roots on native Windows
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-native-trace'
+    runs-on: windows-2022
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Verify instrumented runtime identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNTIME_BUILD_RUN: ${{ inputs.runtime-build-run }}
+        run: |
+          if ($env:RUNTIME_BUILD_RUN -ne '47287556442') { throw 'Unexpected trace build run' }
+          $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected trace build identity' }
+          $root = Join-Path $env:RUNNER_TEMP 'canary-native-trace'
+          New-Item -ItemType Directory $root | Out-Null
+          "CANARY_TRACE_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          gh run download $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --name windows-canary-origin-trace-runtime --dir (Join-Path $root 'runtime')
+          if ($LASTEXITCODE -ne 0) { throw 'Trace runtime download failed' }
+          $binary = @(Get-ChildItem (Join-Path $root 'runtime') -Filter bun.exe -File -Recurse)
+          $manifest = @(Get-ChildItem (Join-Path $root 'runtime') -Filter canary-trace-adjustments.json -File -Recurse)
+          $hashes = @(Get-ChildItem (Join-Path $root 'runtime') -Filter canary-runtime-hash.json -File -Recurse)
+          if ($binary.Count -ne 1 -or $manifest.Count -ne 1 -or $hashes.Count -ne 1) { throw 'Expected one binary and identity manifests' }
+          $details = Get-Content -Raw $manifest[0].FullName | ConvertFrom-Json -AsHashtable
+          $expected = Get-Content -Raw $hashes[0].FullName | ConvertFrom-Json -AsHashtable
+          if ($details.bun -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $details.webkit -cne '0a29185701b5388b499ea9112f5003a3549e3423' -or $details.sources.roots.originalSha256 -cne '14cdfdbaeab4ec68ff6dbc0b36c3729c669a0ea397497f4ff956a946b5d195f1' -or (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne $expected.Hash) { throw 'Trace binary or source identity mismatch' }
+          $revision = & $binary[0].FullName -e 'process.stdout.write(Bun.revision)'
+          if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Trace runtime revision mismatch' }
+          "SOURCE_RUNTIME=$($binary[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build native host and phase-marked fixture controls
+        run: |
+          $root = $env:CANARY_TRACE_ROOT
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $workload = 'benchmarks/solid/workload.ts'
+          $fixture = 'benchmarks/solid/react.tsx'
+          Copy-Item $workload (Join-Path $root 'workload-original.ts')
+          Copy-Item $fixture (Join-Path $root 'fixture-original.tsx')
+          $transform = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/canary-native-trace-workload.py'
+          $pin = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-first-observation.py'
+          $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"react",entry:"benchmarks/solid/react.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          try {
+            foreach ($variant in @('original', 'omit-first', 'pin-listener')) {
+              Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
+              $mode = if ($variant -eq 'omit-first') { 'omit-first' } else { 'original' }
+              python $transform $mode (Join-Path $root 'workload-original.ts') $workload
+              if ($LASTEXITCODE -ne 0) { throw 'Workload transform failed' }
+              if ($variant -eq 'pin-listener') {
+                python $pin pin-listener (Join-Path $root 'fixture-original.tsx') $fixture
+                if ($LASTEXITCODE -ne 0) { throw 'Listener pin transform failed' }
+              }
+              $env:CONTROL_OUT = Join-Path $root $variant
+              bun -e $bundle
+              if ($LASTEXITCODE -ne 0) { throw "$variant bundle failed" }
+              Get-FileHash -Algorithm SHA256 $workload, $fixture, (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $root "$variant-hashes.json")
+            }
+          } finally {
+            Copy-Item (Join-Path $root 'workload-original.ts') $workload -Force
+            Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
+          }
+      - name: Verify retained-listener and trace controls
+        run: |
+          $root = $env:CANARY_TRACE_ROOT
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $nonce = [guid]::NewGuid().ToString()
+          $report = Join-Path $root 'pinned-result.json'
+          $env:BN_COLLECTOR_TRACE_DIR = Join-Path $root 'pinned-trace'
+          New-Item -ItemType Directory $env:BN_COLLECTOR_TRACE_DIR | Out-Null
+          & $env:SOURCE_RUNTIME (Join-Path $root 'pin-listener/application.js') --host $hostBinary --output $report --nonce $nonce --mode development --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $root 'pinned-output.log')
+          $code = $LASTEXITCODE
+          if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
+          $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
+          if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains 299 -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned listener control was not observed' }
+          foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
+          python -c 'import importlib.util,sys,pathlib; s=importlib.util.spec_from_file_location("pairs",sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); m.inspect_native_trace(pathlib.Path(sys.argv[2]),canary=True)' $driver $env:BN_COLLECTOR_TRACE_DIR
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned collector trace was invalid' }
+          Remove-Item Env:BN_COLLECTOR_TRACE_DIR
+          $global:LASTEXITCODE = 0
+      - name: Compare original and omission fixtures
+        run: |
+          $root = $env:CANARY_TRACE_ROOT
+          $runtime = (Get-Command bun.exe).Source
+          $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
+          foreach ($variant in @('original', 'omit-first')) {
+            python $driver $hostBinary (Join-Path $root "$variant/application.js") $runtime $env:SOURCE_RUNTIME (Join-Path $root "$variant-pairs") --react-canary-trace
+            if ($LASTEXITCODE -ne 0) { throw "$variant trace comparison was invalid" }
+          }
+      - name: Retain native outcomes and bounded traces
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-canary-native-traces
+          path: |
+            ${{ runner.temp }}/canary-native-trace/
+            !${{ runner.temp }}/canary-native-trace/**/*.exe
           if-no-files-found: warn
           retention-days: 30
 

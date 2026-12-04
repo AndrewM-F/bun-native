@@ -98,6 +98,7 @@ def mode_settings(args):
         ["--solid-development-extended"],
         ["--react-first-calibration"],
         ["--react-first-observation"],
+        ["--react-canary-trace"],
         ["--aot-jit-present"],
         ["--aot-jit-present-extended"],
         ["--aot-jit-present-calibration"],
@@ -137,7 +138,12 @@ def mode_settings(args):
         1000
         if performance
         or (aot and not calibration)
-        or args in (["--solid-development-extended"], ["--react-first-observation"])
+        or args
+        in (
+            ["--solid-development-extended"],
+            ["--react-first-observation"],
+            ["--react-canary-trace"],
+        )
         else 20
     )
     return aot, calibration, performance, mounts, iterations
@@ -178,7 +184,7 @@ def adapter_settings(args):
 
 
 def inspect_native_trace(
-    directory, root_callers=False, parent_stacks=False, fast_edges=False
+    directory, root_callers=False, parent_stacks=False, fast_edges=False, canary=False
 ):
     """Validate bounded trace records and bind each explicit collection to its epoch."""
     spec = importlib.util.spec_from_file_location(
@@ -194,9 +200,9 @@ def inspect_native_trace(
         normal_edges=True,
         scan_slots=True,
         scan_origins=True,
-        clear_bounds=True,
-        unwind=True,
-        weak_refs=True,
+        clear_bounds=not canary,
+        unwind=not canary,
+        weak_refs=not canary,
         root_callers=root_callers,
         parent_stacks=parent_stacks,
         fast_edges=fast_edges,
@@ -266,6 +272,7 @@ def main():
         in (
             ["--aot-jit-present-extended"],
             ["--solid-development-extended"],
+            ["--react-canary-trace"],
             ["--aot-trimmed-extended"],
             ["--aot-trimmed-trace"],
             ["--aot-trimmed-root-callers"],
@@ -277,7 +284,8 @@ def main():
     root_callers = (
         parent_stacks or fast_edges or mode_args == ["--aot-trimmed-root-callers"]
     )
-    tracing = root_callers or mode_args == ["--aot-trimmed-trace"]
+    canary_trace = mode_args == ["--react-canary-trace"]
+    tracing = root_callers or canary_trace or mode_args == ["--aot-trimmed-trace"]
     host, module, baseline, candidate = [
         Path(x).resolve(strict=True) for x in sys.argv[1:5]
     ]
@@ -378,7 +386,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-canary-trace']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -432,6 +440,7 @@ def main():
                 ["--solid-development-extended"],
                 ["--react-first-calibration"],
                 ["--react-first-observation"],
+                ["--react-canary-trace"],
             )
         ):
             env["BUN_JSC_useDFGJIT"] = "0"
@@ -479,6 +488,7 @@ def main():
                     root_callers=root_callers,
                     parent_stacks=parent_stacks,
                     fast_edges=fast_edges,
+                    canary=canary_trace,
                 )
             record.update(
                 exit=result.returncode,

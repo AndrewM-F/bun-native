@@ -50,6 +50,10 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--react-canary-trace"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--react-first-observation"]),
             (False, False, False, 100, 1000),
         )
@@ -244,6 +248,37 @@ class NativeRuntimePairsTest(unittest.TestCase):
             phases.write_text("".join(json.dumps(m) + "\n" for m in markers))
             with self.assertRaises(ValueError):
                 PAIRS.inspect_native_trace(root)
+
+    def test_canary_trace_rejects_missing_or_overflowed_collection(self):
+        labels = [
+            "mounted view after 20 warmup updates",
+            "view disposed; timing arrays retained",
+            "first retention checkpoint",
+            "all views disposed; collection after a core queue fence and timer turn; timing/WeakRef instrumentation retained",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records = b"".join(
+                struct.pack("<QQII", 1, 1, kind, 0) for kind in (1, 2, 3, 4, 5, 6)
+            )
+            names = []
+            markers = []
+            for epoch, label in enumerate(labels, 1):
+                name = f"bn-gc-99-{epoch}.bin"
+                names.append(name)
+                (root / name).write_bytes(
+                    struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, epoch, 6, 6) + records
+                )
+                markers.append({"phase": label, "files": names[:]})
+            (root / "phases.jsonl").write_text(
+                "".join(json.dumps(m) + "\n" for m in markers)
+            )
+            self.assertEqual(len(PAIRS.inspect_native_trace(root, canary=True)), 4)
+            (root / names[-1]).write_bytes(
+                struct.pack("<8sIIQQQ", b"BNGCTRC1", 1, 24, 4, 7, 6) + records
+            )
+            with self.assertRaises(ValueError):
+                PAIRS.inspect_native_trace(root, canary=True)
 
     def test_native_paint_requires_nonce_and_stable_renderer(self):
         data = report()
