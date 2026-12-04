@@ -25,6 +25,10 @@ on:
         type: choice
         options: ['on', 'off']
         default: 'on'
+      electrobun-preflight:
+        description: Exercise the owned Electrobun calibration window only
+        type: boolean
+        default: false
   schedule:
     - cron: '47 6 * * 3'
   pull_request:
@@ -51,9 +55,55 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  electrobun-preflight:
+    name: Inspect the owned Electrobun calibration window
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: 'false'
+          install: 'false'
+      - name: Build the pinned reference in private scratch
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BUN_INSTALL_CACHE_DIR="$RUNNER_TEMP/electrobun-bun-cache"
+          mkdir "$RUNNER_TEMP/electrobun-evidence"
+          cp -R benchmarks/electrobun/app "$RUNNER_TEMP/electrobun-app"
+          git rev-parse HEAD > "$RUNNER_TEMP/electrobun-evidence/source.txt"
+          bun --revision > "$RUNNER_TEMP/electrobun-evidence/bun.txt"
+          sw_vers > "$RUNNER_TEMP/electrobun-evidence/macos.txt"
+          uname -m > "$RUNNER_TEMP/electrobun-evidence/architecture.txt"
+          cd "$RUNNER_TEMP/electrobun-app"
+          bunx --bun electrobun@2.0.6 build --env=stable 2>&1 | tee "$RUNNER_TEMP/electrobun-evidence/build.log"
+      - name: Inspect the owned window and retained capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation -framework CoreGraphics \
+            benchmarks/electrobun/window-inventory.m -o "$RUNNER_TEMP/electrobun-inventory"
+          launcher="$RUNNER_TEMP/electrobun-app/build/stable-macos-arm64/workload-baseline.app/Contents/MacOS/launcher"
+          shasum -a 256 "$launcher" > "$RUNNER_TEMP/electrobun-evidence/launcher.sha256"
+          bun benchmarks/electrobun/visible-preflight.ts --launcher "$launcher" \
+            --helper "$RUNNER_TEMP/electrobun-inventory" --output "$RUNNER_TEMP/electrobun-evidence/run"
+      - name: Retain preflight results and failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: electrobun-visible-preflight
+          path: |
+            ${{ runner.temp }}/electrobun-evidence/
+            !${{ runner.temp }}/electrobun-evidence/run/ready.json
+          if-no-files-found: warn
+          retention-days: 14
   linux:
     name: Linux core/Solid/React development and AOT comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -228,7 +278,7 @@ jobs:
   # The hosted VM's paravirtual Metal device is not a physical GPU.
   macos:
     name: macOS core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
@@ -311,7 +361,7 @@ jobs:
   # benchmarks/comparison/windows-processes.ts. The VM has no physical GPU.
   windows:
     name: Windows core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && !(github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-2022
     timeout-minutes: 75
     defaults:
