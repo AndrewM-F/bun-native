@@ -3972,6 +3972,7 @@ jobs:
           New-Item -ItemType Directory $root | Out-Null
           "CONCURRENT_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $option = $env:BN_RETENTION_JSC_CONTROL
+          if ($option -eq 'useOSREntryToDFG') { $env:BUN_JSC_useConcurrentJIT = '1' }
           [Environment]::SetEnvironmentVariable("BUN_JSC_$option", '0', 'Process')
           $env:BUN_JSC_dumpOptions = '2'
           bun -e 0 *> (Join-Path $root 'jsc-options.log')
@@ -3981,6 +3982,7 @@ jobs:
           bun diagnostic/benchmarks/retention/dfg-active.ts *> (Join-Path $root 'dfg-control.log')
           if ($LASTEXITCODE -ne 0) { throw 'DFG compilation control failed' }
           [Environment]::SetEnvironmentVariable("BUN_JSC_$option", $null, 'Process')
+          if ($option -eq 'useOSREntryToDFG') { Remove-Item Env:BUN_JSC_useConcurrentJIT }
       - name: Build native host and source-matched fixtures
         run: |
           $root = $env:CONCURRENT_ROOT
@@ -4026,6 +4028,7 @@ jobs:
           $root = $env:CONCURRENT_ROOT
           $runtime = (Get-Command bun.exe).Source
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          if ($env:BN_RETENTION_JSC_CONTROL -eq 'useOSREntryToDFG') { $env:BUN_JSC_useConcurrentJIT = '1' }
           foreach ($mode in @('default', 'no-concurrent')) {
             if ($mode -eq 'no-concurrent') { [Environment]::SetEnvironmentVariable("BUN_JSC_$env:BN_RETENTION_JSC_CONTROL", '0', 'Process') }
             $nonce = [guid]::NewGuid().ToString()
@@ -4039,6 +4042,7 @@ jobs:
             foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
           }
           [Environment]::SetEnvironmentVariable("BUN_JSC_$env:BN_RETENTION_JSC_CONTROL", $null, 'Process')
+          if ($env:BN_RETENTION_JSC_CONTROL -eq 'useOSREntryToDFG') { Remove-Item Env:BUN_JSC_useConcurrentJIT }
           $global:LASTEXITCODE = 0
       - name: Compare original and omission workloads
         run: |

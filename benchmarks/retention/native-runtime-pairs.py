@@ -489,7 +489,16 @@ def main():
                 else "runtime control",
                 "runtimeSha256": {k: sha(v) for k, v in runtimes.items()},
                 "runtimeRevisions": revisions,
-                "candidateJscOptions": {jsc_control: "0"} if concurrent_control else {},
+                "baselineJscOptions": {"useConcurrentJIT": "1"}
+                if concurrent_control and jsc_control == "useOSREntryToDFG"
+                else {},
+                "candidateJscOptions": (
+                    {"useConcurrentJIT": "1", jsc_control: "0"}
+                    if jsc_control == "useOSREntryToDFG"
+                    else {jsc_control: "0"}
+                )
+                if concurrent_control
+                else {},
                 "pairs": pair_count,
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
@@ -535,6 +544,8 @@ def main():
         if monitored:
             command = ["bun", monitor, *command]
         env = dict(os.environ)
+        if concurrent_control and jsc_control == "useOSREntryToDFG":
+            env["BUN_JSC_useConcurrentJIT"] = "1"
         if concurrent_control and name == "candidate":
             env[f"BUN_JSC_{jsc_control}"] = "0"
         env.pop("BN_COLLECTOR_TRACE_DIR", None)
