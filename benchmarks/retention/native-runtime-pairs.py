@@ -100,6 +100,7 @@ def mode_settings(args):
         ["--react-first-observation"],
         ["--react-canary-trace"],
         ["--react-canary-callers"],
+        ["--react-canary-fast"],
         ["--aot-jit-present"],
         ["--aot-jit-present-extended"],
         ["--aot-jit-present-calibration"],
@@ -145,6 +146,7 @@ def mode_settings(args):
             ["--react-first-observation"],
             ["--react-canary-trace"],
             ["--react-canary-callers"],
+            ["--react-canary-fast"],
         )
         else 20
     )
@@ -276,6 +278,7 @@ def main():
             ["--solid-development-extended"],
             ["--react-canary-trace"],
             ["--react-canary-callers"],
+            ["--react-canary-fast"],
             ["--aot-trimmed-extended"],
             ["--aot-trimmed-trace"],
             ["--aot-trimmed-root-callers"],
@@ -283,7 +286,7 @@ def main():
         else 3
     )
     parent_stacks = mode_args == ["--aot-trimmed-parent-stacks"]
-    fast_edges = mode_args == ["--aot-trimmed-fast-edges"]
+    fast_edges = mode_args in (["--aot-trimmed-fast-edges"], ["--react-canary-fast"])
     root_callers = (
         parent_stacks
         or fast_edges
@@ -391,7 +394,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-canary-trace'], ['--react-canary-callers']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-canary-trace'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -447,6 +450,7 @@ def main():
                 ["--react-first-observation"],
                 ["--react-canary-trace"],
                 ["--react-canary-callers"],
+                ["--react-canary-fast"],
             )
         ):
             env["BUN_JSC_useDFGJIT"] = "0"

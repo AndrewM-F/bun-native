@@ -36,6 +36,7 @@ on:
             'canary-native-trace-preflight',
             'canary-native-trace-preview',
             'canary-native-callers-preview',
+            'canary-native-fast-preview',
             'native-accessibility-frame',
             'timer-collection',
             'runtime-preflight',
@@ -3641,7 +3642,7 @@ jobs:
 
   canary-native-trace:
     name: Compare current canary collector roots on native Windows
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-native-trace", "canary-native-trace-preflight", "canary-native-trace-preview", "canary-native-callers-preview", "canary-native-fast-preview"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -3668,10 +3669,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RUNTIME_BUILD_RUN: ${{ inputs.runtime-build-run }}
         run: |
-          $callers = '${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview'
-          $expectedRun = if ($callers) { '47303028170' } else { '47287556442' }
-          $expectedHead = if ($callers) { 'cb1268f33eddb82af262344facd55375c35d1b96' } else { 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' }
-          $artifact = if ($callers) { 'windows-canary-callers-trace-runtime' } else { 'windows-canary-origin-trace-runtime' }
+          $fast = '${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview'
+          $callers = $fast -or '${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview'
+          $expectedRun = if ($fast) { '47304426845' } elseif ($callers) { '47303028170' } else { '47287556442' }
+          $expectedHead = if ($fast) { '526d82039af7a43bdc3963e5d9deeaeba46e749d' } elseif ($callers) { 'cb1268f33eddb82af262344facd55375c35d1b96' } else { 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' }
+          $artifact = if ($fast) { 'windows-canary-fast-trace-runtime' } elseif ($callers) { 'windows-canary-callers-trace-runtime' } else { 'windows-canary-origin-trace-runtime' }
           if ($env:RUNTIME_BUILD_RUN -ne $expectedRun) { throw 'Unexpected trace build run' }
           $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -ne $expectedHead -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Benchmark comparison') { throw 'Unexpected trace build identity' }
@@ -3688,6 +3690,7 @@ jobs:
           $expected = Get-Content -Raw $hashes[0].FullName | ConvertFrom-Json -AsHashtable
           if ($details.bun -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $details.webkit -cne '0a29185701b5388b499ea9112f5003a3549e3423' -or $details.sources.roots.originalSha256 -cne '14cdfdbaeab4ec68ff6dbc0b36c3729c669a0ea397497f4ff956a946b5d195f1' -or (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -ne $expected.Hash) { throw 'Trace binary or source identity mismatch' }
           if ($callers -and ($details.eventKinds -notcontains 17 -or !$details.unwindHeaderSha256)) { throw 'Caller trace capabilities missing' }
+          if ($fast -and $details.eventKinds -notcontains 21) { throw 'Fast-edge trace capability missing' }
           $revision = & $binary[0].FullName -e 'process.stdout.write(Bun.revision)'
           if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Trace runtime revision mismatch' }
           "SOURCE_RUNTIME=$($binary[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -3761,6 +3764,7 @@ jobs:
           $validator = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/validate-canary-native-trace.py'
           $validateArgs = @($env:BN_COLLECTOR_TRACE_DIR)
           if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { $validateArgs += '--callers' }
+          if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { $validateArgs += '--fast-edges' }
           python $validator @validateArgs
           if ($LASTEXITCODE -ne 0) { throw 'Pinned collector trace was invalid' }
           Remove-Item Env:BN_COLLECTOR_TRACE_DIR
@@ -3779,7 +3783,7 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "$variant distributed versus source comparison was invalid" }
               $baseline = $env:BASELINE_SOURCE_RUNTIME
             }
-            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
+            $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
             python $driver $hostBinary (Join-Path $root "$variant/application.js") $baseline $env:SOURCE_RUNTIME (Join-Path $root "$variant-baseline-vs-trace") $traceMode
             if ($LASTEXITCODE -ne 0) { throw "$variant baseline versus trace comparison was invalid" }
           }

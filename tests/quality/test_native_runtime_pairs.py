@@ -50,6 +50,10 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--react-canary-fast"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--react-canary-callers"]),
             (False, False, False, 100, 1000),
         )
