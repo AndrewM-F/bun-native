@@ -32,6 +32,7 @@ on:
             'native-solid-original-extended',
             'native-current-aot-sample',
             'native-sync-aot-pairs',
+            'native-libuv-aot-pairs',
             'native-historical-aot-pairs',
             'native-midpoint-aot-pairs',
             'native-concurrent-jit-control',
@@ -3867,7 +3868,7 @@ jobs:
           retention-days: 30
 
   canary-origin-trace-build:
-    name: ${{ inputs.retention-diagnostic == 'canary-source-baseline-build' && 'Build matching uninstrumented current canary' || inputs.retention-diagnostic == 'canary-fast-trace-build' && 'Build current canary with fast-edge tracing' || inputs.retention-diagnostic == 'canary-callers-trace-build' && 'Build current canary with caller tracing' || 'Build current canary with bounded Windows collector trace' }}
+    name: ${{ inputs.retention-diagnostic == 'canary-trim-lto-off-build' && 'Build trimmable canary without LTO' || inputs.retention-diagnostic == 'canary-source-baseline-build' && 'Build matching uninstrumented current canary' || inputs.retention-diagnostic == 'canary-fast-trace-build' && 'Build current canary with fast-edge tracing' || inputs.retention-diagnostic == 'canary-callers-trace-build' && 'Build current canary with caller tracing' || 'Build current canary with bounded Windows collector trace' }}
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["canary-origin-trace-build", "canary-callers-trace-build", "canary-fast-trace-build", "canary-source-baseline-build", "canary-sync-plans-build", "canary-trim-base-build", "canary-trim-candidate-build", "canary-trim-lto-off-build"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 240
@@ -4357,7 +4358,7 @@ jobs:
 
   native-current-aot-sample:
     name: Sample unchanged JIT-free AOT retention (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-current-aot-sample", "native-sync-aot-pairs", "native-historical-aot-pairs", "native-midpoint-aot-pairs"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-current-aot-sample", "native-sync-aot-pairs", "native-libuv-aot-pairs", "native-historical-aot-pairs", "native-midpoint-aot-pairs"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     permissions:
@@ -4369,9 +4370,10 @@ jobs:
         adapter: [react, solid]
     env:
       ADAPTER: ${{ matrix.adapter }}
-      SYNC_AOT: ${{ inputs.retention-diagnostic == 'native-sync-aot-pairs' }}
+      SYNC_AOT: ${{ contains(fromJSON('["native-sync-aot-pairs", "native-libuv-aot-pairs"]'), inputs.retention-diagnostic) }}
       HISTORICAL_AOT: ${{ contains(fromJSON('["native-historical-aot-pairs", "native-midpoint-aot-pairs"]'), inputs.retention-diagnostic) }}
-      BN_CANDIDATE_BUN_REVISION: ${{ inputs.retention-diagnostic == 'native-historical-aot-pairs' && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || inputs.retention-diagnostic == 'native-midpoint-aot-pairs' && '25c4fca9ea98ec5904587726264e4039e3e1a18f' || '' }}
+      BN_BASE_BUN_REVISION: ${{ inputs.retention-diagnostic == 'native-libuv-aot-pairs' && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || '' }}
+      BN_CANDIDATE_BUN_REVISION: ${{ contains(fromJSON('["native-historical-aot-pairs", "native-libuv-aot-pairs"]'), inputs.retention-diagnostic) && 'b1007f1177fd402fae67387b8548cae5ae9b5707' || inputs.retention-diagnostic == 'native-midpoint-aot-pairs' && '25c4fca9ea98ec5904587726264e4039e3e1a18f' || '' }}
       GH_TOKEN: ${{ github.token }}
     defaults:
       run:
@@ -4417,6 +4419,36 @@ jobs:
           $basePatch = @(Get-ChildItem (Join-Path $root 'base') -Filter canary-sync-plan-adjustments.json -File -Recurse)
           $candidatePatch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter canary-sync-plan-adjustments.json -File -Recurse)
           if ($basePatch.Count -ne 0 -or $candidatePatch.Count -ne 1 -or (Get-FileHash $candidatePatch[0].FullName).Hash -cne 'A1064A310D11EA8A89B7D2272D9DAF74BAE4DD2301252CACC63F51B5D6EAB22B') { throw 'Unexpected synchronization patch' }
+      - name: Verify the source-matched libuv compilers
+        if: inputs.retention-diagnostic == 'native-libuv-aot-pairs'
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'libuv-aot-compilers'
+          New-Item -ItemType Directory $root | Out-Null
+          $items = @(
+            @{ name = 'base'; run = '46681571792'; head = '39d495a55710d84de3704328a7ef6a9d4f8ff453'; artifact = 'windows-trim-baseline-runtime'; hash = '31B73D70003F6D69D10A4A88434A84170BFEA91881625C93C7AEA75FBEF150EB' },
+            @{ name = 'candidate'; run = '46890974046'; head = 'fac56024edf55183b488b46cf391605296045d75'; artifact = 'windows-libuv-noinline-neutral-runtime'; hash = '8D82CAF91FF3D9D8C75CE6BDC2FF6787ACB650D439CBE9B84EB9E76ED0E0FA27' }
+          )
+          foreach ($item in $items) {
+            $run = gh run view $item.run --json status,conclusion,headSha | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -cne $item.head) { throw 'Unexpected compiler source run' }
+            $destination = Join-Path $root $item.name
+            gh run download $item.run --repo $env:GITHUB_REPOSITORY --name $item.artifact --dir $destination
+            if ($LASTEXITCODE -ne 0) { throw 'Compiler artifact unavailable' }
+            $binary = @(Get-ChildItem $destination -Filter bun.exe -File -Recurse)
+            if ($binary.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 $binary[0].FullName).Hash -cne $item.hash) { throw 'Compiler identity mismatch' }
+            if ((& $binary[0].FullName -e 'process.stdout.write(Bun.revision)') -cne $env:BN_BASE_BUN_REVISION -or $LASTEXITCODE -ne 0) { throw 'Compiler revision mismatch' }
+            "$($item.name.ToUpperInvariant())_COMPILER=$($binary[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          foreach ($manifest in @('runtime-build-adjustments.json', 'native-trim-adjustments.json')) {
+            $base = @(Get-ChildItem (Join-Path $root 'base') -Filter $manifest -File -Recurse)
+            $candidate = @(Get-ChildItem (Join-Path $root 'candidate') -Filter $manifest -File -Recurse)
+            if ($base.Count -ne 1 -or $candidate.Count -ne 1 -or (Get-FileHash $base[0].FullName).Hash -ne (Get-FileHash $candidate[0].FullName).Hash) { throw "Mismatched $manifest" }
+          }
+          $patch = @(Get-ChildItem (Join-Path $root 'candidate') -Filter libuv-poll-adjustments.json -File -Recurse)
+          if ($patch.Count -ne 1 -or (Get-FileHash $patch[0].FullName).Hash -cne '15A6F0F17EB5BEA7EA41AC7C886ADDCB519103C73B48582EC675EACE03BEB140') { throw 'Unexpected libuv patch' }
+          if (@(Get-ChildItem (Join-Path $root 'base') -Filter libuv-poll-adjustments.json -File -Recurse).Count -ne 0) { throw 'Baseline unexpectedly patched' }
+          $baseline = @(Get-ChildItem (Join-Path $root 'base') -Filter runtime-baseline-libuv.json -File -Recurse)
+          if ($baseline.Count -ne 1 -or (Get-FileHash $baseline[0].FullName).Hash -cne '5D15425631CAF0B6E7F9CD43E9780F3B23167124AAD4E4F1A1A29AD79C25904A') { throw 'Unexpected baseline libuv source' }
       - name: Install the original pinned compiler
         if: env.HISTORICAL_AOT == 'true'
         run: |
@@ -4512,7 +4544,7 @@ jobs:
             if (!(Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Pinned control did not write a report' }
             $result = Get-Content -Raw $report | ConvertFrom-Json -AsHashtable
             $probe = if ($env:ADAPTER -eq 'solid') { 297 } else { 299 }
-            $expectedRevision = if ($env:HISTORICAL_AOT -eq 'true' -and $name -eq 'candidate') { $env:BN_CANDIDATE_BUN_REVISION } else { 'eb788fcfeac80f6e701a25086672237775e02fe3' }
+            $expectedRevision = if ($name -eq 'candidate' -and $env:BN_CANDIDATE_BUN_REVISION) { $env:BN_CANDIDATE_BUN_REVISION } elseif ($name -eq 'base' -and $env:BN_BASE_BUN_REVISION) { $env:BN_BASE_BUN_REVISION } else { 'eb788fcfeac80f6e701a25086672237775e02fe3' }
             if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne $expectedRevision -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned render-root positive control was not observed' }
             foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
           }

@@ -40,9 +40,15 @@ class NativeRuntimePairsTest(unittest.TestCase):
             PAIRS.runtime_revisions(baseline, candidate),
             {"baseline": baseline, "candidate": candidate},
         )
+        self.assertEqual(
+            PAIRS.runtime_revisions(baseline, candidate, candidate),
+            {"baseline": candidate, "candidate": candidate},
+        )
         for bad in ("c" * 39, "F" * 40, "z" * 40):
             with self.assertRaises(ValueError):
                 PAIRS.runtime_revisions(baseline, bad)
+            with self.assertRaises(ValueError):
+                PAIRS.runtime_revisions(baseline, candidate, bad)
 
     def test_development_control_runs_the_selected_module(self):
         self.assertEqual(

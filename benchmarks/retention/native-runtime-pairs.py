@@ -15,11 +15,14 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def runtime_revisions(pinned, candidate=None):
+def runtime_revisions(pinned, candidate=None, baseline=None):
+    baseline = baseline or pinned
     candidate = candidate or pinned
-    if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (pinned, candidate)):
+    if not all(
+        re.fullmatch(r"[0-9a-f]{40}", value) for value in (pinned, baseline, candidate)
+    ):
         raise ValueError("Runtime revisions must be full lowercase commit hashes")
-    return {"baseline": pinned, "candidate": candidate}
+    return {"baseline": baseline, "candidate": candidate}
 
 
 def launch_module(module, control_module, name):
@@ -466,7 +469,11 @@ def main():
     ):
         raise ValueError("Solid control requires an untraced Solid mode")
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
-    revisions = runtime_revisions(revision, os.environ.get("BN_CANDIDATE_BUN_REVISION"))
+    revisions = runtime_revisions(
+        revision,
+        os.environ.get("BN_CANDIDATE_BUN_REVISION"),
+        os.environ.get("BN_BASE_BUN_REVISION"),
+    )
     execution = (
         "JIT-removed AOT diagnostic"
         if mode_args
