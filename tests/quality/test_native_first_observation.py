@@ -63,6 +63,31 @@ class NativeFirstObservationTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("probes.flatMap(() => [])", dst.read_text(encoding="utf-8"))
 
+    def test_additional_controls_dispatch_and_keep_final_assertion(self):
+        source = (
+            "      const firstReachable = probes.flatMap((probe, index) =>\n"
+            "        probe.deref() === undefined ? [] : [index]\n"
+            "      )\n"
+            "assert.equal(stillReachable.length, 0)\n"
+        )
+        with tempfile.TemporaryDirectory() as root:
+            src = Path(root) / "input.ts"
+            dst = Path(root) / "output.ts"
+            src.write_text(source, encoding="utf-8")
+            for mode, expression in (
+                ("visit-only", "probes.forEach"),
+                ("allocate-only", "Array.from"),
+            ):
+                with self.subTest(mode=mode):
+                    subprocess.run(
+                        [sys.executable, str(SOURCE), mode, str(src), str(dst)],
+                        check=True,
+                    )
+                    result = dst.read_text(encoding="utf-8")
+                    self.assertIn(expression, result)
+                    self.assertNotIn("probe.deref()", result)
+                    self.assertIn("assert.equal(stillReachable.length, 0)", result)
+
     def test_positive_control_pins_only_the_listener(self):
         source = "  if (!content.current) throw new Error('React content ref was not attached at native readiness')\n"
         result = CONTROL.pin_listener(source)
