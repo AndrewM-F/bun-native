@@ -154,7 +154,7 @@ try {
   result['inputArgv'] = ready.argv
   result['launcherExitCode'] = child.exitCode
   result['launcherProcesses'] = descendants(child.pid, rows)
-  const ancestry = []
+  const ancestry: ReturnType<typeof processRows> = []
   for (let pid = ready.pid, depth = 0; pid > 1 && depth < 16; depth++) {
     const row = rows.find((entry) => entry.pid === pid)
     if (!row) break
