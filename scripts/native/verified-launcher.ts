@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, readFile, rm } from 'node:fs/promises'
 import { constants } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { readKeySet } from './installation.ts'
+import { acquireReleaseLease, readKeySet } from './installation.ts'
 import { confirmHealthy, launch } from './lifecycle.ts'
 import { UpdateError } from './update-manifest.ts'
 import type { KeySet } from './update-keys.ts'
@@ -37,6 +37,7 @@ export async function runVerified(
     console.error(
       `Rolled back release ${resolved.rolledBack.version} (${resolved.rolledBack.reason}); starting ${resolved.release.version}`
     )
+  const releaseLease = await acquireReleaseLease(base, resolved.release)
   const release = resolved.release.manifestSha256
   // Each launch owns a fresh mailbox, so a concurrent start of the same release can never
   // erase another launch's report.
@@ -46,16 +47,22 @@ export async function runVerified(
       : undefined
   if (health) await mkdir(dirname(health), { recursive: true })
   const { BUN_NATIVE_HEALTH_FILE: _inherited, ...environment } = process.env
-  const child = Bun.spawn([resolved.executable, ...args], {
-    stdio: ['inherit', 'inherit', 'inherit'],
-    env: {
-      ...environment,
-      BUN_NATIVE_DATA_DIR: resolved.data,
-      BUN_NATIVE_INSTALL_ROOT: base,
-      BUN_NATIVE_RELEASE: release,
-      ...(health ? { BUN_NATIVE_HEALTH_FILE: health } : {}),
-    },
-  })
+  let child: ReturnType<typeof Bun.spawn>
+  try {
+    child = Bun.spawn([resolved.executable, ...args], {
+      stdio: ['inherit', 'inherit', 'inherit'],
+      env: {
+        ...environment,
+        BUN_NATIVE_DATA_DIR: resolved.data,
+        BUN_NATIVE_INSTALL_ROOT: base,
+        BUN_NATIVE_RELEASE: release,
+        ...(health ? { BUN_NATIVE_HEALTH_FILE: health } : {}),
+      },
+    })
+  } catch (error) {
+    await releaseLease()
+    throw error
+  }
   // 'confirmed' only after a durable confirmation; a transient failure keeps the report so a
   // later poll, or the retries after exit, try again. Attempts never overlap.
   let state: 'waiting' | 'confirmed' | 'failed' = 'waiting'
@@ -115,6 +122,7 @@ export async function runVerified(
     clearInterval(poll)
     await settle()
     if (health) await rm(health, { force: true })
+    if (code === 0) await releaseLease()
     const signal = child.signalCode as NodeJS.Signals | null
     return signal ? 128 + (constants.signals[signal] ?? 0) : code
   } finally {

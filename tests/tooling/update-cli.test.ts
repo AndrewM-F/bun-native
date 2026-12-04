@@ -605,44 +605,6 @@ test('updates remain usable while an older release executable is running', async
       name.startsWith('1.0.1-')
     )!
     const beforeFiles = (await readdir(join(root, 'versions', firstDirectory))).sort()
-    if (windows) {
-      const executable = join(root, 'versions', firstDirectory, 'application.exe')
-      const parked = `${executable}.probe`
-      try {
-        await rename(executable, parked)
-        await rename(parked, executable)
-        console.log(JSON.stringify({ renameLiveExecutable: 'succeeded' }))
-      } catch (error) {
-        console.log(JSON.stringify({ renameLiveExecutable: String(error) }))
-      }
-    }
-    if (windows) {
-      const probe = Bun.spawnSync(
-        [
-          'pwsh',
-          '-NoProfile',
-          '-Command',
-          'try { $f = [IO.File]::Open($env:BN_UPDATE_PROBE, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None); $f.Close(); Write-Output opened } catch { Write-Output $_.Exception.GetType().FullName; Write-Output $_.Exception.Message; exit 1 }',
-        ],
-        {
-          env: {
-            ...process.env,
-            BN_UPDATE_PROBE: join(root, 'versions', firstDirectory, 'application.exe'),
-          },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        }
-      )
-      console.log(
-        JSON.stringify({
-          exclusiveOpen: {
-            code: probe.exitCode,
-            out: probe.stdout.toString(),
-            err: probe.stderr.toString(),
-          },
-        })
-      )
-    }
     const third = await installVersion(3)
     const afterFiles = existsSync(join(root, 'versions', firstDirectory))
       ? (await readdir(join(root, 'versions', firstDirectory))).sort()
@@ -653,18 +615,14 @@ test('updates remain usable while an older release executable is running', async
     }
     const versions = await readdir(join(root, 'versions'))
     const launchAfterUpdate = cli('launch', '--root', root, '--', ...report, '0')
-    console.log(
-      JSON.stringify({
-        third,
-        current: observed.current.version,
-        previous: observed.previous.version,
-        versions,
-        beforeFiles,
-        afterFiles,
-        launchAfterUpdate,
-      })
-    )
     expect(third).toMatchObject({ code: 0, err: '' })
+    expect(afterFiles).toEqual(beforeFiles)
+    expect(observed.current.version).toBe('1.0.3')
+    expect(observed.previous.version).toBe('1.0.2')
+    expect(versions).toContain(firstDirectory)
+    expect(cli('uninstall', '--root', root).err).toContain(
+      'running or has an unresolved launch lease'
+    )
     expect(launchAfterUpdate).toMatchObject({ code: 0, err: '' })
     expect(JSON.parse(launchAfterUpdate.out).label).toBe('live-3')
     expect(child.exitCode).toBeNull()
@@ -679,4 +637,6 @@ test('updates remain usable while an older release executable is running', async
       await child.exited
     }
   }
+  const recovered = JSON.parse(ok('recover', '--root', root)) as { removed: string[] }
+  expect(recovered.removed.some((path) => path.startsWith('versions/1.0.1-'))).toBe(true)
 }, 120_000)

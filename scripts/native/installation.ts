@@ -285,6 +285,11 @@ async function sweep(root: string, state: InstallationState | null): Promise<str
   }
   for (const name of await readdir(join(root, 'versions')))
     if (!keep.has(`versions/${name}`)) {
+      const leases = await readdir(join(root, 'leases', name)).catch((error: unknown) => {
+        if (code(error) === 'ENOENT') return []
+        throw error
+      })
+      if (leases.length) continue
       await rm(join(root, 'versions', name), { recursive: true, force: true })
       removed.push(`versions/${name}`)
     }
@@ -303,14 +308,43 @@ async function sweep(root: string, state: InstallationState | null): Promise<str
 async function prepare(root: string): Promise<string> {
   const directory = resolve(root)
   await mkdir(directory, { recursive: true })
-  for (const name of ['versions', 'staging', 'data'])
+  for (const name of ['versions', 'staging', 'data', 'leases'])
     await mkdir(join(directory, name), { recursive: true })
   return directory
 }
 
+/** Pin a verified launch until its application exits; crash leftovers are retained. */
+export async function acquireReleaseLease(
+  root: string,
+  release: Release
+): Promise<() => Promise<void>> {
+  const directory = resolve(root)
+  const name = release.directory.slice('versions/'.length)
+  const leases = join(directory, 'leases', name)
+  await mkdir(leases, { recursive: true })
+  const marker = join(leases, randomBytes(16).toString('hex'))
+  const handle = await open(marker, 'wx')
+  await handle.close()
+  try {
+    const state = await readState(directory)
+    if (
+      existsSync(join(directory, 'uninstalling')) ||
+      state?.current.directory !== release.directory
+    )
+      throw new UpdateError('busy', 'The current release changed while starting; retry the launch')
+  } catch (error) {
+    await rm(marker, { force: true })
+    throw error
+  }
+  return () => rm(marker, { force: true })
+}
+
 /** Discard interrupted installation work. Committed releases and data are untouched. */
 export async function recover(root: string): Promise<string[]> {
-  return locked(root, async (directory) => sweep(directory, await readState(directory)))
+  return locked(root, async (directory) => {
+    await rm(join(directory, 'uninstalling'), { force: true })
+    return sweep(directory, await readState(directory))
+  })
 }
 
 async function download(
@@ -609,21 +643,33 @@ export async function uninstall(
   if (!existsSync(directory)) throw new UpdateError('state', 'Nothing is installed')
   const removed = await locked(directory, async () => {
     await readState(directory)
-    await options.onPhase?.('locked')
-    const paths = await integrationPaths(directory)
-    for (const path of paths) await rm(path, { recursive: true, force: true })
-    await options.onPhase?.('detached')
-    await rm(join(directory, integrationFile), { force: true })
-    await rm(join(directory, stateFile), { force: true })
-    await syncDirectory(directory)
-    await options.onPhase?.('committed')
-    await sweep(directory, null)
-    await rm(join(directory, keysFile), { force: true })
-    await rm(join(directory, 'bin'), { recursive: true, force: true })
-    await rm(join(directory, 'health'), { recursive: true, force: true })
-    for (const name of ['versions', 'staging']) await rm(join(directory, name), { recursive: true })
-    if (options.purgeData) await rm(join(directory, 'data'), { recursive: true, force: true })
-    return paths
+    const barrier = join(directory, 'uninstalling')
+    const barrierHandle = await open(barrier, 'a')
+    await barrierHandle.close()
+    try {
+      for (const name of await readdir(join(directory, 'leases'))) {
+        if ((await readdir(join(directory, 'leases', name))).length)
+          throw new UpdateError('busy', 'A release is running or has an unresolved launch lease')
+      }
+      await options.onPhase?.('locked')
+      const paths = await integrationPaths(directory)
+      for (const path of paths) await rm(path, { recursive: true, force: true })
+      await options.onPhase?.('detached')
+      await rm(join(directory, integrationFile), { force: true })
+      await rm(join(directory, stateFile), { force: true })
+      await syncDirectory(directory)
+      await options.onPhase?.('committed')
+      await sweep(directory, null)
+      await rm(join(directory, keysFile), { force: true })
+      await rm(join(directory, 'bin'), { recursive: true, force: true })
+      await rm(join(directory, 'health'), { recursive: true, force: true })
+      for (const name of ['versions', 'staging', 'leases'])
+        await rm(join(directory, name), { recursive: true })
+      if (options.purgeData) await rm(join(directory, 'data'), { recursive: true, force: true })
+      return paths
+    } finally {
+      await rm(barrier, { force: true })
+    }
   })
   if (options.purgeData) await rm(directory, { recursive: true, force: true })
   return { removed, data: options.purgeData ? 'removed' : 'kept' }
