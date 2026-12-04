@@ -3688,8 +3688,10 @@ jobs:
           $baseline = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter bun.exe -File -Recurse)
           $baseHash = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter canary-runtime-hash.json -File -Recurse)
           $baseAdjust = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter canary-build-adjustments.json -File -Recurse)
+          $traceAdjust = @(Get-ChildItem (Join-Path $root 'runtime') -Filter canary-build-adjustments.json -File -Recurse)
           $unexpectedTrace = @(Get-ChildItem (Join-Path $root 'source-baseline') -Filter canary-trace-adjustments.json -File -Recurse)
-          if ($baseline.Count -ne 1 -or $baseHash.Count -ne 1 -or $baseAdjust.Count -ne 1 -or $unexpectedTrace.Count -ne 0) { throw 'Unexpected source baseline artifact' }
+          if ($baseline.Count -ne 1 -or $baseHash.Count -ne 1 -or $baseAdjust.Count -ne 1 -or $traceAdjust.Count -ne 1 -or $unexpectedTrace.Count -ne 0) { throw 'Unexpected source baseline artifact' }
+          if ((Get-FileHash -Algorithm SHA256 $baseAdjust[0].FullName).Hash -ne (Get-FileHash -Algorithm SHA256 $traceAdjust[0].FullName).Hash) { throw 'Source build adjustments differ' }
           $baseExpected = Get-Content -Raw $baseHash[0].FullName | ConvertFrom-Json -AsHashtable
           if ((Get-FileHash -Algorithm SHA256 $baseline[0].FullName).Hash -ne $baseExpected.Hash) { throw 'Uninstrumented runtime hash mismatch' }
           $revision = & $baseline[0].FullName -e 'process.stdout.write(Bun.revision)'
