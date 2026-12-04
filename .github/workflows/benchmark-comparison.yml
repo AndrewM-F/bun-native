@@ -59,15 +59,19 @@ jobs:
     name: Inspect the owned Electrobun calibration window
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['electrobun-preflight']
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/native-toolchain
         with:
-          rust: 'false'
-          install: 'false'
+          release-target: 'true'
+          cold-on-schedule: 'false'
+          remap-cargo-home: 'true'
       - name: Build the pinned reference in private scratch
         shell: bash
         run: |
@@ -121,6 +125,35 @@ jobs:
             --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
             --reference "$RUNNER_TEMP/electrobun-evidence/run/window.png" \
             --output "$RUNNER_TEMP/electrobun-evidence/trial" --trial
+      - name: Build and inspect the current native AOT fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun --sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          host="$GITHUB_WORKSPACE/target/release/bun-native-host"
+          bundle="$RUNNER_TEMP/electrobun-evidence/native-bundle"
+          mkdir "$bundle"
+          BUNDLE_OUTPUT="$bundle" bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({ framework: "solid", entry: "benchmarks/solid/direct.ts", outdir: process.env.BUNDLE_OUTPUT!, cwd: process.cwd() })'
+          app="$RUNNER_TEMP/electrobun-evidence/native-aot"
+          bun --no-install compile --no-script --production --explain=json "$bundle/application.js" --outfile "$app" > "$RUNNER_TEMP/electrobun-evidence/native-compile.json"
+          bun -e 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]); const runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected compiled program with JIT unused")' "$app" > "$RUNNER_TEMP/electrobun-evidence/native-inspection.json"
+          shasum -a 256 "$host" "$app" "$bundle/application.js" > "$RUNNER_TEMP/electrobun-evidence/native-hashes.txt"
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics -framework ApplicationServices \
+            scripts/quality/native-platform-macos.m -o "$RUNNER_TEMP/native-platform"
+      - name: Observe native AOT calibration and click
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/electrobun-evidence/native-aot"
+          host="$GITHUB_WORKSPACE/target/release/bun-native-host"
+          for mode in calibration trial; do
+            extra=()
+            if [[ "$mode" == trial ]]; then extra+=(--reference "$RUNNER_TEMP/electrobun-evidence/native-calibration/reference.png"); fi
+            bun benchmarks/comparison/macos-native-input.ts --app "$app" --host "$host" \
+              --platform "$RUNNER_TEMP/native-platform" --accessibility "$RUNNER_TEMP/electrobun-accessibility" \
+              --input "$RUNNER_TEMP/electrobun-input" --output "$RUNNER_TEMP/electrobun-evidence/native-$mode" "${extra[@]}"
+          done
       - name: Retain preflight results and failures
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -130,6 +163,7 @@ jobs:
             ${{ runner.temp }}/electrobun-evidence/
             !${{ runner.temp }}/electrobun-evidence/run/ready.json
             !${{ runner.temp }}/electrobun-evidence/trial/ready.json
+            !${{ runner.temp }}/electrobun-evidence/native-aot
           if-no-files-found: warn
           retention-days: 14
   linux:
