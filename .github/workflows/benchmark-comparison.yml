@@ -3793,7 +3793,8 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "$variant distributed versus source comparison was invalid" }
               $baseline = $env:BASELINE_SOURCE_RUNTIME
             }
-            $adapterArgs = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { @('--adapter=solid') } else { @() }
+            $adapterArgs = @()
+            if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { $adapterArgs += '--adapter=solid' }
             $traceMode = if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-solid-trace') { '--solid-canary-trace' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-original-extended') { '--react-canary-extended' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-fast-preview') { '--react-canary-fast' } elseif ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-callers-preview') { '--react-canary-callers' } else { '--react-canary-trace' }
             python $driver $hostBinary (Join-Path $root "$variant/application.js") $baseline $env:SOURCE_RUNTIME (Join-Path $root "$variant-baseline-vs-trace") $traceMode @adapterArgs
             if ($LASTEXITCODE -ne 0) { throw "$variant baseline versus trace comparison was invalid" }
