@@ -50,6 +50,14 @@ class NativeRuntimePairsTest(unittest.TestCase):
             (False, True, False, 2, 20),
         )
         self.assertEqual(
+            PAIRS.mode_settings(["--solid-canary-callers"]),
+            (False, False, False, 100, 1000),
+        )
+        self.assertEqual(
+            PAIRS.adapter_settings(["--solid-canary-callers", "--adapter=solid"]),
+            ("solid", ["--solid-canary-callers"]),
+        )
+        self.assertEqual(
             PAIRS.mode_settings(["--solid-canary-trace"]),
             (False, False, False, 100, 1000),
         )

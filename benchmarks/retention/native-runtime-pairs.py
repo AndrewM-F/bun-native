@@ -99,6 +99,7 @@ def mode_settings(args):
         ["--solid-original-extended"],
         ["--solid-original-calibration"],
         ["--solid-canary-trace"],
+        ["--solid-canary-callers"],
         ["--react-first-calibration"],
         ["--react-first-observation"],
         ["--react-original-extended"],
@@ -151,6 +152,7 @@ def mode_settings(args):
             ["--solid-development-extended"],
             ["--solid-original-extended"],
             ["--solid-canary-trace"],
+            ["--solid-canary-callers"],
             ["--react-first-observation"],
             ["--react-original-extended"],
             ["--react-canary-trace"],
@@ -193,6 +195,7 @@ def adapter_settings(args):
                 ["--solid-original-extended"],
                 ["--solid-original-calibration"],
                 ["--solid-canary-trace"],
+                ["--solid-canary-callers"],
             )
         )
     ):
@@ -203,6 +206,7 @@ def adapter_settings(args):
             ["--solid-original-extended"],
             ["--solid-original-calibration"],
             ["--solid-canary-trace"],
+            ["--solid-canary-callers"],
         )
         and adapter != "solid"
     ):
@@ -296,6 +300,8 @@ def main():
         else 50
         if mode_args == ["--solid-canary-trace"]
         else 30
+        if mode_args == ["--solid-canary-callers"]
+        else 30
         if mode_args == ["--react-first-observation"]
         else 24
         if mode_args in (["--aot-trimmed-parent-stacks"], ["--aot-trimmed-fast-edges"])
@@ -319,7 +325,12 @@ def main():
     root_callers = (
         parent_stacks
         or fast_edges
-        or mode_args in (["--aot-trimmed-root-callers"], ["--react-canary-callers"])
+        or mode_args
+        in (
+            ["--aot-trimmed-root-callers"],
+            ["--react-canary-callers"],
+            ["--solid-canary-callers"],
+        )
     )
     canary_trace = mode_args in (
         ["--react-canary-trace"],
@@ -427,7 +438,7 @@ def main():
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
                 else "alternating AB/BA",
-                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
+                "scope": f"Actual native {adapter} {execution} workload, {iterations} updates and rotations, {mounts} mount cycles, calibration={calibration}, DFG {'default' if performance or aot or mode_args in (['--solid-development-extended'], ['--solid-original-extended'], ['--solid-original-calibration'], ['--solid-canary-trace'], ['--solid-canary-callers'], ['--react-first-calibration'], ['--react-first-observation'], ['--react-original-extended'], ['--react-canary-trace'], ['--react-canary-extended'], ['--react-canary-callers'], ['--react-canary-fast']) else 'disabled'}; not cross-product or physical presentation qualification.",
             },
             indent=2,
         )
@@ -482,6 +493,7 @@ def main():
                 ["--solid-original-extended"],
                 ["--solid-original-calibration"],
                 ["--solid-canary-trace"],
+                ["--solid-canary-callers"],
                 ["--react-first-calibration"],
                 ["--react-first-observation"],
                 ["--react-original-extended"],
