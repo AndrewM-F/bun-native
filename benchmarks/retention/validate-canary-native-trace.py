@@ -12,6 +12,11 @@ PAIRS = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PAIRS)
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise ValueError("Expected trace directory")
-    PAIRS.inspect_native_trace(Path(sys.argv[1]), canary=True)
+    if len(sys.argv) not in (2, 3) or (
+        len(sys.argv) == 3 and sys.argv[2] != "--callers"
+    ):
+        raise ValueError("Expected trace directory and optional --callers")
+    callers = len(sys.argv) == 3
+    PAIRS.inspect_native_trace(
+        Path(sys.argv[1]), canary=not callers, root_callers=callers
+    )
