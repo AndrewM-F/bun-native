@@ -195,16 +195,20 @@ jobs:
             $code = $process.ExitCode
             $report = Join-Path $output 'result.json'
             $native = Join-Path $output 'native.jsonl'
-            $status = if (Test-Path -LiteralPath $report -PathType Leaf) { (Get-Content -Raw $report | ConvertFrom-Json).status } else { 'missing' }
+            $status = 'missing'
             $markers = @()
-            if (Test-Path -LiteralPath $native -PathType Leaf) {
-              $markers = @(Get-Content $native | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.source -eq 'native-log' -and $_.target -eq 'bun_native::window_open' } | ForEach-Object { $_.message })
-            }
+            $parseError = $null
+            try {
+              if (Test-Path -LiteralPath $report -PathType Leaf) { $status = (Get-Content -Raw $report | ConvertFrom-Json).status }
+              if (Test-Path -LiteralPath $native -PathType Leaf) {
+                $markers = @(Get-Content $native | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.source -eq 'native-log' -and $_.target -eq 'bun_native::window_open' } | ForEach-Object { $_.message })
+              }
+            } catch { $parseError = $_.Exception.GetType().Name }
             $required = @('renderer_enter','renderer_returned','nswindow_init_enter','nswindow_init_returned','tab_group_enter','tab_group_returned','tabbed_windows_enter','tabbed_windows_returned')
             $missing = @($required | Where-Object { $_ -notin $markers })
-            $results += @{ trial = $i; exitCode = $code; timedOut = $timedOut; status = $status; missingMarkers = $missing }
+            $results += @{ trial = $i; exitCode = $code; timedOut = $timedOut; status = $status; missingMarkers = $missing; parseError = $parseError }
             $results | ConvertTo-Json -Depth 8 | Set-Content (Join-Path $env:OPEN_TRACE 'results.json')
-            if ($timedOut -or $code -ne 0 -or $status -ne 'passed' -or $missing.Count) { $failures += "trial $i failed or lacked markers" }
+            if ($timedOut -or $code -ne 0 -or $status -ne 'passed' -or $missing.Count -or $parseError) { $failures += "trial $i failed or lacked markers" }
           }
           if ($failures.Count) { throw ($failures -join '; ') }
       - name: Retain every trace and failure
