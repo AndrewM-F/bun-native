@@ -3938,6 +3938,10 @@ jobs:
           if ((Get-FileHash -Algorithm SHA256 $installer).Hash -ne '11af43ba261a1158090dd6f0da40d7a34f32dbfb4a76b43240bffa1ebb140984') { throw 'LLVM installer digest mismatch' }
           $install = Start-Process msiexec.exe -ArgumentList @('/i', $installer, '/qn', '/norestart', 'INSTALLDIR=C:\LLVM23') -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "LLVM installer failed: $($install.ExitCode)" }
+          if ('${{ inputs.retention-diagnostic }}' -in @('canary-trim-base-build', 'canary-trim-candidate-build')) {
+            & diagnostic/benchmarks/retention/install-llvm-undname.ps1 -Destination 'C:\Program Files\LLVM\bin'
+            if ($LASTEXITCODE -ne 0) { throw 'Verified LLVM demangler provisioning failed' }
+          }
           choco install nasm cygwin --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'Windows build tools failed' }
           rustup toolchain install nightly-2026-11-14 --profile minimal --component rust-src --component llvm-tools
