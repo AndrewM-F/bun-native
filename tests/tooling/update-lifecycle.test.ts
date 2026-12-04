@@ -170,7 +170,7 @@ test('an unconfirmed release rolls back automatically after its start limit', as
   expect((await rollback(root)).current.version).toBe('1.0.1')
 })
 
-test('an explicit failure rolls back at once; a manual rollback ends a pending check', async () => {
+test('an explicit failure rolls back at once', async () => {
   const root = join(await temporary(), 'install')
   await put(root, 1)
   const pending = await put(root, 2, 3)
@@ -182,7 +182,11 @@ test('an explicit failure rolls back at once; a manual rollback ends a pending c
   expect(failed.failed).toMatchObject({ sequence: 2, reason: 'failed' })
   expect(await launch(root)).toMatchObject({ health: { status: 'confirmed' }, rolledBack: null })
   await rejects(reportUnhealthy(root, pending.current.manifestSha256), 'state')
+})
 
+test('a manual rollback ends a pending check', async () => {
+  const root = join(await temporary(), 'install')
+  await put(root, 1)
   await put(root, 3, 2)
   const rolled = await rollback(root)
   expect(rolled).toMatchObject({ health: null, current: { version: '1.0.1' } })
