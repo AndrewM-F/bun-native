@@ -49,7 +49,7 @@
     "solid-js": "1.9.20"
   },
   "engines": {
-    "bun": "1.4.4-canary.1"
+    "bun": "1.4.6-canary.1"
   },
-  "packageManager": "bun@1.4.4-canary.1"
+  "packageManager": "bun@1.4.6-canary.1"
 }
