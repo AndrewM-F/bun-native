@@ -32,6 +32,7 @@ on:
             'native-solid-original-extended',
             'native-concurrent-jit-control',
             'native-concurrent-jit-calibration',
+            'native-osr-jit-calibration',
             'canary-origin-trace-build',
             'canary-callers-trace-build',
             'canary-fast-trace-build',
@@ -3936,7 +3937,7 @@ jobs:
 
   native-concurrent-jit-control:
     name: Compare concurrent JIT retention on native Windows (${{ matrix.adapter }})
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-concurrent-jit-control", "native-concurrent-jit-calibration"]'), inputs.retention-diagnostic)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && contains(fromJSON('["native-concurrent-jit-control", "native-concurrent-jit-calibration", "native-osr-jit-calibration"]'), inputs.retention-diagnostic)
     runs-on: windows-2022
     timeout-minutes: 120
     strategy:
@@ -3948,6 +3949,7 @@ jobs:
         shell: pwsh
     env:
       ADAPTER: ${{ matrix.adapter }}
+      BN_RETENTION_JSC_CONTROL: ${{ inputs.retention-diagnostic == 'native-osr-jit-calibration' && 'useOSREntryToDFG' || 'useConcurrentJIT' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3968,14 +3970,16 @@ jobs:
           $root = Join-Path $env:RUNNER_TEMP "native-concurrent-$env:ADAPTER"
           New-Item -ItemType Directory $root | Out-Null
           "CONCURRENT_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $env:BUN_JSC_useConcurrentJIT = '0'
+          $option = $env:BN_RETENTION_JSC_CONTROL
+          [Environment]::SetEnvironmentVariable("BUN_JSC_$option", '0', 'Process')
           $env:BUN_JSC_dumpOptions = '2'
           bun -e 0 *> (Join-Path $root 'jsc-options.log')
-          if ($LASTEXITCODE -ne 0 -or !(Select-String -Quiet -Path (Join-Path $root 'jsc-options.log') -Pattern 'useConcurrentJIT=false') -or !(Select-String -Quiet -Path (Join-Path $root 'jsc-options.log') -Pattern 'useDFGJIT=true')) { throw 'JSC option verification failed' }
+          if ($LASTEXITCODE -ne 0 -or !(Select-String -Quiet -Path (Join-Path $root 'jsc-options.log') -Pattern "$option=false") -or !(Select-String -Quiet -Path (Join-Path $root 'jsc-options.log') -Pattern 'useDFGJIT=true')) { throw 'JSC option verification failed' }
+          if ($option -eq 'useOSREntryToDFG' -and !(Select-String -Quiet -Path (Join-Path $root 'jsc-options.log') -Pattern 'useConcurrentJIT=true')) { throw 'Concurrent JIT must remain enabled for OSR control' }
           Remove-Item Env:BUN_JSC_dumpOptions
           bun diagnostic/benchmarks/retention/dfg-active.ts *> (Join-Path $root 'dfg-control.log')
           if ($LASTEXITCODE -ne 0) { throw 'DFG compilation control failed' }
-          Remove-Item Env:BUN_JSC_useConcurrentJIT
+          [Environment]::SetEnvironmentVariable("BUN_JSC_$option", $null, 'Process')
       - name: Build native host and source-matched fixtures
         run: |
           $root = $env:CONCURRENT_ROOT
@@ -4022,7 +4026,7 @@ jobs:
           $runtime = (Get-Command bun.exe).Source
           $hostBinary = (Resolve-Path 'target/release/bun-native-host.exe').Path
           foreach ($mode in @('default', 'no-concurrent')) {
-            if ($mode -eq 'no-concurrent') { $env:BUN_JSC_useConcurrentJIT = '0' }
+            if ($mode -eq 'no-concurrent') { [Environment]::SetEnvironmentVariable("BUN_JSC_$env:BN_RETENTION_JSC_CONTROL", '0', 'Process') }
             $nonce = [guid]::NewGuid().ToString()
             $report = Join-Path $root "pinned-$mode.json"
             & $runtime (Join-Path $root 'pinned/application.js') --host $hostBinary --output $report --nonce $nonce --mode development --iterations 1000 --rotations 1000 --mounts 100 --rows 32 *> (Join-Path $root "pinned-$mode.log")
@@ -4033,7 +4037,7 @@ jobs:
             if ($code -eq 0 -or $result.status -ne 'failed' -or $result.nonce -ne $nonce -or $result.bunRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $result.retentionObservation.stillReachable -notcontains $probe -or $result.error -notmatch 'Disposed view/callback targets remain observable') { throw 'Pinned target was not observed' }
             foreach ($key in @('windows','nodes','callbacks','queuedTransactions','queuedCallbacks','activeCallbacks','serviceRequests')) { if ($result.cleanup.$key -ne 0) { throw "Pinned control leaked $key" } }
           }
-          Remove-Item Env:BUN_JSC_useConcurrentJIT
+          [Environment]::SetEnvironmentVariable("BUN_JSC_$env:BN_RETENTION_JSC_CONTROL", $null, 'Process')
           $global:LASTEXITCODE = 0
       - name: Compare original and omission workloads
         run: |
@@ -4043,7 +4047,7 @@ jobs:
           $driver = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/native-runtime-pairs.py'
           $adapterArgs = @()
           if ($env:ADAPTER -eq 'solid') { $adapterArgs += '--adapter=solid' }
-          $calibrationMode = if ('${{ inputs.retention-diagnostic }}' -eq 'native-concurrent-jit-calibration') { if ($env:ADAPTER -eq 'solid') { '--solid-concurrent-calibration-extended' } else { '--react-concurrent-calibration-extended' } } elseif ($env:ADAPTER -eq 'solid') { '--solid-concurrent-calibration' } else { '--react-concurrent-calibration' }
+          $calibrationMode = if ('${{ inputs.retention-diagnostic }}' -in @('native-concurrent-jit-calibration', 'native-osr-jit-calibration')) { if ($env:ADAPTER -eq 'solid') { '--solid-concurrent-calibration-extended' } else { '--react-concurrent-calibration-extended' } } elseif ($env:ADAPTER -eq 'solid') { '--solid-concurrent-calibration' } else { '--react-concurrent-calibration' }
           $comparisonMode = if ($env:ADAPTER -eq 'solid') { '--solid-concurrent-jit' } else { '--react-concurrent-jit' }
           python $driver $hostBinary (Join-Path $root 'original/application.js') $runtime $runtime (Join-Path $root 'calibration') $calibrationMode @adapterArgs
           if ($LASTEXITCODE -ne 0) { throw 'Native paint calibration was invalid' }

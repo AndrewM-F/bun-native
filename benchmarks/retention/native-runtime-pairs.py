@@ -316,6 +316,9 @@ def main():
         raise ValueError("Native control requires a disposable Windows Actions runner")
     if any(key.startswith("BUN_JSC_") for key in os.environ):
         raise ValueError("Unexpected inherited JSC options")
+    jsc_control = os.environ.get("BN_RETENTION_JSC_CONTROL", "useConcurrentJIT")
+    if jsc_control not in ("useConcurrentJIT", "useOSREntryToDFG"):
+        raise ValueError("Unexpected retention JSC control")
     adapter, mode_args = adapter_settings(sys.argv[6:])
     aot, calibration, performance, mounts, iterations = mode_settings(mode_args)
     pair_count = (
@@ -486,9 +489,7 @@ def main():
                 else "runtime control",
                 "runtimeSha256": {k: sha(v) for k, v in runtimes.items()},
                 "runtimeRevisions": revisions,
-                "candidateJscOptions": {"useConcurrentJIT": "0"}
-                if concurrent_control
-                else {},
+                "candidateJscOptions": {jsc_control: "0"} if concurrent_control else {},
                 "pairs": pair_count,
                 "order": "alternating AB/BA; one baseline A/A pair after every two AB pairs"
                 if performance
@@ -535,7 +536,7 @@ def main():
             command = ["bun", monitor, *command]
         env = dict(os.environ)
         if concurrent_control and name == "candidate":
-            env["BUN_JSC_useConcurrentJIT"] = "0"
+            env[f"BUN_JSC_{jsc_control}"] = "0"
         env.pop("BN_COLLECTOR_TRACE_DIR", None)
         if tracing and name == "candidate":
             trace_dir = dest / "collector-trace"
