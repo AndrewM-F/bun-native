@@ -365,6 +365,9 @@ jobs:
         run: |
           # Only a docs-only pull request may skip the GPUI suites; any other skip fails.
           node -e 'const jobs=JSON.parse(process.env.RESULTS); const docsOnly=process.env.DOCS_ONLY==="true"; const skippable=new Set(["native","native-platforms","native-architectures"]); const failed=Object.entries(jobs).filter(([name,job])=>job.result!=="success"&&!(docsOnly&&skippable.has(name)&&job.result==="skipped")); if(failed.length){console.error(failed);process.exit(1)} if(docsOnly) console.log("Docs-only pull request: GPUI suites skipped.")'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Require a real CodeQL analysis for every language
         if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
         env:
@@ -373,7 +376,7 @@ jobs:
           set -euo pipefail
           # A successful "Not applicable" row is not an analysis: require the
           # analyzer step itself to have succeeded in this run attempt.
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" > "$RUNNER_TEMP/jobs.json"
+          bash scripts/quality/github-api-retry.sh "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" "$RUNNER_TEMP/jobs.json"
           for spec in 'Actions:Analyze' 'TypeScript:Analyze' 'Python:Analyze' 'Rust:Analyze Rust'; do
             language="${spec%%:*}"
             step="${spec#*:}"
