@@ -3,6 +3,7 @@
 import collections
 import json
 import os
+import shutil
 import subprocess
 import sys
 import uuid
@@ -13,7 +14,8 @@ def main():
     if (
         os.name != "nt"
         or os.environ.get("GITHUB_ACTIONS") != "true"
-        or len(sys.argv) != 5
+        or len(sys.argv) != 6
+        or sys.argv[5] not in ("aot", "development")
     ):
         raise ValueError(
             "Expected disposable Windows runner, host, two applications and output"
@@ -25,18 +27,23 @@ def main():
     if output.parent != Path(os.environ["RUNNER_TEMP"]).resolve(strict=True):
         raise ValueError("Evidence must be in the runner's private temporary directory")
     revision = json.loads(Path("toolchain.json").read_text())["bun"]["revision"]
+    mode = sys.argv[5]
+    if any(key.startswith("BUN_JSC_") for key in os.environ):
+        raise ValueError("Unexpected inherited JSC options")
+    bun = shutil.which("bun") if mode == "development" else None
+    if mode == "development" and not bun:
+        raise ValueError("Pinned Bun is unavailable")
     records = []
     invalid = False
-    for pair in range(20):
+    for pair in range(30 if mode == "development" else 20):
         variants = (("baseline", baseline), ("candidate", candidate))
         if pair % 2:
             variants = tuple(reversed(variants))
         for label, binary in variants:
             nonce = str(uuid.uuid4())
-            report = output / f"{pair:02}-{label}.json"
-            log = output / f"{pair:02}-{label}.log"
-            command = [
-                str(binary),
+            report = output / f"{mode}-{pair:02}-{label}.json"
+            log = output / f"{mode}-{pair:02}-{label}.log"
+            command = ([bun, str(binary)] if bun else [str(binary)]) + [
                 "--host",
                 str(host),
                 "--output",
@@ -44,21 +51,29 @@ def main():
                 "--nonce",
                 nonce,
                 "--mode",
-                "aot",
+                mode,
                 "--iterations",
-                "1000",
+                "20" if bun else "1000",
                 "--rotations",
-                "1000",
+                "20" if bun else "1000",
                 "--mounts",
-                "100",
+                "2" if bun else "100",
                 "--rows",
                 "32",
             ]
+            env = dict(os.environ)
+            if bun:
+                command.append("--calibration")
+                env["BUN_NATIVE_EVIDENCE_LOG"] = str(
+                    output / f"{mode}-{pair:02}-{label}-native.jsonl"
+                )
+                env["BUN_NATIVE_EVIDENCE_NONCE"] = nonce
             record = {"pair": pair, "variant": label, "valid": False}
             try:
                 with log.open("wb") as stream:
                     result = subprocess.run(
                         command,
+                        env=env,
                         stdout=stream,
                         stderr=subprocess.STDOUT,
                         timeout=180,
@@ -92,12 +107,26 @@ def main():
                     not expected
                     or data.get("nonce") != nonce
                     or data.get("bunRevision") != revision
-                    or data.get("declaredMode") != "aot"
+                    or data.get("declaredMode") != mode
                     or any(cleanup.get(key) != 0 for key in keys)
                 ):
                     raise ValueError(
                         "Unexpected launch, identity, assertion or cleanup result"
                     )
+                if bun:
+                    for field in ("initialNativePaint", "finalNativePaint"):
+                        evidence = data.get(field) or {}
+                        paint = evidence.get("paint") or {}
+                        renderer = evidence.get("renderer") or {}
+                        if (
+                            paint.get("stage") != "native-paint"
+                            or paint.get("nonce") != nonce
+                            or renderer.get("nonce") != nonce
+                            or not isinstance(paint.get("nodes"), list)
+                        ):
+                            raise ValueError(
+                                "Missing matching native paint calibration"
+                            )
                 record.update(
                     valid=True,
                     status=status,
@@ -114,7 +143,7 @@ def main():
                 record["error"] = str(error)
                 invalid = True
             records.append(record)
-            (output / "results.json").write_text(
+            (output / f"{mode}-results.json").write_text(
                 json.dumps(records, indent=2) + "\n", encoding="utf-8"
             )
     counts = collections.Counter(
@@ -123,7 +152,7 @@ def main():
     print(
         json.dumps(
             {
-                "scope": "20 native Windows paired JIT-unused AOT workloads; diagnostic candidate, unchanged retention assertion",
+                "scope": f"Native Windows paired {mode} workloads; diagnostic candidate, unchanged retention assertion",
                 "counts": {
                     f"{variant}:{status}": n for (variant, status), n in counts.items()
                 },

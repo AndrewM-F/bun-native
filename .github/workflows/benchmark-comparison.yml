@@ -629,11 +629,14 @@ jobs:
           }
           bun --revision | Set-Content (Join-Path $root 'bun-revision.txt')
           [System.Environment]::OSVersion.VersionString | Set-Content (Join-Path $root 'os-version.txt')
-      - name: Run paired native AOT workloads
+      - name: Run paired native AOT and development workloads
         run: |
           $root = $env:SOLID_CONTROL_ROOT
-          python benchmarks/retention/solid-callback-pairs.py $env:SOLID_CONTROL_HOST (Join-Path $root 'baseline.exe') (Join-Path $root 'candidate.exe') $root
-          if ($LASTEXITCODE -ne 0) { throw 'At least one native trial was invalid' }
+          python benchmarks/retention/solid-callback-pairs.py $env:SOLID_CONTROL_HOST (Join-Path $root 'baseline.exe') (Join-Path $root 'candidate.exe') $root aot
+          $aotStatus = $LASTEXITCODE
+          python benchmarks/retention/solid-callback-pairs.py $env:SOLID_CONTROL_HOST (Join-Path $root 'baseline-bundle/application.js') (Join-Path $root 'candidate-bundle/application.js') $root development
+          $developmentStatus = $LASTEXITCODE
+          if ($aotStatus -ne 0 -or $developmentStatus -ne 0) { throw 'At least one native trial was invalid' }
       - name: Retain reports and failures
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
