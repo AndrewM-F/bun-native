@@ -223,6 +223,7 @@ jobs:
           cargo build --locked --release -p bun-native-host
           if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
           $hostPath = (Resolve-Path 'target/release/bun-native-host').Path
+          $env:BUN_NATIVE_HOST = $hostPath
           "BUN_NATIVE_HOST=$hostPath" >> $env:GITHUB_ENV
           $oracle = Join-Path $root 'macos-accessibility-oracle'
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices tests/native/macos-accessibility-oracle.m -o $oracle
@@ -250,6 +251,14 @@ jobs:
               $null = $process.Handle
               if (!$process.WaitForExit(120000)) { $process.Kill($true); $failures += "$pair-$mode timeout" }
               elseif ($process.ExitCode -ne 0) { $failures += "$pair-$mode exit $($process.ExitCode)" }
+              else {
+                $reportPath = Join-Path $evidence 'result.json'
+                if (!(Test-Path $reportPath)) { $failures += "$pair-$mode missing result" }
+                else {
+                  $report = Get-Content -Raw $reportPath | ConvertFrom-Json
+                  if ($report.status -ne 'passed' -or $report.platform -ne 'darwin' -or $report.mode -ne $mode) { $failures += "$pair-$mode invalid result" }
+                }
+              }
             }
           }
           $failures | Out-File (Join-Path $env:AX_REPEAT_ROOT 'failures.txt')
