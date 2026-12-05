@@ -268,7 +268,16 @@ def verify_package(
 
 
 def run_trial(command, environment, output, timeout):
+    launching = True
+    pending_sigterm = None
+
     def interrupted(signum, _frame):
+        nonlocal pending_sigterm
+        if launching:
+            # Popen can start the child before it returns its handle. Defer
+            # cancellation until that handle can be used for cleanup.
+            pending_sigterm = signum
+            return
         # Preserve the cleanup window if a supervisor repeats termination.
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         raise InterruptedError(f"Native baseline received signal {signum}")
@@ -285,6 +294,12 @@ def run_trial(command, environment, output, timeout):
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
+            launching = False
+            if pending_sigterm is not None:
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                raise InterruptedError(
+                    f"Native baseline received signal {pending_sigterm}"
+                )
             return process.wait(timeout=timeout)
         finally:
             try:

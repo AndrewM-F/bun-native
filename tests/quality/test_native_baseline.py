@@ -405,6 +405,103 @@ class ProvenanceTests(unittest.TestCase):
         sys.platform == "linux" and BASELINE.NATIVE_INPUT.proc_identity_matches(),
         "Linux process IDs and /proc must share a PID namespace",
     )
+    def test_sigterm_during_spawn_reaps_the_started_trial(self):
+        BASELINE.NATIVE_INPUT.enable_subreaper()
+        directory = Path(self.temporary.name)
+        log = directory / "trial.log"
+        received = directory / "signal-received"
+        release = directory / "release-launch"
+        code = """
+import os, signal, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts.quality.native_harness import native_baseline as baseline
+log, received, release = map(Path, sys.argv[2:])
+real_popen = baseline.subprocess.Popen
+real_signal = signal.signal
+def delayed_popen(*args, **kwargs):
+    process = real_popen(*args, **kwargs)
+    while not release.exists():
+        time.sleep(0.01)
+    return process
+def traced_signal(signum, handler):
+    if signum == signal.SIGTERM and callable(handler):
+        def traced(signum, frame):
+            try:
+                handler(signum, frame)
+            finally:
+                received.write_text('received')
+        return real_signal(signum, traced)
+    return real_signal(signum, handler)
+baseline.subprocess.Popen = delayed_popen
+signal.signal = traced_signal
+try:
+    baseline.run_trial(
+        [sys.executable, '-c', 'import os,time; print(os.getpid(),flush=True); time.sleep(30)'],
+        os.environ, log, 20,
+    )
+except InterruptedError:
+    raise SystemExit(42)
+raise SystemExit('Cancellation did not interrupt the trial')
+"""
+        supervisor = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                code,
+                str(ROOT),
+                str(log),
+                str(received),
+                str(release),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+        observed = {}
+        try:
+            deadline = time.monotonic() + 5
+            while not log.exists() or not log.read_text().strip():
+                self.assertIsNone(supervisor.poll(), "Supervisor exited before trial")
+                if time.monotonic() >= deadline:
+                    self.fail("Supervised child did not report its PID")
+                time.sleep(0.01)
+            child = int(log.read_text().strip())
+            table = BASELINE.NATIVE_INPUT.process_table()
+            for pid in [supervisor.pid, child]:
+                observed[pid] = table[pid]["start_ticks"]
+            supervisor.send_signal(signal.SIGTERM)
+            while not received.exists():
+                self.assertIsNone(supervisor.poll(), "Supervisor exited before signal")
+                if time.monotonic() >= deadline:
+                    self.fail("Supervisor did not receive SIGTERM during launch")
+                time.sleep(0.01)
+            release.touch()
+            _, stderr = supervisor.communicate(timeout=5)
+            self.assertEqual(supervisor.returncode, 42, stderr)
+            remaining = BASELINE.NATIVE_INPUT.process_table().get(child)
+            self.assertTrue(
+                remaining is None or remaining["start_ticks"] != observed[child],
+                "Cancellation during launch retained the running trial or a zombie",
+            )
+        finally:
+            release.touch()
+            if not observed:
+                observed = {
+                    row["pid"]: row["start_ticks"]
+                    for row in BASELINE.NATIVE_INPUT.owned_processes(
+                        supervisor.pid, BASELINE.NATIVE_INPUT.process_table()
+                    )
+                }
+            BASELINE.NATIVE_INPUT.cleanup(supervisor, observed)
+            supervisor.stdout.close()
+            supervisor.stderr.close()
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and BASELINE.NATIVE_INPUT.proc_identity_matches(),
+        "Linux process IDs and /proc must share a PID namespace",
+    )
     def test_supervisor_sigterm_stops_and_reaps_the_running_trial(self):
         BASELINE.NATIVE_INPUT.enable_subreaper()
         log = Path(self.temporary.name) / "trial.log"
