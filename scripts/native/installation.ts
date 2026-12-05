@@ -8,6 +8,7 @@ import {
   readFile,
   rename,
   rm,
+  rmdir,
   stat,
   type FileHandle,
 } from 'node:fs/promises'
@@ -291,6 +292,9 @@ async function sweep(root: string, state: InstallationState | null): Promise<str
       })
       if (leases.length) continue
       await rm(join(root, 'versions', name), { recursive: true, force: true })
+      await rmdir(join(root, 'leases', name)).catch((error: unknown) => {
+        if (code(error) !== 'ENOENT' && code(error) !== 'ENOTEMPTY') throw error
+      })
       removed.push(`versions/${name}`)
     }
   for (const name of await readdir(root))
@@ -328,6 +332,7 @@ export async function acquireReleaseLease(
   try {
     const state = await readState(directory)
     if (
+      !existsSync(marker) ||
       existsSync(join(directory, 'uninstalling')) ||
       state?.current.directory !== release.directory
     )

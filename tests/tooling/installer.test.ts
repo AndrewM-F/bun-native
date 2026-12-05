@@ -148,6 +148,13 @@ test('each launcher refuses a pointer that is not exactly versions/<name>', asyn
     await writeFile(join(release, 'application'), '#!/bin/sh\necho reached\n', { mode: 0o755 })
   else await copyFile(process.execPath, join(release, 'application.exe'))
   await writeFile(join(root, 'current'), 'versions/1.0.0-dev.1\n')
+  await writeFile(join(root, 'uninstalling'), '')
+  expect(
+    Bun.spawnSync([launcher, ...(posix ? [] : ['--version'])], { stdout: 'pipe', stderr: 'pipe' })
+      .exitCode
+  ).toBe(1)
+  expect(await readdir(join(root, 'leases', '1.0.0-dev.1'))).toEqual([])
+  await rm(join(root, 'uninstalling'))
   const reached = Bun.spawnSync([launcher, ...(posix ? [] : ['--version'])], {
     stdout: 'pipe',
     stderr: 'pipe',
