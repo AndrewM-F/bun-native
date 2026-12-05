@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.37.22](https://github.com/AndrewM-F/bun-native/compare/v0.37.21...v0.37.22) (2026-12-05)
+
+
+### Bug Fixes
+
+* baseline-startup-cancellation ([#900](https://github.com/AndrewM-F/bun-native/issues/900)) ([7fefdf3](https://github.com/AndrewM-F/bun-native/commit/7fefdf3b406283bd98950c5d12e1c9771b340fb1))
+
+
+### Tests
+
+* report owned process state on cancellation timeout ([#903](https://github.com/AndrewM-F/bun-native/issues/903)) ([7b1f416](https://github.com/AndrewM-F/bun-native/commit/7b1f416b3733e4e1c4e86899461e8ec4fcf0ef7d))
+
 ## [0.37.21](https://github.com/AndrewM-F/bun-native/compare/v0.37.20...v0.37.21) (2026-12-05)
 
 
