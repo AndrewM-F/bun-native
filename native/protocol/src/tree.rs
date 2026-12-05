@@ -20,8 +20,15 @@ use std::time::Instant;
 struct Children(Option<Arc<Vec<NodeId>>>);
 
 impl Children {
+    #[inline]
     fn make_mut(&mut self) -> &mut Vec<NodeId> {
-        Arc::make_mut(self.0.get_or_insert_with(Arc::default))
+        Arc::make_mut(self.0.get_or_insert_with(Self::allocate_empty))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn allocate_empty() -> Arc<Vec<NodeId>> {
+        Arc::default()
     }
 
     fn same_allocation(&self, other: &Self) -> bool {
@@ -36,6 +43,7 @@ impl Children {
 impl Deref for Children {
     type Target = [NodeId];
 
+    #[inline]
     fn deref(&self) -> &Self::Target {
         self.0.as_deref().map_or(&[], Vec::as_slice)
     }
