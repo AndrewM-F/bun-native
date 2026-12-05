@@ -14,6 +14,7 @@ import {
   readState,
   recover,
   rollback,
+  uninstall,
   type PayloadSource,
 } from '../../scripts/native/installation.ts'
 import {
@@ -742,4 +743,41 @@ test('launch leases reject stale releases and an uninstall barrier without leavi
   )
   await expect(acquireReleaseLease(root, state.current)).rejects.toThrow('current release changed')
   expect(await readdir(leaseRoot)).toEqual([])
+})
+
+test('uninstall blocks a concurrent launch before it removes the release', async () => {
+  const root = join(await temporary(), 'install')
+  const first = await release('one', 1)
+  const state = await install(
+    root,
+    verifyUpdate(first.bytes, first.signature, signed, requirements),
+    directorySource(first.payload)
+  )
+  let signalEntered!: () => void
+  let resume!: () => void
+  const entered = new Promise<void>((resolve) => {
+    signalEntered = resolve
+  })
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve
+  })
+  const removal = uninstall(root, {
+    onPhase: async (phase) => {
+      if (phase === 'locked') {
+        signalEntered()
+        await paused
+      }
+    },
+  })
+  await entered
+  try {
+    await expect(acquireReleaseLease(root, state.current)).rejects.toThrow(
+      'current release changed'
+    )
+    expect(existsSync(join(root, state.current.directory))).toBe(true)
+  } finally {
+    resume()
+  }
+  await removal
+  expect(existsSync(join(root, state.current.directory))).toBe(false)
 })
