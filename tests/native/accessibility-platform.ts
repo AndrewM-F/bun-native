@@ -367,8 +367,24 @@ try {
   if (!mac) assert.equal(fixed.settable, false, 'a read-only entry does not accept a value')
   const divider = find(initial, 'separator', 'Sidebar')!
   near(divider.value, 40, 'divider value is the ratio in percent')
-  near(divider.minimum, (MIN_PANE / PANES) * 100, 'divider minimum from min_size')
-  near(divider.maximum, (1 - MIN_PANE / PANES) * 100, 'divider maximum from min_size')
+  try {
+    near(divider.minimum, (MIN_PANE / PANES) * 100, 'divider minimum from min_size')
+    near(divider.maximum, (1 - MIN_PANE / PANES) * 100, 'divider maximum from min_size')
+  } catch (error) {
+    // Diagnostic only: preserve the first failure, then capture bounded later
+    // trees to see whether a measured range becomes visible after a frame.
+    if (mac && process.env['BUN_NATIVE_AX_RANGE_DIAGNOSTIC'] === '1') {
+      try {
+        for (let sample = 0; sample < 10; sample++) {
+          await Bun.sleep(100)
+          await dump(`after-range-failure-${sample}`)
+        }
+      } catch (diagnosticError) {
+        console.error('Post-failure AX observation failed:', diagnosticError)
+      }
+    }
+    throw error
+  }
   assert(!initial.some((node) => node.role === 'dialog'), 'no dialog before it opens')
   if (mac) {
     record('initialFocusedElement', await focusedField('initial focused element', TITLE, 'typed'))

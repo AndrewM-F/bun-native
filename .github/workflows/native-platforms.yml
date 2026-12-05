@@ -27,6 +27,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      macos-ax-range-repeat:
+        description: Observe first and post-failure accessibility ranges on macOS
+        type: boolean
+        default: false
       running-update:
         description: Exercise updates while a previous Windows executable is running
         type: boolean
@@ -184,9 +188,84 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+  macos-ax-range-repeat:
+    name: Observe macOS split accessibility ranges
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.macos-ax-range-repeat
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_INCREMENTAL: 0
+      BUN_NATIVE_HOST_PROFILE: release
+      BUN_NATIVE_AX_RANGE_DIAGNOSTIC: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+          remap-cargo-home: 'true'
+      - name: Build host, independent AX oracle and inspected AOT fixture
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'macos-ax-range-repeat'
+          New-Item -ItemType Directory $root | Out-Null
+          "AX_REPEAT_ROOT=$root" >> $env:GITHUB_ENV
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected source revision' }
+          $changed = @(git diff --name-only fe9c52186c761b4d5bae1fc241c5f56fb7c032ab HEAD)
+          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/accessibility-platform.ts') }).Count -gt 0) { throw 'Unexpected diagnostic changes' }
+          & { git rev-parse HEAD; sw_vers; uname -a; xcodebuild -version; bun --revision; rustc -Vv } | Out-File (Join-Path $root 'environment.txt')
+          xcrun --sdk macosx metal --version
+          if ($LASTEXITCODE -ne 0) { xcodebuild -downloadComponent MetalToolchain; if ($LASTEXITCODE -ne 0) { throw 'Metal tools unavailable' } }
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostPath = (Resolve-Path 'target/release/bun-native-host').Path
+          "BUN_NATIVE_HOST=$hostPath" >> $env:GITHUB_ENV
+          $oracle = Join-Path $root 'macos-accessibility-oracle'
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices tests/native/macos-accessibility-oracle.m -o $oracle
+          if ($LASTEXITCODE -ne 0) { throw 'AX oracle build failed' }
+          "BUN_NATIVE_A11Y_ORACLE=$oracle" >> $env:GITHUB_ENV
+          bun scripts/quality/compile-aot-entries.ts --entry accessibility-platform --outdir (Join-Path $root 'package')
+          if ($LASTEXITCODE -ne 0) { throw 'AOT fixture build or inspection failed' }
+          $manifest = Get-Content -Raw (Join-Path $root 'package/manifest.json') | ConvertFrom-Json
+          Get-FileHash -Algorithm SHA256 $hostPath, $oracle, tests/native/accessibility-platform.ts, (Join-Path $root "package/$($manifest.application.file)") | ConvertTo-Json | Out-File (Join-Path $root 'hashes.json')
+      - name: Retain all development and AOT outcomes
+        run: |
+          $manifest = Get-Content -Raw (Join-Path $env:AX_REPEAT_ROOT 'package/manifest.json') | ConvertFrom-Json
+          $failures = @()
+          foreach ($pair in 0..19) {
+            $modes = if ($pair % 2 -eq 0) { @('development', 'aot') } else { @('aot', 'development') }
+            foreach ($mode in $modes) {
+              $evidence = Join-Path $env:AX_REPEAT_ROOT "$pair-$mode"
+              New-Item -ItemType Directory $evidence | Out-Null
+              $env:BUN_NATIVE_A11Y_EVIDENCE = $evidence
+              $env:BUN_NATIVE_A11Y_MODE = $mode
+              $program = if ($mode -eq 'development') { (Get-Command bun).Source } else { Join-Path $env:AX_REPEAT_ROOT "package/$($manifest.application.file)" }
+              $start = @{ FilePath = $program; PassThru = $true; RedirectStandardOutput = (Join-Path $evidence 'stdout.log'); RedirectStandardError = (Join-Path $evidence 'stderr.log') }
+              if ($mode -eq 'development') { $start.ArgumentList = @('tests/native/accessibility-platform.ts') }
+              $process = Start-Process @start
+              $null = $process.Handle
+              if (!$process.WaitForExit(120000)) { $process.Kill($true); $failures += "$pair-$mode timeout" }
+              elseif ($process.ExitCode -ne 0) { $failures += "$pair-$mode exit $($process.ExitCode)" }
+            }
+          }
+          $failures | Out-File (Join-Path $env:AX_REPEAT_ROOT 'failures.txt')
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Retain all observations
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-ax-range-repeat
+          path: ${{ runner.temp }}/macos-ax-range-repeat/
+          if-no-files-found: warn
+          retention-days: 30
+
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update && !inputs.macos-ax-range-repeat))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
