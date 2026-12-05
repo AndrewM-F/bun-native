@@ -1,5 +1,25 @@
 import { rm } from 'node:fs/promises'
 
+/** Preserve the test failure when cleanup also fails. */
+export async function withFixtureCleanup<T>(
+  exercise: () => Promise<T> | T,
+  cleanup: () => Promise<void>
+): Promise<T> {
+  let result: T
+  try {
+    result = await exercise()
+  } catch (error) {
+    try {
+      await cleanup()
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Fixture exercise and cleanup both failed')
+    }
+    throw error
+  }
+  await cleanup()
+  return result
+}
+
 /**
  * A just-run executable can briefly remain locked on Windows. Retry only
  * EBUSY and EPERM there, for at most two seconds; all other cleanup errors and

@@ -1,5 +1,43 @@
 import { expect, test } from 'bun:test'
-import { removeFixture } from './fixture-cleanup.ts'
+import { removeFixture, withFixtureCleanup } from './fixture-cleanup.ts'
+
+test('fixture cleanup preserves the exercise and cleanup failures', async () => {
+  const exerciseError = new Error('exercise')
+  const cleanupError = new Error('cleanup')
+  let cleanups = 0
+  const cleanup = async () => {
+    cleanups++
+  }
+  expect(await withFixtureCleanup(() => 42, cleanup)).toBe(42)
+  await expect(
+    withFixtureCleanup(() => {
+      throw exerciseError
+    }, cleanup)
+  ).rejects.toBe(exerciseError)
+  await expect(
+    withFixtureCleanup(
+      () => 42,
+      async () => {
+        throw cleanupError
+      }
+    )
+  ).rejects.toBe(cleanupError)
+  try {
+    await withFixtureCleanup(
+      () => {
+        throw exerciseError
+      },
+      async () => {
+        throw cleanupError
+      }
+    )
+    throw new Error('both failures were lost')
+  } catch (error) {
+    expect(error).toBeInstanceOf(AggregateError)
+    expect((error as AggregateError).errors).toEqual([exerciseError, cleanupError])
+  }
+  expect(cleanups).toBe(2)
+})
 
 function failure(code: string): NodeJS.ErrnoException {
   return Object.assign(new Error(code), { code })
