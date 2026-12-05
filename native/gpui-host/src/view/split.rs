@@ -264,9 +264,17 @@ fn stepped(
     available: Option<f64>,
     min_size: f64,
 ) -> Option<f64> {
+    // A cross-axis arrow still propagates even before layout. When pane space
+    // is unknown, keep the current ratio rather than accepting a request that
+    // may violate a configured minimum; a later request can use measured limits.
+    if matches!(step, Step::By { row: axis, .. } if axis != row) {
+        return None;
+    }
+    if available.is_none() && min_size > 0. {
+        return Some(ratio);
+    }
     let (low, high) = available.map_or((0., 1.), |available| limits(available, min_size));
     let target = match step {
-        Step::By { row: axis, .. } if axis != row => return None,
         Step::By { delta, .. } => ((ratio + delta) * 10_000.).round() / 10_000.,
         Step::Minimum => low,
         Step::Maximum => high,
@@ -689,8 +697,13 @@ mod tests {
             stepped(0.5, Step::Maximum, true, Some(300.), 200.),
             Some(0.5)
         );
-        // Before the first layout only the 0-1 range applies.
-        assert_eq!(stepped(0.5, Step::Minimum, false, None, 100.), Some(0.));
+        // Before layout, do not accept requests that could violate a minimum.
+        assert_eq!(stepped(0.5, Step::Minimum, false, None, 100.), Some(0.5));
+        assert_eq!(stepped(0.5, Step::Maximum, false, None, 100.), Some(0.5));
+        assert_eq!(stepped(0.5, Step::To(0.), false, None, 100.), Some(0.5));
+        assert_eq!(stepped(0.5, right, true, None, 100.), Some(0.5));
+        assert_eq!(stepped(0.5, right, false, None, 100.), None);
+        // No minimum requires no layout-dependent clamping.
         assert_eq!(stepped(0.995, right, true, None, 0.), Some(1.));
     }
 
