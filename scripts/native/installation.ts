@@ -331,7 +331,8 @@ export async function acquireReleaseLease(
     if (
       !existsSync(marker) ||
       existsSync(join(directory, 'uninstalling')) ||
-      state?.current.directory !== release.directory
+      state?.current.directory !== release.directory ||
+      state.current.manifestSha256 !== release.manifestSha256
     )
       throw new UpdateError('busy', 'The current release changed while starting; retry the launch')
   } catch (error) {
