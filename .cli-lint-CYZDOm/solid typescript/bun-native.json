@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "framework": "solid",
+  "entry": "main.tsx"
+}

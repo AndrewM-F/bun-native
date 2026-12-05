@@ -1,0 +1,13 @@
+{
+  "name": "solid typescript",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "MIMALLOC_PURGE_DELAY=0 bun \"../../scripts/native.ts\" dev .",
+    "build": "bun \"../../scripts/native.ts\" build .",
+    "check": "bun check --no-script --no-pretty",
+    "format": "bun \"../../scripts/native.ts\" format .",
+    "format:check": "bun \"../../scripts/native.ts\" format . --check",
+    "lint": "bun \"../../scripts/native.ts\" lint ."
+  }
+}
