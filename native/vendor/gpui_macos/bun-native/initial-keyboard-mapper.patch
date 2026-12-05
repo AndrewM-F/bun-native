@@ -1,0 +1,68 @@
+diff --git a/src/platform.rs b/src/platform.rs
+index aa0bc2d..9552e42 100644
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -190,7 +190,7 @@ pub(crate) struct MacPlatformState {
+     finish_launching: Option<Box<dyn FnOnce()>>,
+     dock_menu: Option<Retained<NSMenu>>,
+     menus: Option<Vec<OwnedMenu>>,
+-    keyboard_mapper: Rc<MacKeyboardMapper>,
++    keyboard_mapper: Option<Rc<MacKeyboardMapper>>,
+     /// Mirrors `[NSCursor setHiddenUntilMouseMoves:]` state, which AppKit doesn't expose.
+     cursor_visible: Arc<AtomicBool>,
+     system_notifications: crate::system_notifications::SystemNotificationState,
+@@ -230,9 +230,6 @@ impl MacPlatform {
+             Arc::new(gpui::NoopTextSystem::new())
+         };
+ 
+-        let keyboard_layout = MacKeyboardLayout::new();
+-        let keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
+-
+         let state = Mutex::new(MacPlatformState {
+             headless,
+             activation_policy: ActivationPolicy::Regular,
+@@ -260,7 +257,7 @@ impl MacPlatform {
+             on_system_wake: None,
+             system_power_observers_registered: false,
+             menus: None,
+-            keyboard_mapper,
++            keyboard_mapper: None,
+             cursor_visible: Arc::new(AtomicBool::new(true)),
+             system_notifications: crate::system_notifications::SystemNotificationState::new(),
+         });
+@@ -1116,11 +1113,24 @@ impl Platform for MacPlatform {
+     }
+ 
+     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
+-        Box::new(MacKeyboardLayout::new())
++        let layout = MacKeyboardLayout::new();
++        let mut state = self.0.lock();
++        if state.keyboard_mapper.is_none() {
++            state.keyboard_mapper = Some(Rc::new(MacKeyboardMapper::new(layout.id())));
++        }
++        Box::new(layout)
+     }
+ 
+     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
+-        self.0.lock().keyboard_mapper.clone()
++        if let Some(mapper) = &self.0.lock().keyboard_mapper {
++            return mapper.clone();
++        }
++        let layout = MacKeyboardLayout::new();
++        let mut state = self.0.lock();
++        state
++            .keyboard_mapper
++            .get_or_insert_with(|| Rc::new(MacKeyboardMapper::new(layout.id())))
++            .clone()
+     }
+ 
+     fn app_path(&self) -> Result<PathBuf> {
+@@ -1400,7 +1410,7 @@ extern "C-unwind" fn on_keyboard_layout_change(this: &AnyObject, _: Sel, _: *mut
+     let platform = unsafe { get_mac_platform(this) };
+     let mut lock = platform.0.lock();
+     let keyboard_layout = MacKeyboardLayout::new();
+-    lock.keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
++    lock.keyboard_mapper = Some(Rc::new(MacKeyboardMapper::new(keyboard_layout.id())));
+     if let Some(mut callback) = lock.on_keyboard_layout_change.take() {
+         drop(lock);
+         callback();

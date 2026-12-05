@@ -29,6 +29,7 @@ class VendoredGpuiProvenance(unittest.TestCase):
                 "metal-display-link-switch.patch",
                 "cvdisplaylink-keep-subscribed.patch",
                 "drag-entry-diagnostics.patch",
+                "initial-keyboard-mapper.patch",
             ],
             "gpui_wgpu": ["shared-pipelines.patch", "parallel-pipelines.patch"],
         }
