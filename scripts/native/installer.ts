@@ -43,6 +43,26 @@ function plainPath(path: string): string {
 
 export function launcherScript(platform: Platform, root: string): string {
   const base = plainPath(resolve(root))
+  // A watcher must not keep the caller's inherited pipes or sockets open. Bash
+  // can close descriptors above 9; a strictly POSIX shell leaves the lease in
+  // place if it cannot close one safely.
+  const watcher = [
+    'launcher_pid=$1',
+    'lease=$2',
+    '[ -d /dev/fd ] || exit 1',
+    'for path in /dev/fd/*; do',
+    '  fd=${path##*/}',
+    '  case "$fd" in ""|*[!0-9]*|0|1|2|3|4|5|6|7|8|9) continue ;; esac',
+    '  if [ "$3" = bash ]; then eval "exec ${fd}>&-" || exit 1; else exit 1; fi',
+    'done',
+    'while :; do',
+    '  if kill -0 "$launcher_pid" 2>/dev/null; then sleep 1; continue; fi',
+    '  probe=$(ps -p "$launcher_pid" -o pid= 2>&1); status=$?',
+    '  if [ "$status" -eq 1 ] && [ -z "$probe" ]; then rmdir "$lease"; exit; fi',
+    '  [ "$status" -eq 0 ] && [ -n "$probe" ] || exit 1',
+    '  sleep 1',
+    'done',
+  ].join('\n')
   if (platform === 'win32')
     return [
       '@echo off',
@@ -101,13 +121,10 @@ export function launcherScript(platform: Platform, root: string): string {
     'export BUN_NATIVE_DATA_DIR',
     'launcher_pid=$$',
     '(',
-    '  while :; do',
-    '    if kill -0 "$launcher_pid" 2>/dev/null; then sleep 1; continue; fi',
-    '    probe=$(ps -p "$launcher_pid" -o pid= 2>&1); status=$?',
-    '    if [ "$status" -eq 1 ] && [ -z "$probe" ]; then rmdir "$lease"; exit; fi',
-    '    [ "$status" -eq 0 ] && [ -n "$probe" ] || exit 1',
-    '    sleep 1',
-    '  done',
+    '  if [ -x /bin/bash ]; then',
+    `    BASH_ENV=/dev/null exec /bin/bash -c '${watcher}' watcher "$launcher_pid" "$lease" bash`,
+    '  fi',
+    `  exec /bin/sh -c '${watcher}' watcher "$launcher_pid" "$lease" sh`,
     ') </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &',
     'exec "$BUN_NATIVE_ROOT/$release/application" "$@"',
     '',
