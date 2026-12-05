@@ -4,6 +4,7 @@ import { copyFile, mkdir, readFile, readdir, realpath, rm, writeFile } from 'nod
 import { join } from 'node:path'
 import toolchain from '../../toolchain.json'
 import { fileDigest } from '../../scripts/native/artifact.ts'
+import { compileApplication } from '../../scripts/native/compile.ts'
 import { cleanup, repository, temporary } from './update-fixture.ts'
 
 afterEach(cleanup)
@@ -29,10 +30,14 @@ function ok(...args: string[]) {
  * A build output whose application is a real executable: a copy of the running Bun, so
  * the same test runs on every platform. `label.txt` tells releases apart.
  */
-async function executableBuild(label: string, resource = false): Promise<string> {
+async function executableBuild(
+  label: string,
+  resource = false,
+  source = process.execPath
+): Promise<string> {
   const directory = await temporary()
   const application = join(directory, `application${suffix}`)
-  await copyFile(process.execPath, application)
+  await copyFile(source, application)
   await writeFile(join(directory, `bun-native-host${suffix}`), `host ${label}\n`)
   await writeFile(join(directory, 'label.txt'), label)
   if (resource) await writeFile(join(directory, '000-resource.txt'), 'live resource')
@@ -548,15 +553,27 @@ test('a report survives a busy installation lock while running and after exit', 
   expect(await pending(exited)).toEqual({ pending: false, reported: false })
 }, 120_000)
 
-test.each(['verified', 'script'] as const)(
+test.each(['verified', 'script', 'aot'] as const)(
   'updates remain usable while an older release executable is running (%s)',
   async (mode) => {
     const work = await temporary()
     const root = join(work, 'install')
     const ready = join(work, 'running')
     const stop = join(work, 'stop')
+    const waitScript = join(work, 'wait.js')
+    await writeFile(
+      waitScript,
+      `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
+      const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`
+    )
+    const compiled = join(work, `compiled${suffix}`)
+    if (mode === 'aot') compileApplication(waitScript, compiled, repository)
     const installVersion = async (sequence: number) => {
-      const payload = await executableBuild(`live-${sequence}`, sequence === 1)
+      const payload = await executableBuild(
+        `live-${sequence}`,
+        sequence === 1,
+        mode === 'aot' && sequence === 1 ? compiled : process.execPath
+      )
       const manifest = join(work, `live-${sequence}.json`)
       ok(
         'manifest',
@@ -583,7 +600,7 @@ test.each(['verified', 'script'] as const)(
     }
     expect(await installVersion(1)).toMatchObject({ code: 0, err: '' })
     const prefix =
-      mode === 'verified'
+      mode !== 'script'
         ? [
             process.execPath,
             join(repository, 'scripts/release-update.ts'),
@@ -605,12 +622,6 @@ test.each(['verified', 'script'] as const)(
               )
             ).created[0] as string,
           ]
-    const waitScript = join(work, 'wait.js')
-    await writeFile(
-      waitScript,
-      `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
-      const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`
-    )
     const child = Bun.spawn([...prefix, waitScript], { stdout: 'pipe', stderr: 'pipe' })
     try {
       const deadline = Date.now() + 30_000
