@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-const MAX_RECORDS: usize = 64;
+const MAX_RECORDS: usize = 1024;
 const MAX_RECORD_BYTES: usize = 2048;
-const MAX_TOTAL_BYTES: usize = 65_536;
+const MAX_TOTAL_BYTES: usize = 1_048_576;
 const MAX_MESSAGE_BYTES: usize = 512;
 /// The macOS Metal renderer logs each frame it drops (for example one drawn
 /// outside its display link's update), which a pixel read cannot tell apart

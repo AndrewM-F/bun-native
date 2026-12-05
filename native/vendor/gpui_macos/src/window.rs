@@ -3751,6 +3751,7 @@ extern "C" fn dragging_updated(
     _: Sel,
     dragging_info: *mut AnyObject,
 ) -> NSDragOperation {
+    log::info!(target: "bun_native::drag_entry", "callback_updated");
     let is_source_window = is_drag_from_this_window(this, dragging_info);
     let window_state = unsafe { get_window_state(this) };
     let position = drag_event_position(&window_state, dragging_info);
@@ -3766,6 +3767,7 @@ extern "C" fn dragging_updated(
 }
 
 extern "C" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    log::info!(target: "bun_native::drag_entry", "callback_exited");
     let window_state = unsafe { get_window_state(this) };
     send_file_drop_event(window_state, FileDropEvent::Exited);
 }

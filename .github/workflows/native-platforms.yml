@@ -28,7 +28,7 @@ on:
   workflow_dispatch:
     inputs:
       macos-drag-repeat:
-        description: Repeat the unchanged current-main macOS drag qualification
+        description: Repeat macOS drag with instrumented AppKit callback tracing
         type: boolean
         default: false
       macos-drag-pairs:
@@ -165,7 +165,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
   macos-drag-repeat:
-    name: Repeat current-main macOS drag qualification
+    name: Repeat macOS drag with instrumented callback tracing
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.macos-drag-repeat
     runs-on: macos-15
     timeout-minutes: 90
@@ -191,7 +191,7 @@ jobs:
           $source = git rev-parse HEAD
           if ($source -ne $env:GITHUB_SHA) { throw 'Unexpected diagnostic source revision' }
           $changed = @(git diff --name-only df31d170925cb51a1c78ba9acda53e1d6a686cd0 HEAD)
-          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/drag-drop.ts', 'tests/native/macos-drag-source.m', 'tests/native/screen-reader.ts', 'tests/native/macos-accessibility-oracle.m') }).Count -gt 0) { throw 'Unexpected changes to current-main inputs' }
+          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', '.github/workflows/native-architectures.yml', 'native/gpui-host/src/startup_log.rs', 'native/vendor/gpui_macos/src/window.rs', 'tests/native/drag-drop.ts', 'tests/native/macos-drag-source.m', 'tests/native/screen-reader.ts', 'tests/native/macos-accessibility-oracle.m') }).Count -gt 0) { throw 'Unexpected changes to diagnostic inputs' }
           if ([int]$env:DRAG_PAIRS -lt 1 -or [int]$env:DRAG_PAIRS -gt 60) { throw 'Repetitions must be between 1 and 60' }
           git status --short | Out-File (Join-Path $root 'initial-status.txt')
           $source | Out-File (Join-Path $root 'source.txt')
@@ -223,7 +223,7 @@ jobs:
           & $sessionTest
           if ($LASTEXITCODE -ne 0) { throw 'Drag session test failed' }
           "BUN_NATIVE_DRAG_SOURCE=$dragSource" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Get-FileHash -Algorithm SHA256 $hostPath, $dragSource, tests/native/drag-drop.ts, tests/native/macos-drag-source.m |
+          Get-FileHash -Algorithm SHA256 $hostPath, $dragSource, tests/native/drag-drop.ts, tests/native/macos-drag-source.m, native/vendor/gpui_macos/src/window.rs, native/gpui-host/src/startup_log.rs |
             ConvertTo-Json | Out-File (Join-Path $env:DRAG_EVIDENCE 'sha256.json')
       - name: Compile and inspect the AOT fixture
         run: |
@@ -253,7 +253,24 @@ jobs:
                 $timedOut = !$process.WaitForExit(180000)
                 if ($timedOut) { $process.Kill($true); $process.WaitForExit() }
                 $exitCode = $process.ExitCode
-                @{ mode = $mode; variant = $variant; repetition = $i; timedOut = $timedOut; exitCode = $exitCode } |
+                # A missing callback is meaningful only if earlier drags prove
+                # this host emitted both markers and the bounded logger stayed open.
+                $coverage = 'invalid'
+                $counts = @{ entered = 0; updated = 0; exited = 0; limit = 0 }
+                try {
+                  $traces = @(Get-ChildItem -LiteralPath $evidence -Filter 'drag-appkit-*-qualification.jsonl' -File)
+                  if ($traces.Count -ne 1) { throw 'Expected one qualification trace' }
+                  $records = @(Get-Content -LiteralPath $traces[0].FullName | ForEach-Object { $_ | ConvertFrom-Json -ErrorAction Stop })
+                  $counts.entered = @($records | Where-Object { $_.message -eq 'callback_entered' }).Count
+                  $counts.updated = @($records | Where-Object { $_.message -eq 'callback_updated' }).Count
+                  $counts.exited = @($records | Where-Object { $_.message -eq 'callback_exited' }).Count
+                  $counts.limit = @($records | Where-Object { $_.phase -eq 'record_limit' -or $_.phase -eq 'byte_limit' }).Count
+                  if ($counts.entered -lt 1 -or $counts.updated -lt 1 -or $counts.limit -ne 0) { throw 'Missing positive markers or logger limit reached' }
+                  $coverage = 'valid'
+                } catch {
+                  $failures += "$mode $variant repetition $i has invalid callback coverage: $_"
+                }
+                @{ mode = $mode; variant = $variant; repetition = $i; timedOut = $timedOut; exitCode = $exitCode; callbackCoverage = $coverage; callbacks = $counts } |
                   ConvertTo-Json | Out-File (Join-Path $evidence 'result.json')
                 if ($timedOut -or $exitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $evidence 'drag-drop.json') -PathType Leaf)) {
                   $failures += "$mode $variant repetition $i failed (exit $exitCode, timeout $timedOut)"
