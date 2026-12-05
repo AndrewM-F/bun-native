@@ -42,6 +42,13 @@ afterEach(cleanup)
 
 const posix = process.platform !== 'win32'
 
+async function waitForLeaseRemoval(root: string, name: string) {
+  const directory = join(root, 'leases', name)
+  const deadline = Date.now() + 8_000
+  while ((await readdir(directory)).length && Date.now() < deadline) await Bun.sleep(20)
+  expect(await readdir(directory)).toEqual([])
+}
+
 async function installTwo(root: string) {
   for (const [label, sequence] of [
     ['one', 1],
@@ -338,7 +345,7 @@ for (const signal of ['TERM', 'INT', 'HUP'] as const)
       await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
       await writeFile(
         join(release, 'application'),
-        `#!/bin/sh\ntrap 'printf stopped > "${stopped}"; exit 0' ${signal}\nprintf ready > "${ready}"\nwhile [ ! -e "${stop}" ]; do sleep 0.05; done\n`,
+        `#!/bin/sh\ntrap 'printf stopped > "${stopped}"; exit 0' ${signal}\nprintf "%s" "$$" > "${ready}"\nwhile [ ! -e "${stop}" ]; do sleep 0.05; done\n`,
         { mode: 0o755 }
       )
       const child = Bun.spawn([launcher], { stdout: 'ignore', stderr: 'pipe' })
@@ -347,6 +354,7 @@ for (const signal of ['TERM', 'INT', 'HUP'] as const)
         while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
           await Bun.sleep(10)
         expect(existsSync(ready)).toBe(true)
+        expect(Number((await readFile(ready, 'utf8')).trim())).toBe(child.pid)
         child.kill(`SIG${signal}`)
         const finished = await Promise.race([
           child.exited.then(() => true),
@@ -354,7 +362,7 @@ for (const signal of ['TERM', 'INT', 'HUP'] as const)
         ])
         expect(finished).toBe(true)
         expect(existsSync(stopped)).toBe(true)
-        expect(await readdir(join(root, 'leases', 'signal-test'))).toEqual([])
+        await waitForLeaseRemoval(root, 'signal-test')
       } finally {
         await writeFile(stop, '')
         if (child.exitCode === null) {
@@ -379,7 +387,7 @@ test.skipIf(!posix)(
     await writeFile(join(release, 'application'), '#!/bin/sh\nexit 7\n', { mode: 0o755 })
     const child = Bun.spawnSync([launcher], { stdout: 'pipe', stderr: 'pipe' })
     expect(child.exitCode).toBe(7)
-    expect(await readdir(join(root, 'leases', 'exit-test'))).toEqual([])
+    await waitForLeaseRemoval(root, 'exit-test')
   }
 )
 
@@ -423,4 +431,39 @@ test.skipIf(!posix)(
     }
   },
   30_000
+)
+
+test.skipIf(!posix)(
+  'POSIX lease watcher stops and retains the lease if process inspection fails',
+  async () => {
+    const root = join(await temporary(), 'install')
+    const release = join(root, 'versions', 'watcher-test')
+    const launcher = join(root, 'bin', 'launch')
+    const tools = join(root, 'tools')
+    const probe = join(root, 'probe')
+    await mkdir(release, { recursive: true })
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await mkdir(tools)
+    await writeFile(join(root, 'current'), 'versions/watcher-test\n')
+    await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+    await writeFile(join(release, 'application'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await writeFile(
+      join(tools, 'ps'),
+      `#!/bin/sh\necho attempted >> "${probe}"\necho unavailable >&2\nexit 2\n`,
+      { mode: 0o755 }
+    )
+    const app = Bun.spawnSync([launcher], {
+      env: { ...process.env, PATH: `${tools}:${process.env.PATH}` },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    expect(app.exitCode).toBe(0)
+    const deadline = Date.now() + 8_000
+    while (!existsSync(probe) && Date.now() < deadline) await Bun.sleep(20)
+    expect(existsSync(probe)).toBe(true)
+    await Bun.sleep(1_200)
+    expect((await readFile(probe, 'utf8')).trim().split('\n')).toEqual(['attempted'])
+    expect((await readdir(join(root, 'leases', 'watcher-test'))).length).toBe(1)
+  },
+  20_000
 )

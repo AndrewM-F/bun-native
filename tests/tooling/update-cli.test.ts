@@ -671,6 +671,15 @@ test.each(['verified', 'script', 'aot'] as const)(
         await child.exited
       }
     }
+    if (mode === 'script' && !windows) {
+      const groups = await readdir(join(root, 'leases'))
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline) {
+        const active = await Promise.all(groups.map((name) => readdir(join(root, 'leases', name))))
+        if (active.every((entries) => entries.length === 0)) break
+        await Bun.sleep(20)
+      }
+    }
     const recovered = JSON.parse(ok('recover', '--root', root)) as { removed: string[] }
     expect(recovered.removed.some((path) => path.startsWith('versions/1.0.1-'))).toBe(true)
   },
