@@ -13,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -101,6 +102,8 @@ def inspect_collector_traces(
         image_pcs = set()
         plan_owners = {}
         plans = {}
+        owner_counts = Counter()
+        plan_counts = Counter()
         with path.open("rb") as stream:
             stream.seek(40)
             while block := stream.read(24 * 4096):
@@ -121,6 +124,7 @@ def inspect_collector_traces(
                         (plan_owners if kind == 22 else plans).setdefault(
                             target, set()
                         ).add(source)
+                        (owner_counts if kind == 22 else plan_counts)[target] += 1
                     if fast_edges and kind == 21 and source:
                         has_fast_parent = True
                     if root_callers and kind in (2, 3) and not source:
@@ -135,7 +139,7 @@ def inspect_collector_traces(
                         stack_pcs.setdefault(source, set()).add(target)
                     elif parent_stacks and kind == 20:
                         image_pcs.add(source)
-        if jit_plan_markers and set(plan_owners) != set(plans):
+        if jit_plan_markers and owner_counts != plan_counts:
             raise ValueError("Incomplete conditional JIT plan markers")
         if root_callers and callers != null_parents:
             raise ValueError("Null-parent appends and caller records disagree")

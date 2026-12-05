@@ -62,6 +62,10 @@ class JitPlanMarkersTests(unittest.TestCase):
             h.pack(b"BNGCTRC1", 1, r.size, 7, 4, 3) + valid[h.size :],
             h.pack(b"BNGCTRC1", 1, r.size, 7, 1, 1) + r.pack(1, 2, 22, 0),
             h.pack(b"BNGCTRC1", 1, r.size, 7, 1, 1) + r.pack(1, 2, 99, 0),
+            h.pack(b"BNGCTRC1", 1, r.size, 7, 3, 3)
+            + r.pack(1, 2, 22, 0)
+            + r.pack(1, 2, 22, 0)
+            + r.pack(3, 2, 23, 0),
             h.pack(b"BNGCTRC1", 1, r.size, 7, 0, 0),
         ]
         for trace in invalid:

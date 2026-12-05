@@ -2,6 +2,7 @@
 
 import json
 import struct
+from collections import Counter
 from pathlib import Path
 
 HEADER = struct.Struct("<8sIIQQQ")
@@ -18,6 +19,8 @@ def analyze(data: bytes, require_marker: bool = False) -> dict:
     if attempted != written or len(data) != HEADER.size + written * stride:
         raise ValueError("overflowed or truncated trace")
     blocks = {}
+    owner_counts = Counter()
+    plan_counts = Counter()
     for source, target, kind, reserved in RECORD.iter_unpack(
         memoryview(data)[HEADER.size :]
     ):
@@ -29,9 +32,10 @@ def analyze(data: bytes, require_marker: bool = False) -> dict:
             raise ValueError("invalid conditional marker")
         entry = blocks.setdefault(target, {"owners": set(), "plans": set()})
         entry["owners" if kind == 22 else "plans"].add(source)
+        (owner_counts if kind == 22 else plan_counts)[target] += 1
     if require_marker and not blocks:
         raise ValueError("positive marker control was not observed")
-    if any(not value["owners"] or not value["plans"] for value in blocks.values()):
+    if owner_counts != plan_counts:
         raise ValueError("incomplete conditional markers")
     return {
         "epoch": epoch,
