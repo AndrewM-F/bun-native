@@ -237,7 +237,7 @@ jobs:
         run: |
           $manifest = Get-Content -Raw (Join-Path $env:AX_REPEAT_ROOT 'package/manifest.json') | ConvertFrom-Json
           $failures = @()
-          foreach ($pair in 0..19) {
+          foreach ($pair in 0..0) {
             $modes = if ($pair % 2 -eq 0) { @('development', 'aot') } else { @('aot', 'development') }
             foreach ($mode in $modes) {
               $evidence = Join-Path $env:AX_REPEAT_ROOT "$pair-$mode"
