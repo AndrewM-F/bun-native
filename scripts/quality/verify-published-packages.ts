@@ -83,7 +83,7 @@ export async function verifyWithRetry(
   }
 }
 
-function registryPackages(directory: string): Array<{ name: string; version: string }> {
+export function registryPackages(directory: string): Array<{ name: string; version: string }> {
   if (!isAbsolute(directory)) throw new Error('Registry directory must be absolute')
   const shorts = readFileSync(join(directory, 'publish-order.txt'), 'utf8')
     .split('\n')
@@ -102,17 +102,24 @@ function registryPackages(directory: string): Array<{ name: string; version: str
   })
 }
 
+export async function verifyPackages(
+  packages: Array<{ name: string; version: string }>,
+  check: typeof verifyWithRetry = verifyWithRetry
+): Promise<void> {
+  await Promise.all(
+    packages.map(async ({ name, version }) => {
+      await check(name, version)
+      console.log(`Verified public tarball: ${name}@${version}`)
+    })
+  )
+}
+
 if (import.meta.main) {
   try {
     if (process.argv.length !== 4 || process.argv[2] !== '--registry-directory')
       throw new Error('Expected --registry-directory /absolute/path')
     const packages = registryPackages(process.argv[3]!)
-    await Promise.all(
-      packages.map(async ({ name, version }) => {
-        await verifyWithRetry(name, version)
-        console.log(`Verified public tarball: ${name}@${version}`)
-      })
-    )
+    await verifyPackages(packages)
   } catch (error) {
     console.error(error instanceof Error ? error.message : error)
     process.exitCode = 1
