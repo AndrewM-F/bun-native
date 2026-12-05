@@ -1026,7 +1026,9 @@ impl MacWindow {
         marker: MainThreadMarker,
     ) -> Result<Self> {
         autoreleasepool(|_| unsafe {
+            log::info!(target: "bun_native::window_open", "renderer_enter");
             let renderer = renderer::new_renderer(renderer_context, false, use_display_p3)?;
+            log::info!(target: "bun_native::window_open", "renderer_returned");
             let allows_automatic_window_tabbing = tabbing_identifier.is_some();
             if allows_automatic_window_tabbing {
                 let () = msg_send![class!(NSWindow), setAllowsAutomaticWindowTabbing: Bool::YES];
@@ -1098,6 +1100,7 @@ impl MacWindow {
                 ),
             );
 
+            log::info!(target: "bun_native::window_open", "nswindow_init_enter");
             let native_window: *mut AnyObject = msg_send![
                 native_window,
                 initWithContentRect: window_rect,
@@ -1106,6 +1109,7 @@ impl MacWindow {
                 defer: Bool::NO,
                 screen: target_screen.as_deref()
             ];
+            log::info!(target: "bun_native::window_open", "nswindow_init_returned");
             assert!(!native_window.is_null());
             #[expect(
                 deprecated,
@@ -2108,7 +2112,9 @@ impl PlatformWindow for MacWindow {
 
     fn tabbed_windows(&self) -> Option<Vec<SystemWindowTab>> {
         unsafe {
+            log::info!(target: "bun_native::window_open", "tabbed_windows_enter");
             let windows: *mut AnyObject = msg_send![self.0.lock().native_window, tabbedWindows];
+            log::info!(target: "bun_native::window_open", "tabbed_windows_returned");
             if windows.is_null() {
                 return None;
             }
@@ -2132,7 +2138,9 @@ impl PlatformWindow for MacWindow {
 
     fn tab_bar_visible(&self) -> bool {
         unsafe {
+            log::info!(target: "bun_native::window_open", "tab_group_enter");
             let tab_group: *mut AnyObject = msg_send![self.0.lock().native_window, tabGroup];
+            log::info!(target: "bun_native::window_open", "tab_group_returned");
             if tab_group.is_null() {
                 false
             } else {
