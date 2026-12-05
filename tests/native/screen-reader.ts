@@ -43,7 +43,7 @@ import {
 import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { nvdaSpeech } from './screen-reader-speech.ts'
-import { PhraseTiming } from './screen-reader-timing.ts'
+import { PhraseTiming, pollPhraseIndex } from './screen-reader-timing.ts'
 
 const output = process.env['BUN_NATIVE_SR_EVIDENCE']
 const executable = process.env['BUN_NATIVE_HOST']
@@ -399,6 +399,7 @@ class VoiceOver implements Reader {
   readonly name = 'VoiceOver'
   #phrases: string[] = []
   #timing = new PhraseTiming()
+  #pollTiming = new PhraseTiming(512)
   #attachStartMs: number | null = null
   #attachEndMs: number | null = null
   #polling = false
@@ -440,15 +441,28 @@ class VoiceOver implements Reader {
         const pollStart = performance.now() - started
         const hostPidStart = this.#pid
         this.#pollInFlight = true
+        let pollFailed = false
         const phrase = await osascript(
           'tell application "VoiceOver" to return content of last phrase'
-        ).catch(() => '')
+        ).catch(() => {
+          pollFailed = true
+          return ''
+        })
         const pollEnd = performance.now() - started
         this.#pollInFlight = false
         if (phrase && phrase !== this.#phrases.at(-1)) {
           this.#phrases.push(phrase)
           this.#timing.add(this.#phrases.length - 1, pollStart, pollEnd, hostPidStart, this.#pid)
         }
+        // Include unchanged, empty and failed polls to expose gaps in this
+        // last-phrase observer; they cannot establish what VoiceOver spoke.
+        this.#pollTiming.add(
+          pollPhraseIndex(pollFailed, phrase, this.#phrases.length - 1),
+          pollStart,
+          pollEnd,
+          hostPidStart,
+          this.#pid
+        )
         await Bun.sleep(50)
       }
     })()
@@ -495,6 +509,7 @@ class VoiceOver implements Reader {
       capturedAtMs: performance.now() - started,
       pollInFlight: this.#pollInFlight,
       ...this.#timing.snapshot(),
+      polls: this.#pollTiming.snapshot(),
     }
   }
 

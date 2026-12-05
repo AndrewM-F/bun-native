@@ -1,3 +1,8 @@
+/** Reference an observed phrase, an empty result (-1), or a failed poll (-2). */
+export function pollPhraseIndex(failed: boolean, phrase: string, lastIndex: number): number {
+  return failed ? -2 : phrase ? lastIndex : -1
+}
+
 /** Bounded polling evidence; it does not change the speech acceptance window. */
 export class PhraseTiming {
   #samples: Array<{
