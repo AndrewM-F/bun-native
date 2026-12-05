@@ -323,6 +323,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Native host Clippy failed' }
           cargo test --locked --release -p bun-native-host
           if ($LASTEXITCODE -ne 0) { throw 'Native host tests failed' }
+      - name: Exercise macOS keyboard mapper initialization orders
+        if: matrix.os == 'macos-15' && matrix.shard == 1
+        run: |
+          cargo run --locked --release -p bun-native-host --example macos-keyboard-mapper
+          if ($LASTEXITCODE -ne 0) { throw 'Keyboard mapper initialization failed' }
       - name: Generated Solid and React templates through create, check and inspected AOT build (#254)
         id: cli-templates
         if: ${{ matrix.shard == 1 && (!cancelled() && steps.native-build.outcome == 'success') }}
