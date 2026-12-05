@@ -24,7 +24,7 @@ jobs:
           import os
           from pathlib import Path
           changed = set((Path(os.environ['RUNNER_TEMP']) / 'startup-changes.txt').read_text().splitlines())
-          allowed = {'.github/workflows/host-reproducibility.yml', 'benchmarks/diagnostics/startup-phase-pairs.py'}
+          allowed = {'.github/workflows/host-reproducibility.yml', 'benchmarks/diagnostics/startup-phase-pairs.py', 'native/vendor/gpui_macos/src/platform.rs'}
           if changed != allowed:
               raise SystemExit(f'Unexpected source differences: {changed ^ allowed}')
           PY

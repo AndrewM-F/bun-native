@@ -214,8 +214,17 @@ fn native_activation_policy(policy: ActivationPolicy) -> NSApplicationActivation
 
 impl MacPlatform {
     pub fn new(headless: bool) -> Self {
+        let trace = (std::env::var("BUN_NATIVE_PLATFORM_PHASES").as_deref() == Ok("1"))
+            .then(std::time::Instant::now);
+        let mut stamps = [0_u128; 6];
+        let stamp = |stamps: &mut [u128; 6], index: usize| {
+            if let Some(started) = trace {
+                stamps[index] = started.elapsed().as_nanos();
+            }
+        };
         let marker = main_thread_marker().expect("Mac platform not created on main thread");
         let dispatcher = Arc::new(AppleDispatcher::new());
+        stamp(&mut stamps, 0);
 
         #[cfg(feature = "font-kit")]
         let text_system = Arc::new(gpui_apple::AppleTextSystem::new());
@@ -229,9 +238,11 @@ impl MacPlatform {
             }
             Arc::new(gpui::NoopTextSystem::new())
         };
+        stamp(&mut stamps, 1);
 
         let keyboard_layout = MacKeyboardLayout::new();
         let keyboard_mapper = Rc::new(MacKeyboardMapper::new(keyboard_layout.id()));
+        stamp(&mut stamps, 2);
 
         let state = Mutex::new(MacPlatformState {
             headless,
@@ -241,8 +252,16 @@ impl MacPlatform {
             background_executor: BackgroundExecutor::new(dispatcher.clone()),
             foreground_executor: ForegroundExecutor::new(dispatcher),
             renderer_context: renderer::Context::default(),
-            general_pasteboard: Pasteboard::general(),
-            find_pasteboard: Pasteboard::find(),
+            general_pasteboard: {
+                let board = Pasteboard::general();
+                stamp(&mut stamps, 3);
+                board
+            },
+            find_pasteboard: {
+                let board = Pasteboard::find();
+                stamp(&mut stamps, 4);
+                board
+            },
             reopen: None,
             quit: None,
             menu_command: None,
@@ -264,6 +283,10 @@ impl MacPlatform {
             cursor_visible: Arc::new(AtomicBool::new(true)),
             system_notifications: crate::system_notifications::SystemNotificationState::new(),
         });
+        stamp(&mut stamps, 5);
+        if trace.is_some() {
+            eprintln!("BUN_NATIVE_PLATFORM_PHASES_NS={stamps:?}");
+        }
         Self(state, marker)
     }
 

@@ -37,6 +37,7 @@ def trial(traced, serial, directory):
         "BUN_NATIVE_HOST_STARTUP_TRACE",
         "BUN_NATIVE_EVIDENCE_LOG",
         "BUN_NATIVE_EVIDENCE_NONCE",
+        "BUN_NATIVE_PLATFORM_PHASES",
     ):
         env.pop(key, None)
     if traced:
@@ -44,6 +45,7 @@ def trial(traced, serial, directory):
             BUN_NATIVE_HOST_STARTUP_TRACE="1",
             BUN_NATIVE_EVIDENCE_LOG=str(path),
             BUN_NATIVE_EVIDENCE_NONCE=f"trial-{serial}",
+            BUN_NATIVE_PLATFORM_PHASES="1",
         )
     started = time.monotonic_ns()
     stderr_path = directory / f"stderr-{serial}.log"
@@ -111,6 +113,18 @@ def trial(traced, serial, directory):
             if values != sorted(values):
                 raise ValueError("Startup phases out of order")
             result["phases_ns"] = phases
+            lines = stderr_path.read_text(errors="replace").splitlines()
+            platform_records = [
+                line.removeprefix("BUN_NATIVE_PLATFORM_PHASES_NS=")
+                for line in lines
+                if line.startswith("BUN_NATIVE_PLATFORM_PHASES_NS=")
+            ]
+            if len(platform_records) != 1:
+                raise ValueError("Missing or duplicated platform phase trace")
+            platform_phases = json.loads(platform_records[0])
+            if len(platform_phases) != 6 or platform_phases != sorted(platform_phases):
+                raise ValueError("Invalid platform phase trace")
+            result["platform_phases_ns"] = platform_phases
         result["status"] = "passed"
         return result
     except Exception as error:
