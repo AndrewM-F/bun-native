@@ -401,6 +401,48 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(report["status"], "unsupported")
         self.assertEqual(report["trials"], [])
 
+    @unittest.skipUnless(sys.platform != "win32", "POSIX SIGTERM semantics required")
+    def test_sigterm_does_not_escape_the_subprocess_wait(self):
+        class Trial:
+            pid = 12345
+            wait_calls = 0
+            signal_returned = False
+
+            def wait(self, timeout):
+                self.wait_calls += 1
+                if self.wait_calls == 1:
+                    signal.raise_signal(signal.SIGTERM)
+                    self.signal_returned = True
+                    raise subprocess.TimeoutExpired("trial", timeout)
+                return 0
+
+            def poll(self):
+                return None
+
+        trial = Trial()
+        with (
+            patch.object(BASELINE.subprocess, "Popen", return_value=trial),
+            patch.object(BASELINE.os, "killpg") as kill,
+            self.assertRaises(InterruptedError),
+        ):
+            BASELINE.run_trial(
+                [], os.environ, Path(self.temporary.name) / "wait.log", 5
+            )
+        self.assertTrue(trial.signal_returned, "Signal handler escaped inside wait")
+        self.assertEqual(trial.wait_calls, 2)
+        kill.assert_called_once_with(trial.pid, signal.SIGTERM)
+
+    @unittest.skipUnless(sys.platform != "win32", "POSIX process groups required")
+    def test_trial_timeout_still_raises_and_reaps(self):
+        log = Path(self.temporary.name) / "timeout.log"
+        with self.assertRaises(subprocess.TimeoutExpired):
+            BASELINE.run_trial(
+                [sys.executable, "-c", "import time; time.sleep(30)"],
+                os.environ,
+                log,
+                0.05,
+            )
+
     @unittest.skipUnless(
         sys.platform == "linux" and BASELINE.NATIVE_INPUT.proc_identity_matches(),
         "Linux process IDs and /proc must share a PID namespace",
