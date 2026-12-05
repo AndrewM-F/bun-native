@@ -8,7 +8,6 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
-  rmSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -19,6 +18,7 @@ import { prebuiltHost } from '../../scripts/native/host.ts'
 import { createProject, readProject } from '../../scripts/native/project.ts'
 import { protocolPeer } from './headless-peer.ts'
 import { hostHeader } from './host-fixture.ts'
+import { removeFixture } from './fixture-cleanup.ts'
 
 const repository = resolve(import.meta.dir, '../..')
 const cli = join(repository, 'scripts/native.ts')
@@ -30,7 +30,7 @@ async function fixture(exercise: (directory: string) => Promise<void> | void): P
   try {
     await exercise(directory)
   } finally {
-    rmSync(directory, { recursive: true, force: true })
+    await removeFixture(directory)
   }
 }
 
