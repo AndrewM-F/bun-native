@@ -3,6 +3,11 @@ name: Native Linux
 on:
   workflow_call:
   workflow_dispatch:
+    inputs:
+      cancellation-repeat:
+        description: Repeat baseline cancellation with failure-only process evidence
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,9 +17,48 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  cancellation-repeat:
+    name: Repeat baseline cancellation
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.cancellation-repeat
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source and retain every fixed-count outcome
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/cancellation-repeat"
+          mkdir -p "$root"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --name-only 7b9f1b5f380a25e27df085eb186be378d5150a17 HEAD > "$root/changed.txt"
+          if grep -vFx -e '.github/workflows/native-linux.yml' -e 'tests/quality/test_native_baseline.py' "$root/changed.txt"; then exit 1; fi
+          { git rev-parse HEAD; uname -a; python3 --version; sha256sum scripts/quality/native_harness/native_baseline.py tests/quality/test_native_baseline.py; } > "$root/environment.txt"
+          failures=0
+          for trial in $(seq 1 300); do
+            if python3 -m unittest tests.quality.test_native_baseline.ProvenanceTests.test_supervisor_sigterm_stops_and_reaps_the_running_trial -v > "$root/$trial.log" 2>&1; then
+              printf '%s passed\n' "$trial" >> "$root/outcomes.txt"
+            else
+              printf '%s failed\n' "$trial" >> "$root/outcomes.txt"
+              failures=$((failures + 1))
+            fi
+          done
+          if [ "$failures" -ne 0 ]; then echo "$failures original failures"; exit 1; fi
+      - name: Retain all outcomes
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cancellation-repeat
+          path: ${{ runner.temp }}/cancellation-repeat/
+          if-no-files-found: warn
+          retention-days: 30
+
   native:
     name: GPUI release, native contracts and baselines (shard ${{ matrix.shard }}/3)
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || !inputs.cancellation-repeat)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # id-token and attestations sign the host archive's keyless build provenance
