@@ -20,15 +20,8 @@ use std::time::Instant;
 struct Children(Option<Arc<Vec<NodeId>>>);
 
 impl Children {
-    #[inline(never)]
     fn make_mut(&mut self) -> &mut Vec<NodeId> {
-        Arc::make_mut(self.0.get_or_insert_with(Self::allocate_empty))
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn allocate_empty() -> Arc<Vec<NodeId>> {
-        Arc::default()
+        Arc::make_mut(self.0.get_or_insert_with(Arc::default))
     }
 
     fn same_allocation(&self, other: &Self) -> bool {
@@ -43,7 +36,6 @@ impl Children {
 impl Deref for Children {
     type Target = [NodeId];
 
-    #[inline]
     fn deref(&self) -> &Self::Target {
         self.0.as_deref().map_or(&[], Vec::as_slice)
     }
@@ -624,7 +616,7 @@ impl Tree {
             // new places, not the whole list twice.
             let children = self
                 .nodes
-                .get_mut(parent_id)
+                .get_mut_existing(parent_id)
                 .ok_or_else(invalid_handle)?
                 .children
                 .make_mut();
@@ -666,7 +658,7 @@ impl Tree {
         }
         let children = self
             .nodes
-            .get_mut(parent_id)
+            .get_mut_existing(parent_id)
             .ok_or_else(invalid_handle)?
             .children
             .make_mut();
@@ -678,7 +670,7 @@ impl Tree {
         }
         children.insert(index, child_id);
         self.nodes
-            .get_mut(child_id)
+            .get_mut_existing(child_id)
             .ok_or_else(invalid_handle)?
             .parent = Some(parent_id);
         Ok(())
