@@ -472,6 +472,7 @@ raise SystemExit('Cancellation did not interrupt the trial')
             for pid in [supervisor.pid, child]:
                 observed[pid] = table[pid]["start_ticks"]
             supervisor.send_signal(signal.SIGTERM)
+            deadline = time.monotonic() + 5
             while not received.exists():
                 self.assertIsNone(supervisor.poll(), "Supervisor exited before signal")
                 if time.monotonic() >= deadline:
