@@ -312,7 +312,7 @@ impl Tree {
         // Created and moved nodes: the only places a batch can break the
         // committed, already validated ownership graph. A `set` of an overlay
         // is included because its surface decides what its subtree may hold.
-        let mut attached = Vec::new();
+        let mut attached = smallvec::SmallVec::<[NodeId; 8]>::new();
         let mut requests = Vec::new();
         for operation in operations {
             match operation {
