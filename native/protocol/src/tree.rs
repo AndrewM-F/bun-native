@@ -10,8 +10,42 @@ use nodes::NodeMap;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fmt;
+use std::ops::Deref;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Empty child lists need no allocation; nonempty or previously mutated lists
+/// remain shared between snapshots until a transaction writes them.
+#[derive(Debug, Clone, Default)]
+struct Children(Option<Arc<Vec<NodeId>>>);
+
+impl Children {
+    fn make_mut(&mut self) -> &mut Vec<NodeId> {
+        Arc::make_mut(self.0.get_or_insert_with(Arc::default))
+    }
+
+    fn same_allocation(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+}
+
+impl Deref for Children {
+    type Target = [NodeId];
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+}
+
+impl PartialEq for Children {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -19,7 +53,7 @@ pub struct Node {
     parent: Option<NodeId>,
     // Shared like `element`: a write copies its node, so a child list is
     // copied only when that batch actually reorders it.
-    children: Arc<Vec<NodeId>>,
+    children: Children,
     input_revision: Option<u64>,
 }
 
@@ -135,7 +169,7 @@ impl Tree {
                     style: Style::default(),
                 }),
                 parent: None,
-                children: Arc::default(),
+                children: Children::default(),
                 input_revision: None,
             },
         );
@@ -189,7 +223,8 @@ impl Tree {
         self.nodes.diff(
             &previous.nodes,
             &|old, new| {
-                Arc::ptr_eq(&old.element, &new.element) && Arc::ptr_eq(&old.children, &new.children)
+                Arc::ptr_eq(&old.element, &new.element)
+                    && old.children.same_allocation(&new.children)
             },
             &mut visit,
         );
@@ -341,7 +376,7 @@ impl Tree {
                         Node {
                             element: Arc::new(element),
                             parent: None,
-                            children: Arc::default(),
+                            children: Children::default(),
                             input_revision,
                         },
                     );
@@ -579,13 +614,12 @@ impl Tree {
             // An existing parent-child edge cannot introduce a cycle. A move
             // within one parent shifts only the children between its old and
             // new places, not the whole list twice.
-            let children = Arc::make_mut(
-                &mut self
-                    .nodes
-                    .get_mut(parent_id)
-                    .ok_or_else(invalid_handle)?
-                    .children,
-            );
+            let children = self
+                .nodes
+                .get_mut(parent_id)
+                .ok_or_else(invalid_handle)?
+                .children
+                .make_mut();
             if index >= children.len() {
                 return Err(error(
                     ErrorCode::InvalidCommand,
@@ -614,22 +648,20 @@ impl Tree {
             }
         }
         if let Some(old_parent) = old_parent {
-            let siblings = Arc::make_mut(
-                &mut self
-                    .nodes
-                    .get_mut(old_parent)
-                    .ok_or_else(invalid_handle)?
-                    .children,
-            );
+            let siblings = self
+                .nodes
+                .get_mut(old_parent)
+                .ok_or_else(invalid_handle)?
+                .children
+                .make_mut();
             siblings.remove(position(siblings, child_id)?);
         }
-        let children = Arc::make_mut(
-            &mut self
-                .nodes
-                .get_mut(parent_id)
-                .ok_or_else(invalid_handle)?
-                .children,
-        );
+        let children = self
+            .nodes
+            .get_mut(parent_id)
+            .ok_or_else(invalid_handle)?
+            .children
+            .make_mut();
         if index > children.len() {
             return Err(error(
                 ErrorCode::InvalidCommand,
@@ -653,13 +685,12 @@ impl Tree {
         }
         let parent = self.nodes.get(node_id).ok_or_else(invalid_handle)?.parent;
         if let Some(parent) = parent {
-            let siblings = Arc::make_mut(
-                &mut self
-                    .nodes
-                    .get_mut(parent)
-                    .ok_or_else(invalid_handle)?
-                    .children,
-            );
+            let siblings = self
+                .nodes
+                .get_mut(parent)
+                .ok_or_else(invalid_handle)?
+                .children
+                .make_mut();
             siblings.remove(position(siblings, node_id)?);
         }
         let node = self.nodes.remove(node_id).ok_or_else(invalid_handle)?;
