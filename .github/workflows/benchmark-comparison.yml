@@ -32,6 +32,10 @@ on:
         description: Qualify the optional capture stream in smoke mode only
         type: boolean
         default: false
+      jit-concurrency-control:
+        description: Compare the default JIT concurrency option with its opposite
+        type: boolean
+        default: false
       concurrent-jit:
         description: Diagnostic for #629. 'off' sets BUN_JSC_useConcurrentJIT=0 for every launch; assertions are unchanged
         type: choice
@@ -65,7 +69,7 @@ concurrency:
 jobs:
   linux:
     name: Linux core/Solid/React development and AOT comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off') && (github.event_name != 'workflow_dispatch' || !inputs['jit-concurrency-control'])
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -240,7 +244,7 @@ jobs:
   # The hosted VM's paravirtual Metal device is not a physical GPU.
   macos:
     name: macOS core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off') && (github.event_name != 'workflow_dispatch' || !inputs['jit-concurrency-control'])
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
@@ -323,7 +327,7 @@ jobs:
   # benchmarks/comparison/windows-processes.ts. The VM has no physical GPU.
   windows:
     name: Windows core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off') && (github.event_name != 'workflow_dispatch' || !inputs['jit-concurrency-control'])
     runs-on: windows-2022
     timeout-minutes: 75
     defaults:
@@ -436,7 +440,7 @@ jobs:
 
   electrobun-smoke:
     name: Electrobun visible-input fixture smoke
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['visible-pairs'] != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['visible-pairs'] != 'off' && !inputs['jit-concurrency-control'] && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     # Stream feasibility uses macOS 26; paired captures retain the macOS 15 cohort.
     runs-on: ${{ inputs['visible-stream'] && 'macos-26' || 'macos-15' }}
     timeout-minutes: 75
@@ -567,5 +571,81 @@ jobs:
             !${{ runner.temp }}/eb-smoke/stream-helper
             !${{ runner.temp }}/eb-smoke/native-build/application
             !${{ runner.temp }}/eb-smoke/native-build/module/
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows-jit-concurrency-control:
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['jit-concurrency-control']
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Check effective JIT options and build the native fixture
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'jit-concurrency-control'
+          New-Item -ItemType Directory $root | Out-Null
+          "BN_JIT_CONTROL_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if (@(Get-ChildItem Env: | Where-Object { $_.Name -like 'BUN_JSC_*' }).Count -ne 0) { throw 'Unexpected inherited JSC options' }
+          $bun = (Get-Command bun -CommandType Application).Source
+          $revision = & $bun -e 'process.stdout.write(Bun.revision)'
+          if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected Bun revision' }
+          $env:BUN_JSC_dumpOptions = '2'
+          & $bun -e '0' *> (Join-Path $root 'baseline-options.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Baseline JSC options unavailable' }
+          $baseline = Get-Content -Raw (Join-Path $root 'baseline-options.txt')
+          if ($baseline -notmatch '(?m)^\s*useJIT=true\s*$' -or $baseline -notmatch '(?m)^\s*useDFGJIT=true\s*$' -or $baseline -notmatch '(?m)^\s*useConcurrentJIT=(true|false)\s*$') { throw 'Unexpected baseline JIT options' }
+          $original = $Matches[1]
+          $setting = if ($original -eq 'true') { 'off' } else { 'on' }
+          $env:BUN_JSC_useConcurrentJIT = if ($setting -eq 'on') { '1' } else { '0' }
+          & $bun -e '0' *> (Join-Path $root 'candidate-options.txt')
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate JSC options unavailable' }
+          $candidate = Get-Content -Raw (Join-Path $root 'candidate-options.txt')
+          $expected = if ($setting -eq 'on') { 'true' } else { 'false' }
+          if ($candidate -notmatch '(?m)^\s*useJIT=true\s*$' -or $candidate -notmatch '(?m)^\s*useDFGJIT=true\s*$' -or $candidate -notmatch "(?m)^\s*useConcurrentJIT=$expected(?:\s|$)") { throw 'JIT concurrency control was not applied' }
+          Remove-Item Env:BUN_JSC_dumpOptions, Env:BUN_JSC_useConcurrentJIT
+          "BN_JIT_CONTROL_SETTING=$setting", "BN_JIT_CONTROL_BUN=$bun" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostPath = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          "BN_JIT_CONTROL_HOST=$hostPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $env:CONTROL_OUT = Join-Path $root 'bundle'
+          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"solid",entry:"benchmarks/solid/reactive.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          if ($LASTEXITCODE -ne 0) { throw 'Shared fixture bundle failed' }
+          Get-FileHash -Algorithm SHA256 $bun, $hostPath, (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $root 'hashes.json')
+          & { git rev-parse HEAD; [System.Environment]::OSVersion.VersionString; rustc -Vv; cargo -V; bun --revision; "baselineConcurrent=$original candidate=$setting" } | Set-Content (Join-Path $root 'environment.txt')
+      - name: Compare same-runtime and opposite-concurrency pairs
+        run: |
+          $module = Join-Path $env:BN_JIT_CONTROL_ROOT 'bundle/application.js'
+          $same = Join-Path $env:RUNNER_TEMP 'jit-concurrency-same'
+          $opposite = Join-Path $env:RUNNER_TEMP 'jit-concurrency-opposite'
+          New-Item -ItemType Directory $same, $opposite | Out-Null
+          $env:BN_JIT_CONCURRENCY_CONTROL = 'same'
+          python benchmarks/retention/jit-concurrency-pairs.py $env:BN_JIT_CONTROL_HOST $module $module $same development $env:BN_JIT_CONTROL_BUN $env:BN_JIT_CONTROL_BUN
+          $sameStatus = $LASTEXITCODE
+          $env:BN_JIT_CONCURRENCY_CONTROL = $env:BN_JIT_CONTROL_SETTING
+          python benchmarks/retention/jit-concurrency-pairs.py $env:BN_JIT_CONTROL_HOST $module $module $opposite development $env:BN_JIT_CONTROL_BUN $env:BN_JIT_CONTROL_BUN
+          $oppositeStatus = $LASTEXITCODE
+          if ($sameStatus -ne 0 -or $oppositeStatus -ne 0) { throw 'At least one trial was invalid' }
+      - name: Retain reports and failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-jit-concurrency-control
+          path: |
+            ${{ runner.temp }}/jit-concurrency-control/
+            ${{ runner.temp }}/jit-concurrency-same/
+            ${{ runner.temp }}/jit-concurrency-opposite/
           if-no-files-found: warn
           retention-days: 30
