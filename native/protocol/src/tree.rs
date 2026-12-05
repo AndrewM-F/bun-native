@@ -20,7 +20,7 @@ use std::time::Instant;
 struct Children(Option<Arc<Vec<NodeId>>>);
 
 impl Children {
-    #[inline]
+    #[inline(never)]
     fn make_mut(&mut self) -> &mut Vec<NodeId> {
         Arc::make_mut(self.0.get_or_insert_with(Self::allocate_empty))
     }
