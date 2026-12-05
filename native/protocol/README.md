@@ -78,7 +78,7 @@ the capability. No per-message grant is accepted.
 | --------------------------------------------- | ---------------: |
 | Active windows per session                    |               16 |
 | Nodes per window, including root              |            4,096 |
-| Operations in one batch                       |              256 |
+| Operations in one batch                       |           16,384 |
 | Tree depth, edges from root                   |               64 |
 | Title UTF-8 bytes                             |              256 |
 | Each text/label/value/placeholder UTF-8 bytes |           16,384 |
