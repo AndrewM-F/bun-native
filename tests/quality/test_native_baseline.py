@@ -18,6 +18,39 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "benchmarks/native-baseline.py"
 
 
+def cancellation_process_evidence(observed):
+    """Capture bounded wait-channel data for identity-matched owned PIDs."""
+    table = BASELINE.NATIVE_INPUT.process_table()
+    result = []
+    for pid, started in observed.items():
+        row = table.get(pid)
+        if row is None or row["start_ticks"] != started:
+            result.append({"pid": pid, "identity": "gone-or-changed"})
+            continue
+        entry = {
+            "pid": pid,
+            "identity": "matched",
+            "state": row["state"],
+            "threads": [],
+        }
+        try:
+            tasks = sorted(
+                (Path("/proc") / str(pid) / "task").iterdir(), key=lambda p: p.name
+            )
+            entry["threads_truncated"] = len(tasks) > 16
+            for task in tasks[:16]:
+                try:
+                    with (task / "wchan").open() as stream:
+                        wait = stream.read(256).strip()
+                except OSError as error:
+                    wait = type(error).__name__
+                entry["threads"].append({"tid": task.name, "wchan": wait})
+        except OSError as error:
+            entry["task_error"] = type(error).__name__
+        result.append(entry)
+    return result
+
+
 class ProvenanceTests(unittest.TestCase):
     def setUp(self):
         # Inert Linux metadata fixtures must not inherit the test host's CPU
@@ -401,6 +434,23 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(report["status"], "unsupported")
         self.assertEqual(report["trials"], [])
 
+    @unittest.skipUnless(
+        sys.platform == "linux" and BASELINE.NATIVE_INPUT.proc_identity_matches(),
+        "Linux process IDs and /proc must share a PID namespace",
+    )
+    def test_timeout_evidence_only_reads_identity_matched_processes(self):
+        pid = os.getpid()
+        started = BASELINE.NATIVE_INPUT.process_table()[pid]["start_ticks"]
+        evidence = cancellation_process_evidence({pid: started, -1: 0})
+        self.assertEqual(evidence[0]["pid"], pid)
+        self.assertEqual(evidence[0]["identity"], "matched")
+        self.assertLessEqual(len(evidence[0]["threads"]), 16)
+        self.assertEqual(evidence[1], {"pid": -1, "identity": "gone-or-changed"})
+        self.assertEqual(
+            cancellation_process_evidence({pid: started + 1}),
+            [{"pid": pid, "identity": "gone-or-changed"}],
+        )
+
     @unittest.skipUnless(sys.platform != "win32", "POSIX SIGTERM semantics required")
     def test_sigterm_does_not_escape_the_subprocess_wait(self):
         class Trial:
@@ -588,7 +638,24 @@ raise SystemExit("Cancellation did not interrupt the running trial")
             for pid in [supervisor.pid, child]:
                 observed[pid] = table[pid]["start_ticks"]
             supervisor.send_signal(signal.SIGTERM)
-            stdout, stderr = supervisor.communicate(timeout=5)
+            try:
+                stdout, stderr = supervisor.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                try:
+                    print(
+                        "Cancellation timeout process evidence:",
+                        json.dumps(cancellation_process_evidence(observed)),
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                except Exception as diagnostic_error:  # noqa: BLE001 - preserve the original timeout
+                    print(
+                        "Cancellation timeout evidence failed:",
+                        type(diagnostic_error).__name__,
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                raise
             self.assertEqual(supervisor.returncode, 42, stderr)
             self.assertIn("Native baseline received signal", stdout)
             remaining = BASELINE.NATIVE_INPUT.process_table().get(child)
