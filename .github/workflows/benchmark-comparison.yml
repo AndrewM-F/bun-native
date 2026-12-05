@@ -32,6 +32,10 @@ on:
         description: Qualify the optional capture stream in smoke mode only
         type: boolean
         default: false
+      bun-canary-control:
+        description: Compare pinned Bun with a checksum-verified newer canary on native Windows (#629)
+        type: boolean
+        default: false
       concurrent-jit:
         description: Diagnostic for #629. 'off' sets BUN_JSC_useConcurrentJIT=0 for every launch; assertions are unchanged
         type: choice
@@ -65,7 +69,7 @@ concurrency:
 jobs:
   linux:
     name: Linux core/Solid/React development and AOT comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (inputs['visible-pairs'] == 'off' && !inputs['bun-canary-control']))
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -240,7 +244,7 @@ jobs:
   # The hosted VM's paravirtual Metal device is not a physical GPU.
   macos:
     name: macOS core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (inputs['visible-pairs'] == 'off' && !inputs['bun-canary-control']))
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
@@ -323,7 +327,7 @@ jobs:
   # benchmarks/comparison/windows-processes.ts. The VM has no physical GPU.
   windows:
     name: Windows core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (inputs['visible-pairs'] == 'off' && !inputs['bun-canary-control']))
     runs-on: windows-2022
     timeout-minutes: 75
     defaults:
@@ -567,5 +571,89 @@ jobs:
             !${{ runner.temp }}/eb-smoke/stream-helper
             !${{ runner.temp }}/eb-smoke/native-build/application
             !${{ runner.temp }}/eb-smoke/native-build/module/
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows-bun-canary-control:
+    name: Compare pinned and newer Bun on native Windows
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['bun-canary-control']
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Verify canary, host and source-matched applications
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'bun-canary-control'
+          New-Item -ItemType Directory $root | Out-Null
+          "BUN_CONTROL_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $baseline = (Get-Command bun -CommandType Application).Source
+          $baselineRevision = & $baseline -e 'process.stdout.write(Bun.revision)'
+          if ($LASTEXITCODE -ne 0 -or $baselineRevision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected pinned runtime' }
+          $env:npm_config_cache = Join-Path $root 'npm-cache'
+          $package = npm pack --ignore-scripts --silent --pack-destination $root '@oven/bun-windows-x64@1.4.5-canary.20261204.1'
+          if ($LASTEXITCODE -ne 0 -or @($package).Count -ne 1) { throw 'Canary download failed' }
+          $archive = Join-Path $root $package
+          $hash = [Convert]::ToBase64String([Security.Cryptography.SHA512]::HashData([IO.File]::ReadAllBytes($archive)))
+          if ($hash -cne 'paLKBt8wGtkZRdzO1m1bkBIcZX0g9sZ3tl7rmgnNL4pRPdLklla+DbHOYz8nLePyf0E6KWLPnsBd5wYkPFk3Ew==') { throw 'Canary archive integrity mismatch' }
+          New-Item -ItemType Directory (Join-Path $root 'canary') | Out-Null
+          tar -xzf $archive -C (Join-Path $root 'canary')
+          if ($LASTEXITCODE -ne 0) { throw 'Canary extraction failed' }
+          $executables = @(Get-ChildItem (Join-Path $root 'canary') -Filter bun.exe -File -Recurse)
+          if ($executables.Count -ne 1) { throw 'Ambiguous canary binary' }
+          $canary = $executables[0].FullName
+          $candidateRevision = & $canary -e 'process.stdout.write(Bun.revision)'
+          if ($LASTEXITCODE -ne 0 -or $candidateRevision -cne '97931a5cdc73c77268cf875f52ebd20955182aa5') { throw 'Unexpected canary revision' }
+          "BUN_CONTROL_BASELINE=$baseline", "BUN_CONTROL_CANDIDATE=$canary" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $baseline, $canary | ConvertTo-Json | Set-Content (Join-Path $root 'runtime-hashes.json')
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostPath = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          "BUN_CONTROL_HOST=$hostPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $hostPath | ConvertTo-Json | Set-Content (Join-Path $root 'host-hash.json')
+          $env:CONTROL_OUT = Join-Path $root 'bundle'
+          bun -e 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"solid",entry:"benchmarks/solid/reactive.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          if ($LASTEXITCODE -ne 0) { throw 'Shared fixture bundle failed' }
+          Get-FileHash -Algorithm SHA256 (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $root 'bundle-hash.json')
+          foreach ($name in @('baseline', 'candidate')) {
+            $compiler = if ($name -eq 'baseline') { $baseline } else { $canary }
+            & $compiler --no-install compile --no-script --production --explain=json (Join-Path $env:CONTROL_OUT 'application.js') --outfile (Join-Path $root "$name.exe") *> (Join-Path $root "$name-compile.log")
+            if ($LASTEXITCODE -ne 0) { throw "$name compilation failed" }
+            Get-FileHash -Algorithm SHA256 (Join-Path $root "$name.exe") | ConvertTo-Json | Set-Content (Join-Path $root "$name-application-hash.json")
+            $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]),runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected JIT-unused compiled executable")'
+            bun -e $inspect (Join-Path $root "$name.exe") *> (Join-Path $root "$name-inspection.json")
+            if ($LASTEXITCODE -ne 0) { throw "$name inspection failed" }
+          }
+          & { git rev-parse HEAD; [System.Environment]::OSVersion.VersionString; rustc -Vv; cargo -V; bun --revision; & $canary --revision } | Set-Content (Join-Path $root 'environment.txt')
+      - name: Run paired native AOT and development workloads
+        run: |
+          $root = $env:BUN_CONTROL_ROOT
+          python benchmarks/retention/bun-canary-pairs.py $env:BUN_CONTROL_HOST (Join-Path $root 'baseline.exe') (Join-Path $root 'candidate.exe') $root aot $env:BUN_CONTROL_BASELINE $env:BUN_CONTROL_CANDIDATE
+          $aotStatus = $LASTEXITCODE
+          $module = Join-Path $root 'bundle/application.js'
+          python benchmarks/retention/bun-canary-pairs.py $env:BUN_CONTROL_HOST $module $module $root development $env:BUN_CONTROL_BASELINE $env:BUN_CONTROL_CANDIDATE
+          $developmentStatus = $LASTEXITCODE
+          if ($aotStatus -ne 0 -or $developmentStatus -ne 0) { throw 'At least one native trial was invalid' }
+      - name: Retain reports and failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-bun-canary-control
+          path: |
+            ${{ runner.temp }}/bun-canary-control/
+            !${{ runner.temp }}/bun-canary-control/**/*.exe
+            !${{ runner.temp }}/bun-canary-control/**/*.tgz
+            !${{ runner.temp }}/bun-canary-control/npm-cache/**
           if-no-files-found: warn
           retention-days: 30
