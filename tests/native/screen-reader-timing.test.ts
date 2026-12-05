@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { PhraseTiming } from './screen-reader-timing.ts'
+import { PhraseTiming, pollPhraseIndex } from './screen-reader-timing.ts'
+
+test('poll evidence distinguishes a repeated phrase, an empty response and an error', () => {
+  expect(pollPhraseIndex(false, 'typed edit text', 3)).toBe(3)
+  expect(pollPhraseIndex(false, '', 3)).toBe(-1)
+  expect(pollPhraseIndex(true, '', 3)).toBe(-2)
+})
 
 test('phrase polling evidence is bounded and returned as independent snapshots', () => {
   const timing = new PhraseTiming(2)
