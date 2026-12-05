@@ -470,10 +470,10 @@ test.skipIf(!posix)(
   20_000
 )
 
-for (const withBash of [true, false])
+for (const mode of ['bash', 'no-bash', 'no-dev-fd'] as const)
   for (const descriptor of [10, 31])
     test.skipIf(!posix)(
-      `POSIX watcher releases inherited descriptor ${descriptor} (bash ${withBash})`,
+      `POSIX watcher releases inherited descriptor ${descriptor} (${mode})`,
       async () => {
         const root = join(await temporary(), 'install')
         const release = join(root, 'versions', 'descriptor-test')
@@ -483,11 +483,13 @@ for (const withBash of [true, false])
         await mkdir(join(root, 'bin'), { recursive: true })
         await writeFile(join(root, 'current'), 'versions/descriptor-test\n')
         const script = launcherScript('linux', root)
-        await writeFile(
-          launcher,
-          withBash ? script : script.replaceAll('/bin/bash', '/missing-bun-native-bash'),
-          { mode: 0o755 }
-        )
+        const selected =
+          mode === 'no-bash'
+            ? script.replaceAll('/bin/bash', '/missing-bun-native-bash')
+            : mode === 'no-dev-fd'
+              ? script.replaceAll('/dev/fd', '/missing-bun-native-fd')
+              : script
+        await writeFile(launcher, selected, { mode: 0o755 })
         await copyFile(process.execPath, join(release, 'application'))
         const stdio = Array.from({ length: descriptor + 1 }, (_, index) =>
           index === descriptor ? ('pipe' as const) : ('ignore' as const)
@@ -518,6 +520,11 @@ for (const withBash of [true, false])
             else child.once('exit', () => resolve())
           })
           stream.destroy()
+        }
+        if (mode === 'bash') await waitForLeaseRemoval(root, 'descriptor-test')
+        else {
+          await Bun.sleep(1_200)
+          expect((await readdir(join(root, 'leases', 'descriptor-test'))).length).toBe(1)
         }
       },
       30_000
