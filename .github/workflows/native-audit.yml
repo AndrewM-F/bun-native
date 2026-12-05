@@ -27,13 +27,13 @@ jobs:
       - name: Checkout pinned baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 01a8e8ab71aa24661d5dc62847abf763fd835b5e
+          ref: 81295d83f016e6a7538165459f4cef09beef48a8
           path: .baseline
           persist-credentials: false
       - name: Verify source and build release fixtures
         run: |
           set -euo pipefail
-          base=01a8e8ab71aa24661d5dc62847abf763fd835b5e
+          base=81295d83f016e6a7538165459f4cef09beef48a8
           test "$(git -C .baseline rev-parse HEAD)" = "$base"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git diff --name-only "$base" "$GITHUB_SHA" > "$RUNNER_TEMP/attachment-changed.txt"
@@ -41,11 +41,11 @@ jobs:
           import os
           from pathlib import Path
           changed = set((Path(os.environ['RUNNER_TEMP']) / 'attachment-changed.txt').read_text().splitlines())
-          allowed = {'.github/workflows/native-audit.yml', 'benchmarks/diagnostics/child-list-pairs.py', 'native/protocol/examples/child-list-pairs.rs', 'native/protocol/src/tree.rs', 'native/protocol/src/tree/nodes.rs', 'native/protocol/src/tree/nodes/tests.rs'}
+          allowed = {'.github/workflows/native-audit.yml', 'benchmarks/diagnostics/child-list-pairs.py', 'native/protocol/examples/child-list-pairs.rs', 'native/protocol/src/tree.rs', 'native/protocol/src/tree/nodes.rs', 'native/protocol/src/tree/tests.rs', 'native/protocol/src/tree/nodes/tests.rs'}
           if changed != allowed:
               raise SystemExit(f'Unexpected source differences: {changed ^ allowed}')
           PY
-          test "$(git rev-parse HEAD^)" = 3de651e98e83cb444548434deda9f61b0d6e83cd
+          test "$(git rev-parse HEAD~2)" = 3de651e98e83cb444548434deda9f61b0d6e83cd
           cmp Cargo.lock .baseline/Cargo.lock
           cmp rust-toolchain.toml .baseline/rust-toolchain.toml
           mkdir -p .baseline/native/protocol/examples
