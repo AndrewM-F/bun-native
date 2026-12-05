@@ -38,7 +38,7 @@ export async function verifyPublished(
 ): Promise<void> {
   if (!packageName.test(name) || !packageVersion.test(version))
     throw new Error('Invalid package identity')
-  const url = `${registry}/${name.replace('/', '%2f')}/${encodeURIComponent(version)}`
+  const url = `${registry}/${name.replaceAll('/', '%2f')}/${encodeURIComponent(version)}`
   const options: RequestInit = {
     headers: { 'cache-control': 'no-cache' },
     redirect: 'error',
