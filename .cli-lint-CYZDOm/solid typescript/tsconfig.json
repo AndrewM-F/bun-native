@@ -1,8 +1,0 @@
-{
-  "extends": "../../tsconfig.json",
-  "compilerOptions": {
-    "jsxImportSource": "@bun-native/solid"
-  },
-  "include": ["main.tsx"],
-  "exclude": ["dist", ".bun-native"]
-}
