@@ -41,6 +41,19 @@ fn assert_same(map: &NodeMap, model: &BTreeMap<NodeId, Node>) {
 }
 
 #[test]
+fn validated_mutation_preserves_committed_snapshots_at_multiple_depths() {
+    for key in [3, 5_000, 1 << 40, MAX_ID] {
+        let mut map = NodeMap::default();
+        map.insert(id(key), node(key));
+        let committed = map.clone();
+        assert!(map.get(id(key)).is_some());
+        map.get_mut_existing(id(key)).unwrap().input_revision = None;
+        assert_eq!(map.get(id(key)).unwrap().input_revision, None);
+        assert_eq!(committed.get(id(key)).unwrap().input_revision, Some(key));
+    }
+}
+
+#[test]
 fn random_operations_match_an_ordered_map_and_never_alter_snapshots() {
     for seed in 1..=24u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));

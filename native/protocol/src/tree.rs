@@ -616,7 +616,7 @@ impl Tree {
             // new places, not the whole list twice.
             let children = self
                 .nodes
-                .get_mut(parent_id)
+                .get_mut_existing(parent_id)
                 .ok_or_else(invalid_handle)?
                 .children
                 .make_mut();
@@ -648,9 +648,11 @@ impl Tree {
             }
         }
         if let Some(old_parent) = old_parent {
+            // Parent links always refer to live nodes: every preceding
+            // operation maintains both sides of each edge.
             let siblings = self
                 .nodes
-                .get_mut(old_parent)
+                .get_mut_existing(old_parent)
                 .ok_or_else(invalid_handle)?
                 .children
                 .make_mut();
@@ -658,7 +660,7 @@ impl Tree {
         }
         let children = self
             .nodes
-            .get_mut(parent_id)
+            .get_mut_existing(parent_id)
             .ok_or_else(invalid_handle)?
             .children
             .make_mut();
@@ -670,7 +672,7 @@ impl Tree {
         }
         children.insert(index, child_id);
         self.nodes
-            .get_mut(child_id)
+            .get_mut_existing(child_id)
             .ok_or_else(invalid_handle)?
             .parent = Some(parent_id);
         Ok(())

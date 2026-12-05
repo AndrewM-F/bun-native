@@ -98,6 +98,22 @@ impl NodeMap {
     /// rejected lookup never detaches storage from the committed tree.
     pub(super) fn get_mut(&mut self, id: NodeId) -> Option<&mut Node> {
         self.get(id)?;
+        self.get_mut_resolved(id)
+    }
+
+    /// `id` must have been resolved in this map and not removed since.
+    /// Callers that have not established that invariant must use `get_mut`,
+    /// which preserves shared blocks when a lookup is rejected.
+    pub(super) fn get_mut_existing(&mut self, id: NodeId) -> Option<&mut Node> {
+        debug_assert!(self.get(id).is_some(), "validated node was removed");
+        let key = id.get();
+        if !self.fits(key) {
+            return None;
+        }
+        self.get_mut_resolved(id)
+    }
+
+    fn get_mut_resolved(&mut self, id: NodeId) -> Option<&mut Node> {
         let key = id.get();
         let mut block = self.root.as_mut()?;
         let mut shift = self.shift;
