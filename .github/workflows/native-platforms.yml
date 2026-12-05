@@ -95,6 +95,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test tests/tooling/update.test.ts -t 'uninstall blocks a concurrent launch'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test tests/tooling/update.test.ts -t 'rollback refuses a retained release'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun test tests/tooling/update.test.ts -t 'release-update CLI rejects incomplete commands'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun test tests/tooling/installer.test.ts -t 'each launcher refuses a pointer'
 
   windows-filetime-rounding:

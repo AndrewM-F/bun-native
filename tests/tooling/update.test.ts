@@ -624,6 +624,8 @@ test('installation state with an unsupported schema or an unreadable file fails 
   expect((integration as NodeJS.ErrnoException).code).toBe('EISDIR')
 })
 
+// Two signed installs plus rollback and verification took 5.23 s on a hosted
+// Windows runner; the default five-second deadline can interrupt valid I/O.
 test('rollback refuses a retained release with a missing file, and a retained release is not reinstalled', async () => {
   const root = join(await temporary(), 'install')
   const first = await release('one', 1)
@@ -651,8 +653,9 @@ test('rollback refuses a retained release with a missing file, and a retained re
   expect(missing.message).toContain('is missing')
   await installed(root, 'one')
   expect(await leftovers(root)).toEqual(clean)
-})
+}, 30_000)
 
+// This case starts many real Bun processes; the same Windows run took 4.70 s.
 test('release-update CLI rejects incomplete commands and never overwrites its outputs', async () => {
   const work = await temporary()
   const help = cli()
@@ -720,7 +723,7 @@ test('release-update CLI rejects incomplete commands and never overwrites its ou
     data: 'removed',
   })
   expect(existsSync(root)).toBe(false)
-})
+}, 30_000)
 
 test('launch leases reject stale releases and an uninstall barrier without leaving markers', async () => {
   const root = join(await temporary(), 'install')
