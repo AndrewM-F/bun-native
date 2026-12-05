@@ -50,8 +50,16 @@ const record = (name: string, value: unknown) => {
   console.log(JSON.stringify({ outcome: name, atMs: Math.round(performance.now() - started) }))
 }
 
-async function run(command: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn(command, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
+async function run(
+  command: string[],
+  signal?: AbortSignal
+): Promise<{ code: number; stdout: string; stderr: string }> {
+  const child = Bun.spawn(command, {
+    stdin: 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+    ...(signal ? { signal } : {}),
+  })
   const [stdout, stderr, code] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
@@ -289,8 +297,8 @@ try {
 
   const pid = mac ? await hostPid() : ''
   const target = mac ? [pid, TITLE] : [TITLE]
-  const dump = async (label: string) => {
-    const result = await run(oracleCommand(['dump', ...target]))
+  const dump = async (label: string, signal?: AbortSignal) => {
+    const result = await run(oracleCommand(['dump', ...target]), signal)
     assert.equal(result.code, 0, `${label}: ${result.stderr}`)
     const entries = JSON.parse(result.stdout || '[]') as Array<Record<string, unknown>>
     dumps[label] = entries
@@ -373,11 +381,11 @@ try {
   } catch (error) {
     // Diagnostic only: preserve the first failure, then capture bounded later
     // trees to see whether a measured range becomes visible after a frame.
-    if (mac && process.env['BUN_NATIVE_AX_RANGE_DIAGNOSTIC'] === '1') {
+    if (mac) {
       try {
         for (let sample = 0; sample < 10; sample++) {
           await Bun.sleep(100)
-          await dump(`after-range-failure-${sample}`)
+          await dump(`after-range-failure-${sample}`, AbortSignal.timeout(1_000))
         }
       } catch (diagnosticError) {
         console.error('Post-failure AX observation failed:', diagnosticError)

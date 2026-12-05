@@ -221,7 +221,6 @@ jobs:
       CARGO_INCREMENTAL: 0
       BUN_NATIVE_HOST_PROFILE: release
       PYTHONDONTWRITEBYTECODE: 1
-      BUN_NATIVE_AX_RANGE_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
