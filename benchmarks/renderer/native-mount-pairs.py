@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.quality.native_harness.bridge_pairs import run_owned
 
-CASES = ("mount-1", "mount-2", "mount-42", "mount-128")
+CASES = ("mount-1", "mount-2", "mount-42", "mount-128", "move-leaf", "move-subtree")
 
 
 def digest(path):

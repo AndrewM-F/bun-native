@@ -39,6 +39,34 @@ try {
     }
     samples[`mount-${rows}`] = times
   }
+  const nodes = await window.batch((batch) => {
+    const left = batch.create({ kind: 'box' })
+    const right = batch.create({ kind: 'box' })
+    const branch = batch.create({ kind: 'box' })
+    const leaf = batch.create({ kind: 'text', text: 'Moving node' })
+    batch.append(window.root, left)
+    batch.append(window.root, right)
+    batch.append(left, branch)
+    batch.append(branch, leaf)
+    return { left, right, branch, leaf }
+  })
+  for (const kind of ['leaf', 'subtree'] as const) {
+    const times: number[] = []
+    for (let iteration = 0; iteration < 55; iteration++) {
+      const revision = window.revision
+      const started = performance.now()
+      await window.batch((batch) => {
+        const moving = kind === 'leaf' ? nodes.leaf : nodes.branch
+        const home = kind === 'leaf' ? nodes.branch : nodes.left
+        for (let move = 0; move < 64; move++)
+          batch.append(move % 2 === 0 ? nodes.right : home, moving)
+      })
+      const elapsed = performance.now() - started
+      assert.equal(window.revision, revision + 1)
+      if (iteration >= 5) times.push(elapsed)
+    }
+    samples[`move-${kind}`] = times
+  }
   await window.close()
   await window.closed
   await app.shutdown()
