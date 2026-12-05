@@ -567,9 +567,13 @@ for (const failingTool of ['mkfifo', 'rm'] as const)
       await writeFile(join(root, 'current'), 'versions/fifo-failure\n')
       await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
       await writeFile(join(release, 'application'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
-      await writeFile(join(tools, failingTool), `#!/bin/sh\necho attempted > "${probe}"\nexit 2\n`, {
-        mode: 0o755,
-      })
+      await writeFile(
+        join(tools, failingTool),
+        `#!/bin/sh\necho attempted > "${probe}"\nexit 2\n`,
+        {
+          mode: 0o755,
+        }
+      )
       const app = Bun.spawnSync([launcher], {
         env: { ...process.env, PATH: `${tools}:${process.env.PATH}` },
         stdout: 'pipe',
