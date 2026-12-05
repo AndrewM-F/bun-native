@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.16](https://github.com/AndrewM-F/bun-native/compare/v0.37.15...v0.37.16) (2026-12-05)
+
+
+### Tests
+
+* **update:** bound slow Windows lifecycle cases ([#859](https://github.com/AndrewM-F/bun-native/issues/859)) ([7b34073](https://github.com/AndrewM-F/bun-native/commit/7b3407334177f2897e06ad375aa5931790c24e8a))
+
 ## [0.37.15](https://github.com/AndrewM-F/bun-native/compare/v0.37.14...v0.37.15) (2026-12-05)
 
 
