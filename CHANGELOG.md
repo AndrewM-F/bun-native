@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.21](https://github.com/AndrewM-F/bun-native/compare/v0.37.20...v0.37.21) (2026-12-05)
+
+
+### Bug Fixes
+
+* windows-cli-fixture-cleanup ([#894](https://github.com/AndrewM-F/bun-native/issues/894)) ([88f5413](https://github.com/AndrewM-F/bun-native/commit/88f54138a60317a6f279ced7a93d5ae88720ccc1))
+
 ## [0.37.20](https://github.com/AndrewM-F/bun-native/compare/v0.37.19...v0.37.20) (2026-12-05)
 
 
