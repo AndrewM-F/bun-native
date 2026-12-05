@@ -1,50 +1,68 @@
-name: Bun Native Scheduled Audit
-
+name: Native transaction allocation source lines
 on:
-  schedule:
-    - cron: '23 5 * * 2'
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: bun-native-audit-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  validation:
-    name: Protected-main validation
-    if: github.ref == 'refs/heads/main' && vars.CI_BILLING_PAUSED == 'false'
-    # A local reusable workflow uses this caller's exact protected-main commit.
-    # No caller-controlled source or runtime ref is accepted.
-    # The caller must grant everything a nested job requests, or GitHub
-    # rejects the workflow and the schedule never fires (#620): the changes
-    # job reads pull requests, CodeQL uploads results, the Gate reads jobs, and
-    # Native Linux requests (but on a schedule never uses) attestation signing.
-    permissions:
-      actions: read
-      attestations: write
-      contents: read
-      id-token: write
-      packages: read
-      pull-requests: read
-      security-events: write
-    uses: ./.github/workflows/bun-native.yml
-
-  babel8-watch:
-    name: Babel 8 preset watch (#316)
-    if: github.ref == 'refs/heads/main' && vars.CI_BILLING_PAUSED == 'false'
-    # Read-only upstream check: reports whether a published Solid preset
-    # declares Babel 8 support. It never changes pins and only fails when the
-    # registry cannot be read.
+  source-lines:
+    if: vars.CI_BILLING_PAUSED == 'false'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_RELEASE_DEBUG: '1'
+      CARGO_PROFILE_RELEASE_STRIP: none
+      BUN_NATIVE_HOST_PROFILE: release
+      PYTHONDONTWRITEBYTECODE: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Install checksum-pinned Bun compiler
-        run: node scripts/install-bun.mjs --destination "$RUNNER_TEMP/bun-native-bun"
-      - name: Check babel-preset-solid peer ranges
-        run: bun scripts/quality/babel8-readiness.ts >> "$GITHUB_STEP_SUMMARY"
+      - uses: ./.github/actions/native-toolchain
+      - uses: ./.github/actions/linux-native-prerequisites
+      - name: Verify source and configure software GPU
+        run: |
+          set -euo pipefail
+          base=ffb5166338b367f266ee52e36ad80a1ed640b565
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --name-only "$base" "$GITHUB_SHA" > "$RUNNER_TEMP/allocation-changed.txt"
+          test "$(cat "$RUNNER_TEMP/allocation-changed.txt")" = '.github/workflows/native-audit.yml'
+          mkdir "$RUNNER_TEMP/native-evidence"
+          echo "NATIVE_EVIDENCE=$RUNNER_TEMP/native-evidence" >> "$GITHUB_ENV"
+          mapfile -t manifests < <(dpkg-query -L mesa-vulkan-drivers | grep -E '/lvp_icd[^/]*\.json$')
+          test "${#manifests[@]}" -eq 1
+          printf 'VK_DRIVER_FILES=%s\n' "${manifests[0]}" >> "$GITHUB_ENV"
+          { git rev-parse HEAD; uname -a; bun --revision; rustc -Vv; cargo -V; heaptrack --version; } > "$RUNNER_TEMP/allocation-environment.txt"
+      - name: Build optimized host with line tables
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          sha256sum target/release/bun-native-host > "$RUNNER_TEMP/allocation-host.sha256"
+          readelf --sections target/release/bun-native-host | grep -F .debug_line
+      - name: Profile actual development lifecycle
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          bash scripts/quality/native-linux-dev-aot.sh --entry core-lifecycle --modes development \
+            --dev 'bun tests/native/public-lifecycle.ts' --evidence 'allocations-{mode}' \
+            -- python3 scripts/quality/native-allocation-linux.py \
+            --output '{evidence}' --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
+            --host-profile release --mode '{mode}' -- '{app}'
+      - name: Retain raw trace and source-line evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transaction-allocation-source-lines
+          path: |
+            ${{ runner.temp }}/allocation-changed.txt
+            ${{ runner.temp }}/allocation-environment.txt
+            ${{ runner.temp }}/allocation-host.sha256
+            ${{ runner.temp }}/native-evidence/allocations-development/
+            ${{ runner.temp }}/native-evidence/allocations-development-session/
+            !${{ runner.temp }}/native-evidence/allocations-development-session/runtime/
+          if-no-files-found: warn
+          retention-days: 30
