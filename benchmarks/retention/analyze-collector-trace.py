@@ -8,6 +8,7 @@ proof of absence, and even a path does not establish a production root.
 
 import argparse
 import collections
+import importlib.util
 import json
 import struct
 from pathlib import Path
@@ -24,7 +25,10 @@ def trace_paths(
     root_callers=False,
     parent_stacks=False,
     fast_edges=False,
+    jit_plan_markers=False,
 ):
+    if jit_plan_markers and not fast_edges:
+        raise ValueError("JIT plan markers require fast-edge tracing")
     if fast_edges and parent_stacks:
         raise ValueError("Fast edge and parent stack modes are separate")
     if fast_edges and not root_callers:
@@ -91,6 +95,16 @@ def trace_paths(
         if scan_slots
         else {1, 2, 3}
     )
+    if jit_plan_markers:
+        allowed_kinds |= {22, 23}
+        spec = importlib.util.spec_from_file_location(
+            "jit_plan_markers", Path(__file__).with_name("analyze-jit-plan-markers.py")
+        )
+        marker_analysis = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(marker_analysis)
+        conditional_plans = marker_analysis.analyze(data)["blocks"]
+    else:
+        conditional_plans = []
     for source, target, kind, reserved in struct.iter_unpack(
         "<QQII", memoryview(data)[40:]
     ):
@@ -282,6 +296,7 @@ def trace_paths(
         "records": written,
         "weakRefEvents": weak_events,
         "nullParentCallerEvents": caller_events,
+        **({"conditionalJitPlans": conditional_plans} if jit_plan_markers else {}),
         "parentStacks": [
             {
                 "id": hex(identifier),
@@ -328,6 +343,7 @@ def main():
     parser.add_argument("--root-callers", action="store_true")
     parser.add_argument("--parent-stacks", action="store_true")
     parser.add_argument("--fast-edges", action="store_true")
+    parser.add_argument("--jit-plan-markers", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -342,6 +358,7 @@ def main():
                 root_callers=args.root_callers,
                 parent_stacks=args.parent_stacks,
                 fast_edges=args.fast_edges,
+                jit_plan_markers=args.jit_plan_markers,
             ),
             indent=2,
         )

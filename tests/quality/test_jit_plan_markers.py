@@ -128,6 +128,20 @@ class CollectorIntegrationTests(unittest.TestCase):
                 entry["conditionalJitPlans"],
                 [{"codeBlock": "0x63", "owners": ["0xb"], "plans": ["0x16"]}],
             )
+            graph = load("analyze-collector-trace").trace_paths(
+                path,
+                [99],
+                scan_slots=True,
+                scan_origins=True,
+                clear_bounds=True,
+                unwind=True,
+                weak_refs=True,
+                root_callers=True,
+                fast_edges=True,
+                jit_plan_markers=True,
+            )
+            self.assertEqual(graph["conditionalJitPlans"][0]["codeBlock"], "0x63")
+            self.assertIsNone(graph["paths"][0]["path"])
             write(records[:-1])
             with self.assertRaises(ValueError):
                 control.inspect_collector_traces(
