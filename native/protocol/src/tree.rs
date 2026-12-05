@@ -648,9 +648,11 @@ impl Tree {
             }
         }
         if let Some(old_parent) = old_parent {
+            // Parent links always refer to live nodes: every preceding
+            // operation maintains both sides of each edge.
             let siblings = self
                 .nodes
-                .get_mut(old_parent)
+                .get_mut_existing(old_parent)
                 .ok_or_else(invalid_handle)?
                 .children
                 .make_mut();
