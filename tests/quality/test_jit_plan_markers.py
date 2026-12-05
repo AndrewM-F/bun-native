@@ -133,5 +133,70 @@ class CollectorIntegrationTests(unittest.TestCase):
                 control.inspect_collector_traces(Path(temp), jit_plan_markers=True)
 
 
+class CheckpointBindingTests(unittest.TestCase):
+    def test_positive_plan_marker_is_bound_to_its_collection_epoch(self):
+        import json
+        import struct
+        import tempfile
+
+        pairs = load("native-runtime-pairs")
+        labels = [
+            "mounted view after 20 warmup updates",
+            "view disposed; timing arrays retained",
+            "first retention checkpoint",
+            "all views disposed; collection after a core queue fence and timer turn; timing/WeakRef instrumentation retained",
+        ]
+        common = [
+            (1, 2, 1),
+            (0, 42, 2),
+            (1, 2, 3),
+            (1, 2, 4),
+            (1, 2, 5),
+            (1, 2, 6),
+            (1, 2, 9),
+            (1, 2, 10),
+            (1, 2, 12),
+            (1, 2, 14),
+            (7, 42, 16),
+            (1, 2, 21),
+        ]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            names = []
+            phases = []
+            for epoch, label in enumerate(labels, 1):
+                name = f"bn-gc-99-{epoch}.bin"
+                names.append(name)
+                data = b"".join(struct.pack("<QQII", *item, 0) for item in common)
+                (root / name).write_bytes(
+                    analyzer.HEADER.pack(
+                        b"BNGCTRC1", 1, 24, epoch, len(common), len(common)
+                    )
+                    + data
+                )
+                phases.append({"phase": label, "files": names[:]})
+            (root / "phases.jsonl").write_text(
+                "".join(json.dumps(item) + "\n" for item in phases)
+            )
+            options = {
+                "root_callers": True,
+                "fast_edges": True,
+                "jit_plan_markers": True,
+                "require_jit_marker": True,
+            }
+            with self.assertRaisesRegex(ValueError, "Positive JIT plan marker"):
+                pairs.inspect_native_trace(root, **options)
+            marked = common + [(11, 99, 22), (22, 99, 23)]
+            data = b"".join(struct.pack("<QQII", *item, 0) for item in marked)
+            (root / names[2]).write_bytes(
+                analyzer.HEADER.pack(b"BNGCTRC1", 1, 24, 3, len(marked), len(marked))
+                + data
+            )
+            result = pairs.inspect_native_trace(root, **options)
+            self.assertEqual(result[2]["epoch"], 3)
+            self.assertEqual(result[2]["conditionalJitPlans"][0]["codeBlock"], "0x63")
+            self.assertFalse(result[3]["conditionalJitPlans"])
+
+
 if __name__ == "__main__":
     unittest.main()
