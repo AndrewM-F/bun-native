@@ -321,3 +321,106 @@ test('bundles carry the manifest, signature and verified payload, and reject mis
   await writeFile(join(unsigned.payload, 'manifest.json'), '{}')
   await rejects(createBundle(unsigned.payload, unsignedPath, await temporary()), 'integrity')
 })
+
+for (const signal of ['TERM', 'INT', 'HUP'] as const)
+  test.skipIf(!posix)(
+    `POSIX launcher forwards ${signal} and releases the live lease`,
+    async () => {
+      const root = join(await temporary(), 'install')
+      const release = join(root, 'versions', 'signal-test')
+      const launcher = join(root, 'bin', 'launch')
+      const ready = join(root, 'ready')
+      const stopped = join(root, 'stopped')
+      const stop = join(root, 'stop')
+      await mkdir(release, { recursive: true })
+      await mkdir(join(root, 'bin'), { recursive: true })
+      await writeFile(join(root, 'current'), 'versions/signal-test\n')
+      await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+      await writeFile(
+        join(release, 'application'),
+        `#!/bin/sh\ntrap 'printf stopped > "${stopped}"; exit 0' ${signal}\nprintf ready > "${ready}"\nwhile [ ! -e "${stop}" ]; do sleep 0.05; done\n`,
+        { mode: 0o755 }
+      )
+      const child = Bun.spawn([launcher], { stdout: 'ignore', stderr: 'pipe' })
+      try {
+        const deadline = Date.now() + 10_000
+        while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+          await Bun.sleep(10)
+        expect(existsSync(ready)).toBe(true)
+        child.kill(`SIG${signal}`)
+        const finished = await Promise.race([
+          child.exited.then(() => true),
+          Bun.sleep(10_000).then(() => false),
+        ])
+        expect(finished).toBe(true)
+        expect(existsSync(stopped)).toBe(true)
+        expect(await readdir(join(root, 'leases', 'signal-test'))).toEqual([])
+      } finally {
+        await writeFile(stop, '')
+        if (child.exitCode === null) {
+          child.kill('SIGKILL')
+          await child.exited
+        }
+      }
+    },
+    30_000
+  )
+
+test.skipIf(!posix)(
+  'POSIX launcher preserves a nonzero application exit and releases its lease',
+  async () => {
+    const root = join(await temporary(), 'install')
+    const release = join(root, 'versions', 'exit-test')
+    const launcher = join(root, 'bin', 'launch')
+    await mkdir(release, { recursive: true })
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await writeFile(join(root, 'current'), 'versions/exit-test\n')
+    await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+    await writeFile(join(release, 'application'), '#!/bin/sh\nexit 7\n', { mode: 0o755 })
+    const child = Bun.spawnSync([launcher], { stdout: 'pipe', stderr: 'pipe' })
+    expect(child.exitCode).toBe(7)
+    expect(await readdir(join(root, 'leases', 'exit-test'))).toEqual([])
+  }
+)
+
+test.skipIf(!posix)(
+  'POSIX launcher delivers one group interrupt to the application',
+  async () => {
+    const root = join(await temporary(), 'install')
+    const release = join(root, 'versions', 'group-test')
+    const launcher = join(root, 'bin', 'launch')
+    const ready = join(root, 'ready')
+    const signals = join(root, 'signals')
+    const stop = join(root, 'stop')
+    await mkdir(release, { recursive: true })
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await writeFile(join(root, 'current'), 'versions/group-test\n')
+    await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+    await writeFile(
+      join(release, 'application'),
+      `#!/bin/sh\ntrap 'echo int >> "${signals}"' INT\necho ready > "${ready}"\nwhile [ ! -e "${stop}" ]; do sleep 0.05; done\n`,
+      { mode: 0o755 }
+    )
+    const child = Bun.spawn([launcher], { stdout: 'ignore', stderr: 'ignore', detached: true })
+    try {
+      const deadline = Date.now() + 10_000
+      while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+        await Bun.sleep(10)
+      expect(existsSync(ready)).toBe(true)
+      process.kill(-child.pid, 'SIGINT')
+      await Bun.sleep(500)
+      expect((await readFile(signals, 'utf8')).trim().split('\n')).toEqual(['int'])
+    } finally {
+      await writeFile(stop, '')
+      const finished = await Promise.race([
+        child.exited.then(() => true),
+        Bun.sleep(5_000).then(() => false),
+      ])
+      if (!finished) {
+        process.kill(-child.pid, 'SIGKILL')
+        await child.exited
+      }
+    }
+  },
+  30_000
+)
