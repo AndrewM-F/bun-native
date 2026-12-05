@@ -1,7 +1,9 @@
 import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
+import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Readable } from 'node:stream'
 
 // These cases spawn the installed launchers and write real integration files.
 // Hosted Windows process startup put the slowest case at 5.43 s against
@@ -464,6 +466,88 @@ test.skipIf(!posix)(
     await Bun.sleep(1_200)
     expect((await readFile(probe, 'utf8')).trim().split('\n')).toEqual(['attempted'])
     expect((await readdir(join(root, 'leases', 'watcher-test'))).length).toBe(1)
+  },
+  20_000
+)
+
+for (const mode of ['bash', 'no-bash', 'no-dev-fd'] as const)
+  for (const descriptor of [10, 31])
+    test.skipIf(!posix)(
+      `POSIX watcher releases inherited descriptor ${descriptor} (${mode})`,
+      async () => {
+        const root = join(await temporary(), 'install')
+        const release = join(root, 'versions', 'descriptor-test')
+        const launcher = join(root, 'bin', 'launch')
+        const ready = join(root, 'ready')
+        await mkdir(release, { recursive: true })
+        await mkdir(join(root, 'bin'), { recursive: true })
+        await writeFile(join(root, 'current'), 'versions/descriptor-test\n')
+        const script = launcherScript('linux', root)
+        const selected =
+          mode === 'no-bash'
+            ? script.replaceAll('/bin/bash', '/missing-bun-native-bash')
+            : mode === 'no-dev-fd'
+              ? script.replaceAll('/dev/fd', '/missing-bun-native-fd')
+              : script
+        await writeFile(launcher, selected, { mode: 0o755 })
+        await copyFile(process.execPath, join(release, 'application'))
+        const stdio = Array.from({ length: descriptor + 1 }, (_, index) =>
+          index === descriptor ? ('pipe' as const) : ('ignore' as const)
+        )
+        const app = `require('node:fs').closeSync(${descriptor}); require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready'); setInterval(() => {}, 1000)`
+        const child = spawn(launcher, ['-e', app], { stdio })
+        const stream = child.stdio[descriptor] as Readable
+        const eof = new Promise<void>((resolve, reject) => {
+          stream.once('end', resolve)
+          stream.once('error', reject)
+          stream.resume()
+        })
+        try {
+          const deadline = Date.now() + 10_000
+          while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+            await Bun.sleep(10)
+          expect(existsSync(ready)).toBe(true)
+          const closed = await Promise.race([
+            eof.then(() => true),
+            Bun.sleep(2_000).then(() => false),
+          ])
+          expect(closed).toBe(true)
+          expect(child.exitCode).toBeNull()
+        } finally {
+          if (child.exitCode === null) child.kill('SIGTERM')
+          await new Promise<void>((resolve) => {
+            if (child.exitCode !== null || child.signalCode !== null) resolve()
+            else child.once('exit', () => resolve())
+          })
+          stream.destroy()
+        }
+        if (mode === 'bash') await waitForLeaseRemoval(root, 'descriptor-test')
+        else {
+          await Bun.sleep(1_200)
+          expect((await readdir(join(root, 'leases', 'descriptor-test'))).length).toBe(1)
+        }
+      },
+      30_000
+    )
+
+test.skipIf(!posix)(
+  'POSIX watcher without Bash cleans a lease when no high descriptors are inherited',
+  async () => {
+    const root = join(await temporary(), 'install')
+    const release = join(root, 'versions', 'no-bash-test')
+    const launcher = join(root, 'bin', 'launch')
+    await mkdir(release, { recursive: true })
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await writeFile(join(root, 'current'), 'versions/no-bash-test\n')
+    await writeFile(
+      launcher,
+      launcherScript('linux', root).replaceAll('/bin/bash', '/missing-bun-native-bash'),
+      { mode: 0o755 }
+    )
+    await writeFile(join(release, 'application'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    const app = Bun.spawnSync([launcher], { stdout: 'pipe', stderr: 'pipe' })
+    expect(app.exitCode).toBe(0)
+    await waitForLeaseRemoval(root, 'no-bash-test')
   },
   20_000
 )
