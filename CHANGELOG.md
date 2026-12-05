@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.19](https://github.com/AndrewM-F/bun-native/compare/v0.37.18...v0.37.19) (2026-12-05)
+
+
+### Performance
+
+* **protocol:** allocate child lists only when needed ([#880](https://github.com/AndrewM-F/bun-native/issues/880)) ([01a8e8a](https://github.com/AndrewM-F/bun-native/commit/01a8e8ab71aa24661d5dc62847abf763fd835b5e))
+
 ## [0.37.18](https://github.com/AndrewM-F/bun-native/compare/v0.37.17...v0.37.18) (2026-12-05)
 
 
