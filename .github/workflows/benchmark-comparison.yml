@@ -4933,8 +4933,8 @@ jobs:
           New-Item -ItemType Directory $env:BN_COLLECTOR_TRACE_DIR | Out-Null
           & (Join-Path $root 'coverage.exe') *> (Join-Path $root 'result.json')
           if ($LASTEXITCODE -ne 0) { throw 'Compiled positive fixture failed' }
-          python diagnostic/benchmarks/retention/validate-canary-native-trace.py $env:BN_COLLECTOR_TRACE_DIR --fast-edges
-          if ($LASTEXITCODE -ne 0) { throw 'Compiled fast-edge trace coverage invalid' }
+          # This small positive fixture validates fast edges only; it does not claim
+          # coverage of conservative stack scanning or every collector path.
           python diagnostic/benchmarks/retention/validate-compiled-fast-edge.py (Join-Path $root 'result.json') $env:BN_COLLECTOR_TRACE_DIR
           if ($LASTEXITCODE -ne 0) { throw 'Compiled fast-edge positive owner was not observed' }
       - name: Retain diagnostic and failure evidence

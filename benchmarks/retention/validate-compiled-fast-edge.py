@@ -41,12 +41,9 @@ for path in sorted(Path(sys.argv[2]).glob("bn-gc-*.bin")):
             raise ValueError("Invalid or overflowed trace")
         for block in iter(lambda: trace.read(24 * 4096), b""):
             for source, target, kind, reserved in struct.iter_unpack("<QQII", block):
-                if (
-                    kind == 21
-                    and source == owner
-                    and target in targets
-                    and not reserved
-                ):
+                if not target or kind not in set(range(1, 18)) | {21} or reserved:
+                    raise ValueError("Malformed collector event")
+                if kind == 21 and source == owner and target in targets:
                     matches.append({"epoch": epoch, "target": hex(target)})
 if not matches:
     raise ValueError("No fast edge from the positive owner to a pinned target")
