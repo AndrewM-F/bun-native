@@ -203,7 +203,7 @@ jobs:
     needs: [qualified, release, release-hosts]
     if: needs.qualified.outputs.release == 'true' && needs.release.outputs.release_created == 'true' && inputs['probe-npm-publishers'] != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       id-token: write
@@ -244,6 +244,8 @@ jobs:
             (cd "$directory" && npm publish --access public --provenance)
             echo "- $name@$version" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/registry/publish-order.txt"
+      - name: Verify public package tarballs
+        run: bun scripts/quality/verify-published-packages.ts --registry-directory "$RUNNER_TEMP/registry"
 
   probe-npm-publishers:
     # Read-only counterpart of the `npm` job's preflight, for checking or

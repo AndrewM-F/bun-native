@@ -161,7 +161,10 @@ and `publishConfig`, and for the CLI `bunNative.templates`: the dependencies of
 the projects `bun-native create` makes outside a checkout, from the package set's
 consumer definitions at the release version) and the README. It then publishes dependencies before
 dependents and skips any version already on npm, so a re-run after a partial
-publish completes the set.
+publish completes the set. After publishing, the job downloads every public
+tarball and verifies its registry SHA-512. It makes up to 60 attempts, ten
+seconds apart, and fails if an archive remains missing or invalid;
+version metadata alone does not prove that a consumer can install the package.
 
 Publishing uses npm **trusted publishing**: npm exchanges the job's GitHub OIDC
 token for a short-lived credential, and every package gets npm provenance. No npm
