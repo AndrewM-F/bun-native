@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.37.17](https://github.com/AndrewM-F/bun-native/compare/v0.37.16...v0.37.17) (2026-12-05)
+
+
+### Documentation
+
+* **protocol:** correct batch operation limit ([#863](https://github.com/AndrewM-F/bun-native/issues/863)) ([c5b9fde](https://github.com/AndrewM-F/bun-native/commit/c5b9fde17f034bf3e8112498f7503956a88ccc53))
+
+
+### Tests
+
+* **macos:** record VoiceOver polling coverage ([#865](https://github.com/AndrewM-F/bun-native/issues/865)) ([9bbfa7a](https://github.com/AndrewM-F/bun-native/commit/9bbfa7addbf52f3143c5ee6c72e924cc2aa85cfd))
+
 ## [0.37.16](https://github.com/AndrewM-F/bun-native/compare/v0.37.15...v0.37.16) (2026-12-05)
 
 
