@@ -46,6 +46,8 @@ export function launcherScript(platform: Platform, root: string): string {
   // A watcher must not keep the caller's inherited pipes or sockets open. Bash
   // can close descriptors above 9; a strictly POSIX shell leaves the lease in
   // place if it cannot close one safely.
+  // Bash can wait on an unlinked FIFO without repeatedly spawning sleep. If
+  // FIFO creation fails, keep the existing shell sleep loop as a fallback.
   const watcher = [
     'launcher_pid=$1',
     'lease=$2',
@@ -55,12 +57,22 @@ export function launcherScript(platform: Platform, root: string): string {
     '  case "$fd" in ""|*[!0-9]*|0|1|2|3|4|5|6|7|8|9) continue ;; esac',
     '  if [ "$3" = bash ]; then eval "exec ${fd}>&-" || exit 1; else exit 1; fi',
     'done',
+    'fifo_wait=no',
+    'if [ "$3" = bash ] && mkfifo "$lease/wake"; then',
+    '  if exec 3<>"$lease/wake"; then',
+    '    rm "$lease/wake" || exit 1',
+    '    fifo_wait=yes',
+    '  else',
+    '    rm "$lease/wake" || exit 1',
+    '  fi',
+    'fi',
+    'pause_watcher() { if [ "$fifo_wait" = yes ]; then read -r -t 1 -u 3 value || :; else sleep 1; fi; }',
     'while :; do',
-    '  if kill -0 "$launcher_pid" 2>/dev/null; then sleep 1; continue; fi',
+    '  if kill -0 "$launcher_pid" 2>/dev/null; then pause_watcher; continue; fi',
     '  probe=$(ps -p "$launcher_pid" -o pid= 2>&1); status=$?',
     '  if [ "$status" -eq 1 ] && [ -z "$probe" ]; then rmdir "$lease"; exit; fi',
     '  [ "$status" -eq 0 ] && [ -n "$probe" ] || exit 1',
-    '  sleep 1',
+    '  pause_watcher',
     'done',
   ].join('\n')
   if (platform === 'win32')

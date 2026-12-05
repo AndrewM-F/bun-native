@@ -551,3 +551,46 @@ test.skipIf(!posix)(
   },
   20_000
 )
+
+for (const failingTool of ['mkfifo', 'rm'] as const)
+  test.skipIf(!posix || !existsSync('/bin/bash'))(
+    `POSIX watcher handles ${failingTool} failure conservatively`,
+    async () => {
+      const root = join(await temporary(), 'install')
+      const release = join(root, 'versions', 'fifo-failure')
+      const launcher = join(root, 'bin', 'launch')
+      const tools = join(root, 'tools')
+      const probe = join(root, 'probe')
+      await mkdir(release, { recursive: true })
+      await mkdir(join(root, 'bin'), { recursive: true })
+      await mkdir(tools)
+      await writeFile(join(root, 'current'), 'versions/fifo-failure\n')
+      await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+      await writeFile(join(release, 'application'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+      await writeFile(
+        join(tools, failingTool),
+        `#!/bin/sh\necho attempted > "${probe}"\nexit 2\n`,
+        {
+          mode: 0o755,
+        }
+      )
+      const app = Bun.spawnSync([launcher], {
+        env: { ...process.env, PATH: `${tools}:${process.env.PATH}` },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
+      expect(app.exitCode).toBe(0)
+      const deadline = Date.now() + 8_000
+      while (!existsSync(probe) && Date.now() < deadline) await Bun.sleep(20)
+      expect(existsSync(probe)).toBe(true)
+      if (failingTool === 'mkfifo') {
+        await waitForLeaseRemoval(root, 'fifo-failure')
+      } else {
+        await Bun.sleep(1_200)
+        const leases = await readdir(join(root, 'leases', 'fifo-failure'))
+        expect(leases).toHaveLength(1)
+        expect(await readdir(join(root, 'leases', 'fifo-failure', leases[0]!))).toEqual(['wake'])
+      }
+    },
+    20_000
+  )
