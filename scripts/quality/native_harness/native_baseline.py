@@ -268,10 +268,13 @@ def verify_package(
 
 
 def run_trial(command, environment, output, timeout):
+    pending_sigterm = None
+
     def interrupted(signum, _frame):
-        # Preserve the cleanup window if a supervisor repeats termination.
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        raise InterruptedError(f"Native baseline received signal {signum}")
+        nonlocal pending_sigterm
+        # Never raise inside Popen or wait: they may hold internal locks, and
+        # Popen can start the child before it returns its cleanup handle.
+        pending_sigterm = signum
 
     with output.open("w") as log:
         previous_sigterm = signal.signal(signal.SIGTERM, interrupted)
@@ -285,7 +288,23 @@ def run_trial(command, environment, output, timeout):
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
-            return process.wait(timeout=timeout)
+            deadline = time.monotonic() + timeout
+            while True:
+                if pending_sigterm is not None:
+                    # Preserve the cleanup window if termination is repeated.
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                    raise InterruptedError(
+                        f"Native baseline received signal {pending_sigterm}"
+                    )
+                remaining = deadline - time.monotonic()
+                try:
+                    status = process.wait(timeout=max(0, min(remaining, 0.1)))
+                except subprocess.TimeoutExpired:
+                    if pending_sigterm is None and time.monotonic() >= deadline:
+                        raise subprocess.TimeoutExpired(command, timeout) from None
+                    continue
+                if pending_sigterm is None:
+                    return status
         finally:
             try:
                 if process is not None and process.poll() is None:
