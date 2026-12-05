@@ -377,6 +377,22 @@ async function qualification() {
     mark = log.length
     await xdnd.offerFiles(many)
     const largeListEntry = await xdnd.enter(130, 150)
+    // Diagnostic control: make one tracked motion within the same target
+    // before the original entry assertion; do not retry or alter the result.
+    if (backend === 'appkit' && process.env['BUN_NATIVE_DRAG_IN_TARGET_MOTION'] === '1') {
+      const before = log.length > mark
+      const motion = await xdnd.move(131, 151)
+      console.log(
+        'AppKit in-target motion:',
+        JSON.stringify({ before, after: log.length > mark, motion })
+      )
+    }
+    if (backend === 'appkit' && process.env['BUN_NATIVE_DRAG_DIAGNOSTIC_WINDOWS'] === '1') {
+      console.log(
+        'AppKit large-list active window stack:',
+        JSON.stringify(await xdnd.send('inspect 130 150'))
+      )
+    }
     try {
       await until('list entry', () => log.length > mark)
     } catch (error) {
@@ -416,6 +432,22 @@ async function qualification() {
             currentWindow,
             activeTargets: [left.active, right.active, inner.active],
           }).slice(0, 2_000)
+        )
+        // Diagnostic only: retain the original failure and see whether a
+        // fresh movement across the target boundary prompts AppKit delivery.
+        const diagnosticMark = log.length
+        const movements: unknown[] = []
+        try {
+          movements.push(await xdnd.send('move 540 300'))
+          movements.push(await xdnd.send('move 130 150'))
+          const deadline = performance.now() + 3_000
+          while (log.length === diagnosticMark && performance.now() < deadline) await Bun.sleep(25)
+        } catch (movementError) {
+          movements.push({ error: String(movementError) })
+        }
+        console.error(
+          'AppKit post-failure movement diagnostic:',
+          JSON.stringify({ movements, events: log.slice(diagnosticMark) }).slice(0, 4_000)
         )
         console.error('AppKit host stack sample after the failed entry:\n' + stackSample())
       }
