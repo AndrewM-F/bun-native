@@ -83,7 +83,7 @@ export async function verifyWithRetry(
   }
 }
 
-export function registryPackages(directory: string): Array<{ name: string; version: string }> {
+function registryPackages(directory: string): Array<{ name: string; version: string }> {
   if (!isAbsolute(directory)) throw new Error('Registry directory must be absolute')
   const shorts = readFileSync(join(directory, 'publish-order.txt'), 'utf8')
     .split('\n')
