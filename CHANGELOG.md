@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.37.15](https://github.com/AndrewM-F/bun-native/compare/v0.37.14...v0.37.15) (2026-12-05)
+
+
+### Bug Fixes
+
+* **update:** close watcher inherited descriptors ([#856](https://github.com/AndrewM-F/bun-native/issues/856)) ([8ffe0f8](https://github.com/AndrewM-F/bun-native/commit/8ffe0f8bc6e1ffc4e03b0de61c3e14e9464e15b7))
+* **update:** retain releases used by running applications ([#854](https://github.com/AndrewM-F/bun-native/issues/854)) ([ebfe964](https://github.com/AndrewM-F/bun-native/commit/ebfe964eafb6bb5a69948899ba80391eb29a415e))
+
+
+### Performance
+
+* **update:** avoid recurring watcher subprocesses ([#858](https://github.com/AndrewM-F/bun-native/issues/858)) ([9c89416](https://github.com/AndrewM-F/bun-native/commit/9c89416b063e1f92067ec2ad3e85475ad6abe8e9))
+
 ## [0.37.14](https://github.com/AndrewM-F/bun-native/compare/v0.37.13...v0.37.14) (2026-12-05)
 
 
