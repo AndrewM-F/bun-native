@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.37.23](https://github.com/AndrewM-F/bun-native/compare/v0.37.22...v0.37.23) (2026-12-05)
+
+
+### Bug Fixes
+
+* **native:** guard split actions until minimum limits are measured ([#906](https://github.com/AndrewM-F/bun-native/issues/906)) ([9bb23c8](https://github.com/AndrewM-F/bun-native/commit/9bb23c86320c168138ed9f3e94bff3422987bf85))
+
+
+### Tests
+
+* **macos:** capture accessibility range failure evidence ([#905](https://github.com/AndrewM-F/bun-native/issues/905)) ([cfc1836](https://github.com/AndrewM-F/bun-native/commit/cfc18368c152eb80e3ef0e9e2b9f081ee9a1cf98))
+
 ## [0.37.22](https://github.com/AndrewM-F/bun-native/compare/v0.37.21...v0.37.22) (2026-12-05)
 
 
