@@ -319,6 +319,7 @@ export async function acquireReleaseLease(
   release: Release
 ): Promise<() => Promise<void>> {
   const directory = resolve(root)
+  parseRelease(release)
   const name = release.directory.slice('versions/'.length)
   const leases = join(directory, 'leases', name)
   await mkdir(leases, { recursive: true })

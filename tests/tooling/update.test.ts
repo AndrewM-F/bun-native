@@ -731,6 +731,9 @@ test('launch leases reject stale releases and an uninstall barrier without leavi
     directorySource(first.payload)
   )
   const leaseRoot = join(root, 'leases', state.current.directory.slice('versions/'.length))
+  await expect(
+    acquireReleaseLease(root, { ...state.current, directory: 'versions/../../outside' })
+  ).rejects.toThrow('invalid release record')
   await writeFile(join(root, 'uninstalling'), '')
   await expect(acquireReleaseLease(root, state.current)).rejects.toThrow('current release changed')
   expect(await readdir(leaseRoot)).toEqual([])
