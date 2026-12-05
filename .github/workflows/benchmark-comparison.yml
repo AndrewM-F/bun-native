@@ -42,6 +42,7 @@ on:
             'canary-origin-trace-build',
             'canary-callers-trace-build',
             'canary-fast-trace-build',
+            'canary-fast-compiled-coverage',
             'canary-source-baseline-build',
             'canary-sync-plans-build',
             'canary-plan-count-build',
@@ -4874,4 +4875,76 @@ jobs:
           path: |
             ${{ runner.temp }}/listener-retention-control/
             !${{ runner.temp }}/listener-retention-control/**/*.exe
+          retention-days: 30
+
+  canary-fast-compiled-coverage:
+    name: Verify fast collector edges in a compiled diagnostic
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.retention-diagnostic == 'canary-fast-compiled-coverage'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 66b1b0121cb419e0604a6c422e0b99f7234d6629
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+      - name: Verify traced runtime and compile a positive fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'fast-compiled-coverage'
+          New-Item -ItemType Directory $root | Out-Null
+          "FAST_COVERAGE_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $run = gh run view 47304426845 --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.status -ne 'completed' -or $run.conclusion -ne 'success' -or $run.headSha -cne '526d82039af7a43bdc3963e5d9deeaeba46e749d' -or $run.event -ne 'workflow_dispatch') { throw 'Unexpected traced runtime build' }
+          gh run download 47304426845 --repo $env:GITHUB_REPOSITORY --name windows-canary-fast-trace-runtime --dir (Join-Path $root 'runtime')
+          if ($LASTEXITCODE -ne 0) { throw 'Traced runtime download failed' }
+          $runtime = @(Get-ChildItem (Join-Path $root 'runtime') -Filter bun.exe -File -Recurse)
+          if ($runtime.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 $runtime[0].FullName).Hash -cne '87EF0B2C2F572E110BAE37731FB6401F677A5DFED122816066FA7A38E2A4BF1E') { throw 'Unexpected traced runtime hash' }
+          $revision = & $runtime[0].FullName -e 'process.stdout.write(Bun.revision)'
+          if ($LASTEXITCODE -ne 0 -or $revision -cne 'eb788fcfeac80f6e701a25086672237775e02fe3') { throw 'Unexpected runtime revision' }
+          $fixture = Join-Path $env:GITHUB_WORKSPACE 'diagnostic/benchmarks/retention/collector-coverage.ts'
+          Get-FileHash -Algorithm SHA256 $fixture | ConvertTo-Json | Set-Content (Join-Path $root 'fixture-hash.json')
+          & $runtime[0].FullName --no-install compile --no-script --production --explain=json $fixture --outfile (Join-Path $root 'coverage.exe') *> (Join-Path $root 'compile.log')
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path (Join-Path $root 'coverage.exe'))) { throw 'Compiled diagnostic failed' }
+          Get-FileHash -Algorithm SHA256 (Join-Path $root 'coverage.exe') | ConvertTo-Json | Set-Content (Join-Path $root 'executable-hash.json')
+          $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; console.log(JSON.stringify({graph:inspectBunExecutable(process.argv[1]),runtime:inspectBunRuntime(process.argv[1])},null,2))'
+          bun -e $inspect (Join-Path $root 'coverage.exe') *> (Join-Path $root 'inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Diagnostic executable inspection failed' }
+          $inspection = Get-Content -Raw (Join-Path $root 'inspection.json') | ConvertFrom-Json
+          if ($inspection.graph.hasCompiledProgram -ne $true) { throw 'Diagnostic is not a compiled program' }
+      - name: Capture and validate the positive collector trace
+        run: |
+          $root = $env:FAST_COVERAGE_ROOT
+          $env:BN_COLLECTOR_TRACE_DIR = Join-Path $root 'trace'
+          $env:BN_TRACE_COVERAGE_MODE = 'compiled-jit-diagnostic'
+          $env:BN_TRACE_WEAKREF_COVERAGE = '1'
+          New-Item -ItemType Directory $env:BN_COLLECTOR_TRACE_DIR | Out-Null
+          & (Join-Path $root 'coverage.exe') *> (Join-Path $root 'result.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled positive fixture failed' }
+          python diagnostic/benchmarks/retention/validate-canary-native-trace.py $env:BN_COLLECTOR_TRACE_DIR --fast-edges
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled fast-edge trace coverage invalid' }
+          python diagnostic/benchmarks/retention/validate-compiled-fast-edge.py (Join-Path $root 'result.json') $env:BN_COLLECTOR_TRACE_DIR
+          if ($LASTEXITCODE -ne 0) { throw 'Compiled fast-edge positive owner was not observed' }
+      - name: Retain diagnostic and failure evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-fast-compiled-coverage
+          path: |
+            ${{ runner.temp }}/fast-compiled-coverage/
+            !${{ runner.temp }}/fast-compiled-coverage/**/*.exe
+            !${{ runner.temp }}/fast-compiled-coverage/**/*.pdb
+          if-no-files-found: warn
           retention-days: 30

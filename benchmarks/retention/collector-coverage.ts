@@ -2,7 +2,8 @@
 import * as jsc from 'bun:jsc'
 
 const mode = process.env['BN_TRACE_COVERAGE_MODE']
-if (mode !== 'development' && mode !== 'aot') throw new Error('Expected an explicit execution mode')
+if (mode !== 'development' && mode !== 'aot' && mode !== 'compiled-jit-diagnostic')
+  throw new Error('Expected an explicit execution mode')
 
 const pin = { marker: 'collector coverage' }
 const owner = globalThis as typeof globalThis & { __collectorCoveragePin?: typeof pin }
