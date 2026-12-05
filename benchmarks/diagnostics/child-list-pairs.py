@@ -9,7 +9,18 @@ import sys
 from pathlib import Path
 
 base, candidate, output = (Path(value).resolve() for value in sys.argv[1:])
-cases = ("mount1", "mount4", "mount32", "set1", "parallel32", "parallel1024")
+cases = (
+    "mount1",
+    "mount4",
+    "mount32",
+    "set1",
+    "parallel32",
+    "parallel1024",
+    "move_leaf",
+    "move_subtree",
+    "delete_leaf",
+    "delete_subtree",
+)
 result = {
     "status": "running",
     "trials": [],

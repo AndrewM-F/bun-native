@@ -13,6 +13,13 @@ fn text() -> Element {
     }
 }
 
+fn container() -> Element {
+    Element::Box {
+        accessibility: Default::default(),
+        style: Style::default(),
+    }
+}
+
 fn main() {
     let mut report = serde_json::Map::new();
     for count in [1_usize, 4, 32, 0] {
@@ -137,6 +144,57 @@ fn main() {
             .map(|index| workers.iter().map(|worker| worker[index]).max().unwrap())
             .collect();
         report.insert(format!("parallel{count}"), samples.into());
+    }
+    for case in ["move_leaf", "move_subtree", "delete_leaf", "delete_subtree"] {
+        let mut initial = Vec::new();
+        for node in [2, 3, 4, 5] {
+            initial.push(Operation::Create {
+                node_id: id(node),
+                element: if node == 4 { text() } else { container() },
+            });
+        }
+        for (parent, child, index) in [(1, 2, 0), (1, 5, 1), (2, 3, 0), (3, 4, 0)] {
+            initial.push(Operation::Insert {
+                parent_id: id(parent),
+                child_id: id(child),
+                index,
+            });
+        }
+        let tree = Tree::new(id(1)).prepare(0, initial, 1).unwrap().tree;
+        let (operations, expected): (Vec<Operation>, usize) = match case {
+            "move_leaf" | "move_subtree" => {
+                let child = if case == "move_leaf" { 4 } else { 3 };
+                let original = if case == "move_leaf" { 3 } else { 2 };
+                (
+                    (0..64)
+                        .map(|index| Operation::Insert {
+                            parent_id: id(if index % 2 == 0 { 5 } else { original }),
+                            child_id: id(child),
+                            index: 0,
+                        })
+                        .collect(),
+                    5,
+                )
+            }
+            "delete_leaf" => (vec![Operation::Delete { node_id: id(4) }], 4),
+            "delete_subtree" => (vec![Operation::Delete { node_id: id(3) }], 3),
+            _ => unreachable!(),
+        };
+        let mut samples = Vec::new();
+        for round in 0..30 {
+            let batches: Vec<_> = (0..32).map(|_| operations.clone()).collect();
+            let started = Instant::now();
+            for batch in batches {
+                let prepared = tree.prepare(1, black_box(batch), 5).unwrap();
+                assert_eq!(prepared.tree.nodes().count(), expected);
+                black_box(prepared);
+            }
+            let nanos = started.elapsed().as_nanos() as u64;
+            if round >= 5 {
+                samples.push(nanos);
+            }
+        }
+        report.insert(case.into(), samples.into());
     }
     println!("{}", serde_json::Value::Object(report));
 }

@@ -45,7 +45,7 @@ jobs:
           if changed != allowed:
               raise SystemExit(f'Unexpected source differences: {changed ^ allowed}')
           PY
-          test "$(git rev-parse HEAD^)" = f5913b5aed0da893b2ba7ba197641c2d9a46840d
+          test "$(git rev-parse HEAD~2)" = f5913b5aed0da893b2ba7ba197641c2d9a46840d
           cmp Cargo.lock .baseline/Cargo.lock
           cmp rust-toolchain.toml .baseline/rust-toolchain.toml
           mkdir -p .baseline/native/protocol/examples
