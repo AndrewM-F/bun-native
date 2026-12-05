@@ -69,5 +69,69 @@ class JitPlanMarkersTests(unittest.TestCase):
                 analyzer.analyze(trace, True)
 
 
+class CollectorIntegrationTests(unittest.TestCase):
+    def test_opt_in_marker_pairs_do_not_change_root_events(self):
+        import struct
+        import tempfile
+
+        control = load("headless-adapter-control")
+        records = [
+            (1, 2, 1),
+            (0, 42, 2),
+            (1, 2, 3),
+            (1, 2, 4),
+            (1, 2, 5),
+            (1, 2, 6),
+            (1, 2, 9),
+            (1, 2, 10),
+            (1, 2, 12),
+            (1, 2, 14),
+            (7, 42, 16),
+            (1, 2, 21),
+            (11, 99, 22),
+            (22, 99, 23),
+        ]
+        header = analyzer.HEADER
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "bn-gc-1-1.bin"
+
+            def write(items):
+                path.write_bytes(
+                    header.pack(b"BNGCTRC1", 1, 24, 1, len(items), len(items))
+                    + b"".join(
+                        struct.pack("<QQII", source, target, kind, 0)
+                        for source, target, kind in items
+                    )
+                )
+
+            options = {
+                "normal_edges": True,
+                "scan_slots": True,
+                "scan_origins": True,
+                "clear_bounds": True,
+                "unwind": True,
+                "weak_refs": True,
+                "root_callers": True,
+                "fast_edges": True,
+            }
+            write(records)
+            with self.assertRaises(ValueError):
+                control.inspect_collector_traces(Path(temp), **options)
+            entry = control.inspect_collector_traces(
+                Path(temp), jit_plan_markers=True, **options
+            )[0]
+            self.assertEqual(
+                entry["conditionalJitPlans"],
+                [{"codeBlock": "0x63", "owners": ["0xb"], "plans": ["0x16"]}],
+            )
+            write(records[:-1])
+            with self.assertRaises(ValueError):
+                control.inspect_collector_traces(
+                    Path(temp), jit_plan_markers=True, **options
+                )
+            with self.assertRaises(ValueError):
+                control.inspect_collector_traces(Path(temp), jit_plan_markers=True)
+
+
 if __name__ == "__main__":
     unittest.main()

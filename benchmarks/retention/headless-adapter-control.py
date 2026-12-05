@@ -28,7 +28,10 @@ def inspect_collector_traces(
     parent_stacks=False,
     fast_edges=False,
     require_fast_parent=True,
+    jit_plan_markers=False,
 ):
+    if jit_plan_markers and not fast_edges:
+        raise ValueError("JIT plan markers require fast-edge tracing")
     if fast_edges and parent_stacks:
         raise ValueError("Fast edge and parent stack modes are separate")
     if fast_edges and not root_callers:
@@ -65,6 +68,8 @@ def inspect_collector_traces(
         allowed_kinds |= {18, 19, 20}
     if fast_edges:
         allowed_kinds.add(21)
+    if jit_plan_markers:
+        allowed_kinds.update({22, 23})
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("Instrumented process emitted no collector traces")
@@ -94,6 +99,8 @@ def inspect_collector_traces(
         stacks = {}
         stack_pcs = {}
         image_pcs = set()
+        plan_owners = {}
+        plans = {}
         with path.open("rb") as stream:
             stream.seek(40)
             while block := stream.read(24 * 4096):
@@ -106,10 +113,14 @@ def inspect_collector_traces(
                         not target
                         or kind not in allowed_kinds
                         or reserved
-                        or (kind in (14, 15, 16, 17, 18, 19, 20) and not source)
+                        or (kind in (14, 15, 16, 17, 18, 19, 20, 22, 23) and not source)
                     ):
                         raise ValueError("Malformed collector trace record")
                     event_kinds.add(kind)
+                    if jit_plan_markers and kind in (22, 23):
+                        (plan_owners if kind == 22 else plans).setdefault(
+                            target, set()
+                        ).add(source)
                     if fast_edges and kind == 21 and source:
                         has_fast_parent = True
                     if root_callers and kind in (2, 3) and not source:
@@ -124,6 +135,8 @@ def inspect_collector_traces(
                         stack_pcs.setdefault(source, set()).add(target)
                     elif parent_stacks and kind == 20:
                         image_pcs.add(source)
+        if jit_plan_markers and set(plan_owners) != set(plans):
+            raise ValueError("Incomplete conditional JIT plan markers")
         if root_callers and callers != null_parents:
             raise ValueError("Null-parent appends and caller records disagree")
         if parent_stacks and (
@@ -132,14 +145,22 @@ def inspect_collector_traces(
             or any(not pcs.intersection(image_pcs) for pcs in stack_pcs.values())
         ):
             raise ValueError("Missing or unbound parent stack evidence")
-        results.append(
-            {
-                "file": path.name,
-                "epoch": epoch,
-                "records": written,
-                "sha256": digest(path),
-            }
-        )
+        entry = {
+            "file": path.name,
+            "epoch": epoch,
+            "records": written,
+            "sha256": digest(path),
+        }
+        if jit_plan_markers:
+            entry["conditionalJitPlans"] = [
+                {
+                    "codeBlock": hex(block),
+                    "owners": sorted(map(hex, plan_owners[block])),
+                    "plans": sorted(map(hex, plans[block])),
+                }
+                for block in sorted(plans)
+            ]
+        results.append(entry)
     if (
         not expected_kinds.issubset(event_kinds)
         or (scan_origins and not event_kinds.intersection({6, 7, 8}))

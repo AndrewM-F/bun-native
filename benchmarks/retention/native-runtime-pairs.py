@@ -244,7 +244,13 @@ def adapter_settings(args):
 
 
 def inspect_native_trace(
-    directory, root_callers=False, parent_stacks=False, fast_edges=False, canary=False
+    directory,
+    root_callers=False,
+    parent_stacks=False,
+    fast_edges=False,
+    canary=False,
+    jit_plan_markers=False,
+    require_jit_marker=False,
 ):
     """Validate bounded trace records and bind each explicit collection to its epoch."""
     spec = importlib.util.spec_from_file_location(
@@ -266,7 +272,12 @@ def inspect_native_trace(
         root_callers=root_callers,
         parent_stacks=parent_stacks,
         fast_edges=fast_edges,
+        jit_plan_markers=jit_plan_markers,
     )
+    if require_jit_marker and not any(
+        entry.get("conditionalJitPlans") for entry in traces
+    ):
+        raise ValueError("Positive JIT plan marker was not observed")
     labels = [
         "mounted view after 20 warmup updates",
         "view disposed; timing arrays retained",
@@ -648,6 +659,8 @@ def main():
                     parent_stacks=parent_stacks,
                     fast_edges=fast_edges,
                     canary=canary_trace,
+                    jit_plan_markers=os.environ.get("BN_COLLECTOR_JIT_PLAN_MARKERS")
+                    == "1",
                 )
             record.update(
                 exit=result.returncode,
