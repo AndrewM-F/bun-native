@@ -42,6 +42,13 @@ afterEach(cleanup)
 
 const posix = process.platform !== 'win32'
 
+async function waitForLeaseRemoval(root: string, name: string) {
+  const directory = join(root, 'leases', name)
+  const deadline = Date.now() + 8_000
+  while ((await readdir(directory)).length && Date.now() < deadline) await Bun.sleep(20)
+  expect(await readdir(directory)).toEqual([])
+}
+
 async function installTwo(root: string) {
   for (const [label, sequence] of [
     ['one', 1],
@@ -148,6 +155,13 @@ test('each launcher refuses a pointer that is not exactly versions/<name>', asyn
     await writeFile(join(release, 'application'), '#!/bin/sh\necho reached\n', { mode: 0o755 })
   else await copyFile(process.execPath, join(release, 'application.exe'))
   await writeFile(join(root, 'current'), 'versions/1.0.0-dev.1\n')
+  await writeFile(join(root, 'uninstalling'), '')
+  expect(
+    Bun.spawnSync([launcher, ...(posix ? [] : ['--version'])], { stdout: 'pipe', stderr: 'pipe' })
+      .exitCode
+  ).toBe(1)
+  expect(await readdir(join(root, 'leases', '1.0.0-dev.1'))).toEqual([])
+  await rm(join(root, 'uninstalling'))
   const reached = Bun.spawnSync([launcher, ...(posix ? [] : ['--version'])], {
     stdout: 'pipe',
     stderr: 'pipe',
@@ -314,3 +328,142 @@ test('bundles carry the manifest, signature and verified payload, and reject mis
   await writeFile(join(unsigned.payload, 'manifest.json'), '{}')
   await rejects(createBundle(unsigned.payload, unsignedPath, await temporary()), 'integrity')
 })
+
+for (const signal of ['TERM', 'INT', 'HUP'] as const)
+  test.skipIf(!posix)(
+    `POSIX launcher forwards ${signal} and releases the live lease`,
+    async () => {
+      const root = join(await temporary(), 'install')
+      const release = join(root, 'versions', 'signal-test')
+      const launcher = join(root, 'bin', 'launch')
+      const ready = join(root, 'ready')
+      const stopped = join(root, 'stopped')
+      const stop = join(root, 'stop')
+      await mkdir(release, { recursive: true })
+      await mkdir(join(root, 'bin'), { recursive: true })
+      await writeFile(join(root, 'current'), 'versions/signal-test\n')
+      await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+      await writeFile(
+        join(release, 'application'),
+        `#!/bin/sh\ntrap 'printf stopped > "${stopped}"; exit 0' ${signal}\nprintf "%s" "$$" > "${ready}"\nwhile [ ! -e "${stop}" ]; do sleep 0.05; done\n`,
+        { mode: 0o755 }
+      )
+      const child = Bun.spawn([launcher], { stdout: 'ignore', stderr: 'pipe' })
+      try {
+        const deadline = Date.now() + 10_000
+        while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+          await Bun.sleep(10)
+        expect(existsSync(ready)).toBe(true)
+        expect(Number((await readFile(ready, 'utf8')).trim())).toBe(child.pid)
+        child.kill(`SIG${signal}`)
+        const finished = await Promise.race([
+          child.exited.then(() => true),
+          Bun.sleep(10_000).then(() => false),
+        ])
+        expect(finished).toBe(true)
+        expect(existsSync(stopped)).toBe(true)
+        await waitForLeaseRemoval(root, 'signal-test')
+      } finally {
+        await writeFile(stop, '')
+        if (child.exitCode === null) {
+          child.kill('SIGKILL')
+          await child.exited
+        }
+      }
+    },
+    30_000
+  )
+
+test.skipIf(!posix)(
+  'POSIX launcher preserves a nonzero application exit and releases its lease',
+  async () => {
+    const root = join(await temporary(), 'install')
+    const release = join(root, 'versions', 'exit-test')
+    const launcher = join(root, 'bin', 'launch')
+    await mkdir(release, { recursive: true })
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await writeFile(join(root, 'current'), 'versions/exit-test\n')
+    await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+    await writeFile(join(release, 'application'), '#!/bin/sh\nexit 7\n', { mode: 0o755 })
+    const child = Bun.spawnSync([launcher], { stdout: 'pipe', stderr: 'pipe' })
+    expect(child.exitCode).toBe(7)
+    await waitForLeaseRemoval(root, 'exit-test')
+  }
+)
+
+test.skipIf(!posix)(
+  'POSIX launcher delivers one group interrupt to the application',
+  async () => {
+    const root = join(await temporary(), 'install')
+    const release = join(root, 'versions', 'group-test')
+    const launcher = join(root, 'bin', 'launch')
+    const ready = join(root, 'ready')
+    const signals = join(root, 'signals')
+    const stop = join(root, 'stop')
+    await mkdir(release, { recursive: true })
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await writeFile(join(root, 'current'), 'versions/group-test\n')
+    await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+    await writeFile(
+      join(release, 'application'),
+      `#!/bin/sh\ntrap 'echo int >> "${signals}"' INT\necho ready > "${ready}"\nwhile [ ! -e "${stop}" ]; do sleep 0.05; done\n`,
+      { mode: 0o755 }
+    )
+    const child = Bun.spawn([launcher], { stdout: 'ignore', stderr: 'ignore', detached: true })
+    try {
+      const deadline = Date.now() + 10_000
+      while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+        await Bun.sleep(10)
+      expect(existsSync(ready)).toBe(true)
+      process.kill(-child.pid, 'SIGINT')
+      await Bun.sleep(500)
+      expect((await readFile(signals, 'utf8')).trim().split('\n')).toEqual(['int'])
+    } finally {
+      await writeFile(stop, '')
+      const finished = await Promise.race([
+        child.exited.then(() => true),
+        Bun.sleep(5_000).then(() => false),
+      ])
+      if (!finished) {
+        process.kill(-child.pid, 'SIGKILL')
+        await child.exited
+      }
+    }
+  },
+  30_000
+)
+
+test.skipIf(!posix)(
+  'POSIX lease watcher stops and retains the lease if process inspection fails',
+  async () => {
+    const root = join(await temporary(), 'install')
+    const release = join(root, 'versions', 'watcher-test')
+    const launcher = join(root, 'bin', 'launch')
+    const tools = join(root, 'tools')
+    const probe = join(root, 'probe')
+    await mkdir(release, { recursive: true })
+    await mkdir(join(root, 'bin'), { recursive: true })
+    await mkdir(tools)
+    await writeFile(join(root, 'current'), 'versions/watcher-test\n')
+    await writeFile(launcher, launcherScript('linux', root), { mode: 0o755 })
+    await writeFile(join(release, 'application'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    await writeFile(
+      join(tools, 'ps'),
+      `#!/bin/sh\necho attempted >> "${probe}"\necho unavailable >&2\nexit 2\n`,
+      { mode: 0o755 }
+    )
+    const app = Bun.spawnSync([launcher], {
+      env: { ...process.env, PATH: `${tools}:${process.env.PATH}` },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    expect(app.exitCode).toBe(0)
+    const deadline = Date.now() + 8_000
+    while (!existsSync(probe) && Date.now() < deadline) await Bun.sleep(20)
+    expect(existsSync(probe)).toBe(true)
+    await Bun.sleep(1_200)
+    expect((await readFile(probe, 'utf8')).trim().split('\n')).toEqual(['attempted'])
+    expect((await readdir(join(root, 'leases', 'watcher-test'))).length).toBe(1)
+  },
+  20_000
+)

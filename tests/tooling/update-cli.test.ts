@@ -4,6 +4,7 @@ import { copyFile, mkdir, readFile, readdir, realpath, rm, writeFile } from 'nod
 import { join } from 'node:path'
 import toolchain from '../../toolchain.json'
 import { fileDigest } from '../../scripts/native/artifact.ts'
+import { compileApplication } from '../../scripts/native/compile.ts'
 import { cleanup, repository, temporary } from './update-fixture.ts'
 
 afterEach(cleanup)
@@ -29,12 +30,17 @@ function ok(...args: string[]) {
  * A build output whose application is a real executable: a copy of the running Bun, so
  * the same test runs on every platform. `label.txt` tells releases apart.
  */
-async function executableBuild(label: string): Promise<string> {
+async function executableBuild(
+  label: string,
+  resource = false,
+  source = process.execPath
+): Promise<string> {
   const directory = await temporary()
   const application = join(directory, `application${suffix}`)
-  await copyFile(process.execPath, application)
+  await copyFile(source, application)
   await writeFile(join(directory, `bun-native-host${suffix}`), `host ${label}\n`)
   await writeFile(join(directory, 'label.txt'), label)
+  if (resource) await writeFile(join(directory, '000-resource.txt'), 'live resource')
   const manifest = {
     schemaVersion: 1,
     target: { os: process.platform, architecture: process.arch },
@@ -545,4 +551,197 @@ test('a report survives a busy installation lock while running and after exit', 
   expect(await afterExit.exited).toBe(0)
   expect(await new Response(afterExit.stderr).text()).toBe('')
   expect(await pending(exited)).toEqual({ pending: false, reported: false })
+}, 120_000)
+
+test.each(['verified', 'script', 'aot'] as const)(
+  'updates remain usable while an older release executable is running (%s)',
+  async (mode) => {
+    const work = await temporary()
+    const root = join(work, 'install')
+    const ready = join(work, 'running')
+    const stop = join(work, 'stop')
+    const waitScript = join(work, 'wait.js')
+    await writeFile(
+      waitScript,
+      `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
+      const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`
+    )
+    const compiled = join(work, `compiled${suffix}`)
+    if (mode === 'aot') compileApplication(waitScript, compiled, repository)
+    const installVersion = async (sequence: number) => {
+      const payload = await executableBuild(
+        `live-${sequence}`,
+        sequence === 1,
+        mode === 'aot' && sequence === 1 ? compiled : process.execPath
+      )
+      const manifest = join(work, `live-${sequence}.json`)
+      ok(
+        'manifest',
+        payload,
+        '--product',
+        'dev.bun-native.live',
+        '--version',
+        `1.0.${sequence}`,
+        '--sequence',
+        String(sequence),
+        '--unsigned-experimental',
+        '--out',
+        manifest
+      )
+      return cli(
+        'install',
+        manifest,
+        '--root',
+        root,
+        '--payload',
+        payload,
+        '--unsigned-experimental'
+      )
+    }
+    expect(await installVersion(1)).toMatchObject({ code: 0, err: '' })
+    const prefix =
+      mode !== 'script'
+        ? [
+            process.execPath,
+            join(repository, 'scripts/release-update.ts'),
+            'launch',
+            '--root',
+            root,
+            '--',
+          ]
+        : [
+            JSON.parse(
+              ok(
+                'integrate',
+                '--root',
+                root,
+                '--name',
+                'Live App',
+                '--applications',
+                join(work, 'menu')
+              )
+            ).created[0] as string,
+          ]
+    const child = Bun.spawn([...prefix, waitScript], { stdout: 'pipe', stderr: 'pipe' })
+    try {
+      const deadline = Date.now() + 30_000
+      while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+        await Bun.sleep(10)
+      if (!existsSync(ready)) {
+        if (child.exitCode === null) child.kill()
+        await child.exited
+        throw new Error(
+          `Launcher exited ${child.exitCode}: ${await new Response(child.stderr).text()}`
+        )
+      }
+      expect(await installVersion(2)).toMatchObject({ code: 0, err: '' })
+      const firstDirectory = (await readdir(join(root, 'versions'))).find((name) =>
+        name.startsWith('1.0.1-')
+      )!
+      const beforeFiles = (await readdir(join(root, 'versions', firstDirectory))).sort()
+      const third = await installVersion(3)
+      const afterFiles = existsSync(join(root, 'versions', firstDirectory))
+        ? (await readdir(join(root, 'versions', firstDirectory))).sort()
+        : []
+      const observed = JSON.parse(await readFile(join(root, 'state.json'), 'utf8')) as {
+        current: { version: string }
+        previous: { version: string }
+      }
+      const versions = await readdir(join(root, 'versions'))
+      const launchAfterUpdate = cli('launch', '--root', root, '--', ...report, '0')
+      expect(third).toMatchObject({ code: 0, err: '' })
+      expect(afterFiles).toEqual(beforeFiles)
+      expect(observed.current.version).toBe('1.0.3')
+      expect(observed.previous.version).toBe('1.0.2')
+      expect(versions).toContain(firstDirectory)
+      expect(cli('uninstall', '--root', root).err).toContain(
+        'running or has an unresolved launch lease'
+      )
+      expect(launchAfterUpdate).toMatchObject({ code: 0, err: '' })
+      expect(JSON.parse(launchAfterUpdate.out).label).toBe('live-3')
+      expect(child.exitCode).toBeNull()
+    } finally {
+      await writeFile(stop, '')
+      const ended = await Promise.race([
+        child.exited.then(() => true),
+        Bun.sleep(5_000).then(() => false),
+      ])
+      if (!ended) {
+        child.kill()
+        await child.exited
+      }
+    }
+    if (mode === 'script' && !windows) {
+      const groups = await readdir(join(root, 'leases'))
+      const deadline = Date.now() + 8_000
+      while (Date.now() < deadline) {
+        const active = await Promise.all(groups.map((name) => readdir(join(root, 'leases', name))))
+        if (active.every((entries) => entries.length === 0)) break
+        await Bun.sleep(20)
+      }
+    }
+    const recovered = JSON.parse(ok('recover', '--root', root)) as { removed: string[] }
+    expect(recovered.removed.some((path) => path.startsWith('versions/1.0.1-'))).toBe(true)
+  },
+  120_000
+)
+
+test('a killed launcher leaves its lease and blocks uninstall', async () => {
+  const work = await temporary()
+  const root = join(work, 'install')
+  const ready = join(work, 'ready')
+  const stop = join(work, 'stop')
+  const script = join(work, 'wait.js')
+  const payload = await executableBuild('lease')
+  const manifest = join(work, 'lease.json')
+  ok(
+    'manifest',
+    payload,
+    '--product',
+    'dev.bun-native.lease',
+    '--version',
+    '1.0.0',
+    '--sequence',
+    '1',
+    '--unsigned-experimental',
+    '--out',
+    manifest
+  )
+  ok('install', manifest, '--root', root, '--payload', payload, '--unsigned-experimental')
+  await writeFile(
+    script,
+    `require('node:fs').writeFileSync(${JSON.stringify(ready)}, 'ready');
+    const timer = setInterval(() => { if (require('node:fs').existsSync(${JSON.stringify(stop)})) clearInterval(timer) }, 20)`
+  )
+  const launcher = Bun.spawn(
+    [
+      process.execPath,
+      join(repository, 'scripts/release-update.ts'),
+      'launch',
+      '--root',
+      root,
+      '--',
+      script,
+    ],
+    { stdout: 'ignore', stderr: 'ignore' }
+  )
+  try {
+    const deadline = Date.now() + 30_000
+    while (!existsSync(ready) && launcher.exitCode === null && Date.now() < deadline)
+      await Bun.sleep(10)
+    expect(existsSync(ready)).toBe(true)
+    launcher.kill('SIGKILL')
+    await launcher.exited
+    const groups = await readdir(join(root, 'leases'))
+    expect(groups.length).toBe(1)
+    expect((await readdir(join(root, 'leases', groups[0]!))).length).toBe(1)
+    expect(cli('uninstall', '--root', root).err).toContain('unresolved launch lease')
+    expect(existsSync(join(root, 'state.json'))).toBe(true)
+  } finally {
+    await writeFile(stop, '')
+    if (launcher.exitCode === null) {
+      launcher.kill('SIGKILL')
+      await launcher.exited
+    }
+  }
 }, 120_000)
