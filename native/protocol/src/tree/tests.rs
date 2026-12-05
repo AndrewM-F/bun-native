@@ -580,10 +580,10 @@ fn aggregate_text_budget_bounds_batches_and_native_edits() {
 fn preflight_shares_child_lists_until_a_batch_reorders_them() {
     let tree = populated();
     let shared = |left: &Tree, right: &Tree, node: u64| {
-        Arc::ptr_eq(
-            &left.node(id(node)).unwrap().children,
-            &right.node(id(node)).unwrap().children,
-        )
+        left.node(id(node))
+            .unwrap()
+            .children
+            .same_allocation(&right.node(id(node)).unwrap().children)
     };
     let edited = tree
         .prepare(1, vec![set(3, text("b"), None)], 4)
@@ -621,6 +621,29 @@ fn empty_child_lists_remain_isolated_when_one_leaf_becomes_a_parent() {
     assert!(next.node(id(3)).unwrap().children().is_empty());
     let other = Tree::new(id(1));
     assert!(other.node(id(1)).unwrap().children().is_empty());
+}
+
+#[test]
+fn emptied_and_never_populated_child_lists_compare_by_contents() {
+    let initial = Tree::new(id(1))
+        .prepare(0, vec![create(2, box_element()), insert(1, 2, 0)], 1)
+        .unwrap()
+        .tree;
+    let emptied = initial
+        .prepare(
+            1,
+            vec![create(3, text("temporary")), insert(2, 3, 0), delete(3)],
+            2,
+        )
+        .unwrap()
+        .tree;
+    let never_populated = initial
+        .prepare(1, vec![set(2, box_element(), None)], 2)
+        .unwrap()
+        .tree;
+    assert_eq!(emptied, never_populated);
+    assert!(initial.node(id(2)).unwrap().children().is_empty());
+    assert!(emptied.node(id(2)).unwrap().children().is_empty());
 }
 
 #[test]
