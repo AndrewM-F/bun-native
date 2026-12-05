@@ -18,7 +18,7 @@ import { prebuiltHost } from '../../scripts/native/host.ts'
 import { createProject, readProject } from '../../scripts/native/project.ts'
 import { protocolPeer } from './headless-peer.ts'
 import { hostHeader } from './host-fixture.ts'
-import { removeFixture } from './fixture-cleanup.ts'
+import { removeFixture, withFixtureCleanup } from './fixture-cleanup.ts'
 
 const repository = resolve(import.meta.dir, '../..')
 const cli = join(repository, 'scripts/native.ts')
@@ -27,11 +27,10 @@ async function fixture(exercise: (directory: string) => Promise<void> | void): P
   const cache = join(repository, '.bun-native')
   mkdirSync(cache, { recursive: true })
   const directory = mkdtempSync(join(cache, 'cli-test-'))
-  try {
-    await exercise(directory)
-  } finally {
-    await removeFixture(directory)
-  }
+  await withFixtureCleanup(
+    () => exercise(directory),
+    () => removeFixture(directory)
+  )
 }
 
 function run(args: string[], cwd = repository, timeout = 15_000) {
