@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.20](https://github.com/AndrewM-F/bun-native/compare/v0.37.19...v0.37.20) (2026-12-05)
+
+
+### Performance
+
+* **protocol:** reuse validated node lookups ([#883](https://github.com/AndrewM-F/bun-native/issues/883)) ([835dc86](https://github.com/AndrewM-F/bun-native/commit/835dc86a050e3eaad393a8c31f25e207dc2e516a))
+
 ## [0.37.19](https://github.com/AndrewM-F/bun-native/compare/v0.37.18...v0.37.19) (2026-12-05)
 
 
