@@ -1,246 +1,47 @@
-name: Native host reproducibility
-
-# Builds the release `bun-native-host` twice per operating system, each time on an
-# independent hosted runner with no restored build outputs, and compares the
-# SHA-256 of the two results (#223, docs/reproducible-builds.md). Linux, macOS and
-# Windows all gate this workflow; Windows since `/Brepro` (native/gpui-host/build.rs)
-# made its PE output stable. It is not a required check for merges and
-# is deliberately not scheduled: six cold Rust builds are expensive.
+name: macOS startup phase investigation
 on:
   workflow_dispatch:
-    inputs:
-      compare-windows-images:
-        description: Compare Windows 2022 and 2025 hosted images (diagnostic)
-        type: boolean
-        default: false
-      windows-rust-lld:
-        description: Use Rust's LLD for Windows host builds (diagnostic)
-        type: boolean
-        default: false
-      windows-lld-libraries:
-        description: Record system libraries read by Rust LLD (requires windows-rust-lld)
-        type: boolean
-        default: false
-  pull_request:
-    branches: [main]
-    # `ready_for_review` only: pushes to a ready PR do not start six cold builds.
-    types: [ready_for_review]
-    paths:
-      - .github/workflows/host-reproducibility.yml
-      - scripts/quality/host-reproducibility.ts
-      - scripts/quality/windows-host-linker.py
-      - scripts/quality/windows-lld-library-inputs.py
-
 permissions:
   contents: read
-
-concurrency:
-  group: host-reproducibility-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
-  build:
-    name: Build host (${{ matrix.name }}, attempt ${{ matrix.attempt }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    runs-on: ${{ matrix.name == 'windows' && matrix.attempt == 'b' && github.event_name == 'workflow_dispatch' && inputs.compare-windows-images && 'windows-2025' || matrix.os }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        name: [linux, macos, windows]
-        attempt: [a, b]
-        include:
-          - name: linux
-            os: ubuntu-24.04
-            binary: bun-native-host
-          - name: macos
-            os: macos-15
-            binary: bun-native-host
-          - name: windows
-            os: windows-2022
-            binary: bun-native-host.exe
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      CARGO_INCREMENTAL: 0
+  startup:
+    if: vars.CI_BILLING_PAUSED == 'false'
+    runs-on: macos-15
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - name: Install the pinned Bun and Rust toolchains and downloads
-        id: toolchain
-        uses: ./.github/actions/native-toolchain
-        # Only downloaded sources are cached. No build output is restored, so the
-        # two attempts share nothing that was compiled.
-        with:
-          remap-cargo-home: 'true'
-      # apt retries each fetch with backoff and gives up on a dead mirror after
-      # 30 s; the step limit sits above the slowest recorded throttled download
-      # (20m42s) so a mirror outage cannot consume the whole job (job 130605231985).
-      - name: Install Linux build prerequisites
-        timeout-minutes: 25
-        if: runner.os == 'Linux'
-        shell: bash
+      - uses: ./.github/actions/native-toolchain
+      - name: Verify exact source and build release host
         run: |
-          printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
-            | sudo tee /etc/apt/apt.conf.d/80-bounded-fetch > /dev/null
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            pkg-config libfontconfig-dev libglib2.0-dev libssl-dev libwayland-dev \
-            libx11-xcb-dev libxkbcommon-x11-dev libvulkan1 libzstd-dev
-      - name: Verify Xcode and precompiled Metal tools
-        if: runner.os == 'macOS'
-        run: |
-          xcodebuild -version
-          if ($LASTEXITCODE -ne 0) { throw 'A complete Xcode toolchain is required' }
-          xcrun --sdk macosx metal --version
-          if ($LASTEXITCODE -ne 0) {
-            xcodebuild -downloadComponent MetalToolchain
-            if ($LASTEXITCODE -ne 0) { throw 'The hosted Xcode Metal component could not be installed' }
-          }
-          xcrun --sdk macosx --find metallib
-          if ($LASTEXITCODE -ne 0) { throw 'GPUI requires the Xcode metallib linker' }
-      - name: Locate the installed Windows SDK shader compiler
-        if: runner.os == 'Windows'
-        run: |
-          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-          $fxc = Get-ChildItem -Directory $sdk |
-            Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
-            Sort-Object { [version]$_.Name } -Descending |
-            ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } |
-            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
-            Select-Object -First 1
-          if (!$fxc) { throw 'GPUI release shaders require the Windows SDK fxc.exe' }
-          "GPUI_FXC_PATH=$fxc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Build the release native host from a clean target directory
-        run: |
-          if ($IsWindows) {
-            $expectedLinker = 'link.exe'
-            $recordLibraries = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-lld-libraries }}' -eq 'true'
-            if ($recordLibraries -and '${{ inputs.windows-rust-lld }}' -ne 'true') { throw 'Library tracing requires windows-rust-lld' }
-            if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-rust-lld }}' -eq 'true') {
-              $lld = Join-Path (rustc --print sysroot) 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
-              if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $lld -PathType Leaf)) { throw 'Rust LLD is unavailable' }
-              $separator = [string][char]31
-              $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$lld${separator}-C${separator}linker-flavor=lld-link"
-              $expectedLinker = 'rust-lld.exe'
-            }
-            # Rust logs the command it actually executes. Keep the raw trace
-            # private because it also includes environment and command paths.
-            $trace = Join-Path $env:RUNNER_TEMP 'private-rustc-linker.log'
-            $env:RUSTC_LOG = 'rustc_codegen_ssa::back::link=info'
-            if ($recordLibraries) {
-              cargo rustc --locked --release -p bun-native-host -- -C link-arg=/verbose 2> $trace
-            } else {
-              cargo build --locked --release -p bun-native-host 2> $trace
-            }
-            $buildExit = $LASTEXITCODE
-            Remove-Item Env:RUSTC_LOG
-            if ($buildExit -ne 0) {
-              Get-Content $trace | Where-Object { $_ -notmatch 'rustc_codegen_ssa::back::link' } | Select-Object -Last 100
-              throw "Native host build failed: $buildExit"
-            }
-            $linker = python scripts/quality/windows-host-linker.py $trace $expectedLinker
-            if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $linker -PathType Leaf)) { throw 'Actual host linker could not be verified' }
-            "BN_HOST_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            if ($recordLibraries) {
-              $libraries = Join-Path $env:RUNNER_TEMP 'host-libraries.json'
-              python scripts/quality/windows-lld-library-inputs.py $trace $libraries "$env:ProgramFiles" "${env:ProgramFiles(x86)}"
-              if ($LASTEXITCODE -ne 0) { throw 'System library input recording failed' }
-              "BN_HOST_LIBRARIES=$libraries" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-            }
-            Remove-Item $trace
-          } else {
-            cargo build --locked --release -p bun-native-host
-          }
-          if ($LASTEXITCODE -ne 0) { throw "Native host build failed: $LASTEXITCODE" }
-      - name: Record the host hash and the toolchain that built it
-        run: |
-          $out = Join-Path $env:RUNNER_TEMP 'host-record'
-          New-Item -ItemType Directory $out | Out-Null
-          $host_path = (Resolve-Path (Join-Path 'target/release' '${{ matrix.binary }}')).Path
-          $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
-          if ($LASTEXITCODE -ne 0) { throw 'Source commit time is unavailable' }
-          $archive = Join-Path $out 'unsigned-native-host.tar.gz'
-          bun scripts/native/host-archive.ts --output $archive $host_path
-          if ($LASTEXITCODE -ne 0) { throw 'Native host archive failed' }
-          $tools = @(
-            '--tool', "image=$env:ImageOS $env:ImageVersion",
-            '--tool', "rustc=$((rustc --version --verbose) -join '; ')",
-            '--tool', "cargo=$(cargo --version)",
-            '--tool', "bun=$(bun --revision)"
-          )
-          if ($IsMacOS) {
-            $tools += '--tool', "xcode=$((xcodebuild -version) -join '; ')"
-            $tools += '--tool', "sdk=$(xcrun --sdk macosx --show-sdk-version)"
-          }
-          if ($IsLinux) {
-            $tools += '--tool', "cc=$((cc --version | Select-Object -First 1))"
-            $tools += '--tool', "ld=$((ld --version | Select-Object -First 1))"
-          }
-          if ($IsWindows) {
-            if ($env:BN_HOST_LIBRARIES) {
-              Copy-Item $env:BN_HOST_LIBRARIES (Join-Path $out 'windows-${{ matrix.attempt }}-library-inputs.json')
-            }
-            $tools += '--tool', "host-linker=$env:BN_HOST_LINKER"
-            $tools += '--tool', "host-linker-sha256=$((Get-FileHash -Algorithm SHA256 $env:BN_HOST_LINKER).Hash.ToLowerInvariant())"
-            $tools += '--tool', "fxc=$env:GPUI_FXC_PATH"
-            $tools += '--tool', "fxc-sha256=$((Get-FileHash -Algorithm SHA256 $env:GPUI_FXC_PATH).Hash.ToLowerInvariant())"
-            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-            if (!(Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio discovery tool is unavailable' }
-            $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or !$visualStudio) { throw 'Visual Studio C++ toolchain is unavailable' }
-            $tools += '--tool', "visual-studio=$($visualStudio.installationVersion) $($visualStudio.installationPath)"
-          }
-          bun scripts/quality/host-reproducibility.ts record `
-            --host $host_path --archive $archive `
-            --out (Join-Path $out '${{ matrix.name }}-${{ matrix.attempt }}.host-record.json') `
-            --os '${{ matrix.name }}' --arch '${{ runner.arch }}' --attempt '${{ matrix.attempt }}' `
-            --commit (git rev-parse HEAD) @tools
-          if ($LASTEXITCODE -ne 0) { throw 'Host record failed' }
-          Remove-Item $archive
-          # The compare job names the differing bytes when two builds differ.
-          Copy-Item $host_path (Join-Path $out '${{ matrix.name }}-${{ matrix.attempt }}.host')
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: host-record-${{ matrix.name }}-${{ matrix.attempt }}
-          path: ${{ runner.temp }}/host-record/
-          if-no-files-found: error
-          retention-days: 30
-
-  compare:
-    name: Compare independent host builds
-    needs: build
-    # A failed build job leaves its attempt missing, which the comparison reports
-    # as incomplete rather than skipping.
-    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install checksum-pinned Bun compiler
-        run: node scripts/install-bun.mjs --destination "$RUNNER_TEMP/bun-native-bun"
-      - name: Download the build records
-        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'host-record-*' --dir "$RUNNER_TEMP/records"
-      - name: Compare
-        run: |
-          set -o pipefail
-          bun scripts/quality/host-reproducibility.ts compare "$RUNNER_TEMP/records" \
-            --require linux,macos,windows --output "$RUNNER_TEMP/host-reproducibility.json" \
-            | tee "$RUNNER_TEMP/summary.md"
-          { echo '## Native host reproducibility'; echo; cat "$RUNNER_TEMP/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          set -euo pipefail
+          base=120dd58dc4680c8c0a0689e6d698003c5bb50a18
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git diff --name-only "$base" "$GITHUB_SHA" > "$RUNNER_TEMP/startup-changes.txt"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          changed = set((Path(os.environ['RUNNER_TEMP']) / 'startup-changes.txt').read_text().splitlines())
+          allowed = {'.github/workflows/host-reproducibility.yml', 'benchmarks/diagnostics/startup-phase-pairs.py'}
+          if changed != allowed:
+              raise SystemExit(f'Unexpected source differences: {changed ^ allowed}')
+          PY
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          shasum -a 256 target/release/bun-native-host | tee "$RUNNER_TEMP/startup-host.sha256"
+          { sw_vers; uname -a; rustc -Vv; cargo -V; git rev-parse HEAD; } > "$RUNNER_TEMP/startup-environment.txt"
+      - name: Measure alternating traced and untraced hosts
+        run: python3 benchmarks/diagnostics/startup-phase-pairs.py "$GITHUB_WORKSPACE/target/release/bun-native-host" "$RUNNER_TEMP/startup-pairs.json"
+      - name: Retain observations and identities
         if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: host-reproducibility-result
-          path: ${{ runner.temp }}/host-reproducibility.json
-          if-no-files-found: ignore
+          name: startup-phase-pairs-macos
+          path: |
+            ${{ runner.temp }}/startup-pairs.json
+            ${{ runner.temp }}/startup-host.sha256
+            ${{ runner.temp }}/startup-environment.txt
+            ${{ runner.temp }}/startup-changes.txt
+          if-no-files-found: warn
           retention-days: 30
