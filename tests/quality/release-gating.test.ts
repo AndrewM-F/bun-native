@@ -141,6 +141,16 @@ test('a manual npm publisher probe never releases or publishes', () => {
   expect(script).not.toContain('npm publish')
 })
 
+test('npm publication verifies public archives after publishing', () => {
+  const steps = workflow('release.yml').jobs.npm?.steps ?? []
+  const publish = steps.findIndex((step) => step.run?.includes('npm publish --access public'))
+  const verify = steps.findIndex((step) =>
+    step.run?.includes('bun scripts/quality/verify-published-packages.ts')
+  )
+  expect(publish).toBeGreaterThanOrEqual(0)
+  expect(verify).toBeGreaterThan(publish)
+})
+
 const level = { none: 0, read: 1, write: 2 } as Record<string, number>
 function ungranted(granted: Record<string, string>, requested: Record<string, string>[]) {
   const missing: string[] = []
