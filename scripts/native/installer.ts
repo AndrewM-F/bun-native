@@ -76,7 +76,7 @@ export function launcherScript(platform: Platform, root: string): string {
       'set "latest=%latest:/=\\%"',
       'if not "%latest%"=="%release%" (rmdir "%lease%" & exit /b 1)',
       'if exist "%BUN_NATIVE_ROOT%\\uninstalling" (rmdir "%lease%" & exit /b 1)',
-      'if not exist "%lease%\\NUL" exit /b 1',
+      'if not exist "%lease%\\." exit /b 1',
       'set "BUN_NATIVE_DATA_DIR=%BUN_NATIVE_ROOT%\\data"',
       '"%BUN_NATIVE_ROOT%\\%release%\\application.exe" %*',
       'set "result=%ERRORLEVEL%"',

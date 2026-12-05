@@ -616,7 +616,10 @@ test.each(['verified', 'script'] as const)(
       const deadline = Date.now() + 30_000
       while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
         await Bun.sleep(10)
-      expect(existsSync(ready)).toBe(true)
+      if (!existsSync(ready))
+        throw new Error(
+          `Launcher exited ${child.exitCode}: ${await new Response(child.stderr).text()}`
+        )
       expect(await installVersion(2)).toMatchObject({ code: 0, err: '' })
       const firstDirectory = (await readdir(join(root, 'versions'))).find((name) =>
         name.startsWith('1.0.1-')
