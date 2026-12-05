@@ -32,6 +32,10 @@ on:
         description: Qualify the optional capture stream in smoke mode only
         type: boolean
         default: false
+      cycle-clear-control:
+        description: Compare a disposable cycle-local clearing candidate
+        type: boolean
+        default: false
       concurrent-jit:
         description: Diagnostic for #629. 'off' sets BUN_JSC_useConcurrentJIT=0 for every launch; assertions are unchanged
         type: choice
@@ -65,7 +69,7 @@ concurrency:
 jobs:
   linux:
     name: Linux core/Solid/React development and AOT comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off') && (github.event_name != 'workflow_dispatch' || !inputs['cycle-clear-control'])
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -240,7 +244,7 @@ jobs:
   # The hosted VM's paravirtual Metal device is not a physical GPU.
   macos:
     name: macOS core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off') && (github.event_name != 'workflow_dispatch' || !inputs['cycle-clear-control'])
     runs-on: macos-15
     timeout-minutes: 60
     defaults:
@@ -323,7 +327,7 @@ jobs:
   # benchmarks/comparison/windows-processes.ts. The VM has no physical GPU.
   windows:
     name: Windows core/Solid/React and direct Rust GPUI comparison
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off')
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs['visible-pairs'] == 'off') && (github.event_name != 'workflow_dispatch' || !inputs['cycle-clear-control'])
     runs-on: windows-2022
     timeout-minutes: 75
     defaults:
@@ -436,7 +440,7 @@ jobs:
 
   electrobun-smoke:
     name: Electrobun visible-input fixture smoke
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['visible-pairs'] != 'off' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['visible-pairs'] != 'off' && !inputs['cycle-clear-control'] && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     # Stream feasibility uses macOS 26; paired captures retain the macOS 15 cohort.
     runs-on: ${{ inputs['visible-stream'] && 'macos-26' || 'macos-15' }}
     timeout-minutes: 75
@@ -567,5 +571,83 @@ jobs:
             !${{ runner.temp }}/eb-smoke/stream-helper
             !${{ runner.temp }}/eb-smoke/native-build/application
             !${{ runner.temp }}/eb-smoke/native-build/module/
+          if-no-files-found: warn
+          retention-days: 30
+
+  windows-cycle-clear-control:
+    name: Compare cycle-local clearing on Windows
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs['cycle-clear-control']
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+      - name: Prepare native host and matching applications
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'cycle-clear-control'
+          New-Item -ItemType Directory $root | Out-Null
+          "CYCLE_CONTROL_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $fxc = Get-ChildItem -Directory $sdk | Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } | Sort-Object { [version]$_.Name } -Descending | ForEach-Object { Join-Path $_.FullName 'x64/fxc.exe' } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+          if (!$fxc) { throw 'Windows SDK fxc.exe unavailable' }
+          $env:GPUI_FXC_PATH = $fxc
+          cargo build --locked --release -p bun-native-host --bin bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostPath = (Resolve-Path 'target/release/bun-native-host.exe').Path
+          "CYCLE_CONTROL_HOST=$hostPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $hostPath | ConvertTo-Json | Set-Content (Join-Path $root 'host-hash.json')
+          $source = 'benchmarks/solid/workload.ts'
+          Copy-Item $source (Join-Path $root 'workload-original.ts')
+          $bundle = 'import { bundleApplication } from "./scripts/native/bundle.ts"; await bundleApplication({framework:"solid",entry:"benchmarks/solid/reactive.tsx",outdir:process.env.CONTROL_OUT,cwd:process.cwd()})'
+          try {
+            foreach ($name in @('baseline', 'candidate')) {
+              if ($name -eq 'candidate') {
+                python benchmarks/retention/cycle-clear-control.py $env:GITHUB_WORKSPACE
+                if ($LASTEXITCODE -ne 0) { throw 'Candidate transform failed' }
+              }
+              Get-FileHash -Algorithm SHA256 $source | ConvertTo-Json | Set-Content (Join-Path $root "$name-source-hash.json")
+              $env:CONTROL_OUT = Join-Path $root "$name-bundle"
+              bun -e $bundle
+              if ($LASTEXITCODE -ne 0) { throw "$name bundle failed" }
+              Get-FileHash -Algorithm SHA256 (Join-Path $env:CONTROL_OUT 'application.js') | ConvertTo-Json | Set-Content (Join-Path $root "$name-bundle-hash.json")
+              bun --no-install compile --no-script --production --explain=json (Join-Path $env:CONTROL_OUT 'application.js') --outfile (Join-Path $root "$name.exe") *> (Join-Path $root "$name-compile.log")
+              if ($LASTEXITCODE -ne 0) { throw "$name compilation failed" }
+              Get-FileHash -Algorithm SHA256 (Join-Path $root "$name.exe") | ConvertTo-Json | Set-Content (Join-Path $root "$name-application-hash.json")
+              $inspect = 'import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const graph=inspectBunExecutable(process.argv[1]),runtime=inspectBunRuntime(process.argv[1]); console.log(JSON.stringify({graph,runtime},null,2)); if (!graph.hasCompiledProgram || runtime.jit !== "unused") throw new Error("Expected JIT-unused compiled executable")'
+              bun -e $inspect (Join-Path $root "$name.exe") *> (Join-Path $root "$name-inspection.json")
+              if ($LASTEXITCODE -ne 0) { throw "$name inspection failed" }
+            }
+          } finally {
+            Copy-Item (Join-Path $root 'workload-original.ts') $source -Force
+          }
+          if ((Get-FileHash -Algorithm SHA256 $source).Hash -cne (Get-FileHash -Algorithm SHA256 (Join-Path $root 'workload-original.ts')).Hash) { throw 'Benchmark source restoration failed' }
+          $baseBundle = (Get-FileHash -Algorithm SHA256 (Join-Path $root 'baseline-bundle/application.js')).Hash
+          $candidateBundle = (Get-FileHash -Algorithm SHA256 (Join-Path $root 'candidate-bundle/application.js')).Hash
+          if ($baseBundle -ceq $candidateBundle) { throw 'Candidate bundle did not differ' }
+          bun --revision | Set-Content (Join-Path $root 'bun-revision.txt')
+          [System.Environment]::OSVersion.VersionString | Set-Content (Join-Path $root 'os-version.txt')
+      - name: Run paired native AOT and development workloads
+        run: |
+          $root = $env:CYCLE_CONTROL_ROOT
+          python benchmarks/retention/cycle-clear-pairs.py $env:CYCLE_CONTROL_HOST (Join-Path $root 'baseline.exe') (Join-Path $root 'candidate.exe') $root aot
+          $aotStatus = $LASTEXITCODE
+          python benchmarks/retention/cycle-clear-pairs.py $env:CYCLE_CONTROL_HOST (Join-Path $root 'baseline-bundle/application.js') (Join-Path $root 'candidate-bundle/application.js') $root development
+          $developmentStatus = $LASTEXITCODE
+          if ($aotStatus -ne 0 -or $developmentStatus -ne 0) { throw 'At least one native trial was invalid' }
+      - name: Retain reports and failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-cycle-clear-control
+          path: |
+            ${{ runner.temp }}/cycle-clear-control/
+            !${{ runner.temp }}/cycle-clear-control/**/*.exe
           if-no-files-found: warn
           retention-days: 30
