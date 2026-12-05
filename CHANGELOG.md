@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.18](https://github.com/AndrewM-F/bun-native/compare/v0.37.17...v0.37.18) (2026-12-05)
+
+
+### Bug Fixes
+
+* **release:** verify published package archives ([#871](https://github.com/AndrewM-F/bun-native/issues/871)) ([8a58aaf](https://github.com/AndrewM-F/bun-native/commit/8a58aaf8ca0c2415cfe2ac99a0676cba61511c55))
+
 ## [0.37.17](https://github.com/AndrewM-F/bun-native/compare/v0.37.16...v0.37.17) (2026-12-05)
 
 
