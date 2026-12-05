@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.14](https://github.com/AndrewM-F/bun-native/compare/v0.37.13...v0.37.14) (2026-12-05)
+
+
+### Tests
+
+* **ci:** record Windows LLD library inputs ([#853](https://github.com/AndrewM-F/bun-native/issues/853)) ([275c4d6](https://github.com/AndrewM-F/bun-native/commit/275c4d665752f94c527e3f8ad3ece8ce02803ad6))
+
 ## [0.37.13](https://github.com/AndrewM-F/bun-native/compare/v0.37.12...v0.37.13) (2026-12-04)
 
 
