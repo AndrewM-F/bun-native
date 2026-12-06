@@ -30,7 +30,7 @@
     "native": "MIMALLOC_PURGE_DELAY=0 bun scripts/native.ts"
   },
   "devDependencies": {
-    "@babel/core": "7.29.13",
+    "@babel/core": "7.29.17",
     "@bun-native/core": "workspace:*",
     "@bun-native/protocol": "workspace:*",
     "@bun-native/react": "workspace:*",
@@ -38,13 +38,13 @@
     "@bun-native/runtime": "workspace:*",
     "@bun-native/solid": "workspace:*",
     "@types/babel__core": "7.20.5",
-    "@types/bun": "1.4.4",
+    "@types/bun": "1.4.5",
     "@types/react": "19.3.3",
     "@types/react-reconciler": "0.34.1",
     "babel-preset-solid": "1.9.19",
     "code-foundry": "1.54.8",
-    "oxc-parser": "0.160.0",
-    "oxlint": "1.95.0",
+    "oxc-parser": "0.161.0",
+    "oxlint": "1.96.0",
     "react": "19.3.1",
     "solid-js": "1.9.20"
   },

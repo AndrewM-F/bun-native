@@ -32,7 +32,7 @@ bun-native-windows-services = { path = "../windows-services" }
 ahash = { version = "=0.8.15", default-features = false, features = ["runtime-rng"] }
 x11rb = "=0.14.0"
 futures = { version = "=0.3.34", default-features = false, features = ["std"] }
-futures-lite = "=2.6.1"
+futures-lite = "=2.7.0"
 zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
 # Keysyms and US-layout keycodes for keys forwarded to AT-SPI on Wayland; the
 # version GPUI's Linux backend already locks.
@@ -50,7 +50,7 @@ rustix = { version = "=1.1.6", features = ["event", "fs", "net", "process", "ter
 # (src/view/accessibility/delta_tests.rs); already locked through GPUI.
 accesskit_consumer = "=0.38.0"
 # Polls the report pump in its unit tests; already locked through GPUI.
-futures-lite = "=2.6.1"
+futures-lite = "=2.7.0"
 
 # The Wayland test's input peer (examples/wayland-input-peer.rs); the same
 # versions GPUI's Wayland backend already locks.
