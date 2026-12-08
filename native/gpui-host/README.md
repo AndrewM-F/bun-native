@@ -177,4 +177,4 @@ and repository testing documentation for the checks actually executed.
 The editable-input implementation is adapted from the pinned GPUI example and
 retains its Apache-2.0 provenance in `NOTICE` and `LICENSE-APACHE`. Bun Native adds
 bounded values, IPC events, command-driven state and separates painting from
-editing. Other host code is covered by the repository MIT license.
+editing. Other host code is covered by the repository's Apache-2.0 license.

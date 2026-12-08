@@ -2,7 +2,7 @@
 name = "bun-native-host"
 version = "0.0.0"
 edition = "2024"
-license = "MIT AND Apache-2.0"
+license = "Apache-2.0"
 publish.workspace = true
 
 [dependencies]

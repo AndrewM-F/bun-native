@@ -2,7 +2,7 @@
 name = "bun-native-windows-services"
 version = "0.0.0"
 edition = "2024"
-license = "MIT"
+license = "Apache-2.0"
 publish = false
 
 # Only the Win32 API families used at this boundary are enabled.
