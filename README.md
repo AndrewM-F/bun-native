@@ -76,4 +76,4 @@ The [public core API](packages/core/README.md) keeps its native element and life
 
 This is a fully experimental rewrite. Agents and contributors should follow [AGENTS.md](AGENTS.md), [.github/CONTRIBUTING.md](.github/CONTRIBUTING.md) and the [engineering-quality policy](docs/engineering-quality.md). Automated code/performance checkpoints are expected throughout the implementation, with no routine human design approval. GitHub-hosted Linux/Windows/macOS runners are preferred; the connected Mac can be used for native GUI tests through Remote Desktop Commander when needed.
 
-See [LICENSE](LICENSE), [NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for project and dependency terms. Historical Bunly releases and evidence are preserved in Git tags/history, not maintained as Bun Native product documentation.
+See [LICENSE](LICENSE) and [NOTICE](NOTICE) for project and third-party terms, and [docs/provenance.md](docs/provenance.md) for the source and dependency inventory. Historical Bunly releases and evidence are preserved in Git tags/history, not maintained as Bun Native product documentation.

@@ -1,12 +1,41 @@
 Bun Native
-Copyright (c) 2026 Andrew Mahoney-Fernandes
+Copyright (c) 2026 Andrew Mahoney-Fernandes (AndrewM-F)
 
-Bun Native's authored runtime and application code is distributed under the MIT
-license in LICENSE. Third-party components retain their own licenses; see
-THIRD_PARTY_NOTICES.md and docs/provenance.md for the current inventory.
+This repository is free software, distributed under the Apache License,
+Version 2.0. The terms are in LICENSE and at
+https://www.apache.org/licenses/LICENSE-2.0.
 
-Repository-maintenance templates and managed policy blocks are supplied by
-Code Foundry, copyright (C) 2026 AndrewM-F, AGPL-3.0-or-later. Those notices
-apply to the upstream tooling/templates, not a replacement of Bun Native's LICENSE.
-Code Foundry is a development dependency and is not included in runtime builds.
-Source: https://github.com/AndrewM-F/code-foundry/tree/945e548d1a1de5f6ca6195d245e9d82fc8e4ca63
+This file is the notice Apache-2.0 section 4(d) asks us to carry. It records
+what this repository contains that is not its own work. It grants no rights of
+its own.
+
+Third-party components keep their own licences. The work this repository copies or
+adapts is recorded below; dependency and revision records are in
+docs/provenance.md.
+
+Repository-maintenance templates and managed policy blocks are supplied by Code
+Foundry, copyright (C) 2026 AndrewM-F, AGPL-3.0-or-later. Those notices apply to
+the upstream tooling and templates, not to Bun Native itself, and Code Foundry
+is a development dependency that is not part of a runtime build. Source:
+https://github.com/AndrewM-F/code-foundry/tree/945e548d1a1de5f6ca6195d245e9d82fc8e4ca63
+
+Zed GPUI input example
+https://github.com/zed-industries/zed/blob/ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d/crates/gpui/examples/input.rs
+Revision: ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d
+Copyright the Zed contributors
+Apache-2.0, https://www.apache.org/licenses/LICENSE-2.0
+Paths: native/gpui-host/src/input.rs, native/gpui-host/src/input/
+The native text input is adapted from the GPUI example. The retained notice is in
+native/gpui-host/NOTICE and the licence text in native/gpui-host/LICENSE-APACHE.
+
+x11rb-protocol
+https://github.com/psychon/x11rb/blob/1b73245acc5dce4c4987c80dd7589e7b60af3532/x11rb-protocol/src/xauth.rs
+Revision: x11rb-protocol 0.13.2, xauth.rs at 1b73245acc5dce4c4987c80dd7589e7b60af3532
+Copyright 2019 x11rb Contributers
+MIT
+Paths: native/gpui-host/src/services/x11/auth.rs
+The bounded X11 authority parser is adapted from xauth.rs. The retained notice is
+in native/gpui-host/NOTICE and the licence text in
+native/gpui-host/LICENSE-MIT-x11rb.
+
+The removed Bunly code, CEF integrations and historical notices remain recoverable in Git history before the BN0 workspace rewrite; none of it is shipped by this workspace.

@@ -2,7 +2,7 @@
 name = "bun-native-macos-surface"
 version = "0.0.0"
 edition = "2024"
-license = "MIT"
+license = "Apache-2.0"
 publish = false
 
 [target.'cfg(target_os = "macos")'.dependencies]

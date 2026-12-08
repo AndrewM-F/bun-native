@@ -8,7 +8,7 @@ This file is the active provenance policy for the new Bun Native implementation.
 - Inspect licensing and binary redistribution requirements before importing a crate, package, asset or prebuilt native library. Track exact upstream project, revision, license, copied files and local changes.
 - Do not represent competitors' implementation or benchmarks as original Bun Native work. Comparable benchmark runs must be independently reproduced under the documented workload.
 - Remove provenance entries for code **no longer shipped** from the active inventory when old Bunly/CEF code is deleted, while preserving historical evidence in Git history.
-- Reconcile [LICENSE](../LICENSE), [NOTICE](../NOTICE) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) with actual native artifacts before distribution.
+- Reconcile [LICENSE](../LICENSE) and [NOTICE](../NOTICE) with actual native artifacts before distribution.
 - Keep credentials, signing keys, personal machine paths and third-party private code out of the repository.
 
 ## New source inventory
@@ -21,10 +21,14 @@ This file is the active provenance policy for the new Bun Native implementation.
 
 The adapted input retains its source headers, [NOTICE](../native/gpui-host/NOTICE)
 and full [Apache license](../native/gpui-host/LICENSE-APACHE). The native package
-declares `MIT AND Apache-2.0` because it combines project source with that
-adaptation. Cargo and Bun locks record exact dependencies; a complete
-redistribution notice bundle for every linked crate/runtime remains part of
-BN6 packaging. Do not describe the experimental two-executable fixture as a
+declares `Apache-2.0`, which covers both the project source and that
+adaptation. The root package manifest and `bun.lock` record development
+dependencies, which are not application runtime dependencies; their license
+notices remain with their distributions. Native dependency versions are recorded
+in `Cargo.lock`; a complete redistribution notice bundle for every linked
+crate/runtime remains part of BN6 packaging. Before distributing Bun or native
+host binaries, include the notices required by their actual dependency and asset
+inventories. Do not describe the experimental two-executable fixture as a
 completed licensed/signed public distribution.
 
 See [architecture](architecture.md), [releasing](releasing.md) and [BN7 docs/provenance #254](https://github.com/AndrewM-F/bun-native/issues/254).
