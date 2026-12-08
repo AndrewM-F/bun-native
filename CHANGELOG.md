@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.24](https://github.com/AndrewM-F/bun-native/compare/v0.37.23...v0.37.24) (2026-12-08)
+
+
+### Documentation
+
+* citation-and-notice ([#912](https://github.com/AndrewM-F/bun-native/issues/912)) ([50ac589](https://github.com/AndrewM-F/bun-native/commit/50ac5896d0068ed87edc830168ae741ebcacb271))
+
 ## [0.37.23](https://github.com/AndrewM-F/bun-native/compare/v0.37.22...v0.37.23) (2026-12-05)
 
 
