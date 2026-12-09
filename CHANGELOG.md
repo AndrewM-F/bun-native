@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.25](https://github.com/AndrewM-F/bun-native/compare/v0.37.24...v0.37.25) (2026-12-09)
+
+
+### Maintenance
+
+* retire the old handle and keep the community files where each forge reads them ([#914](https://github.com/AndrewM-F/bun-native/issues/914)) ([0247f1e](https://github.com/AndrewM-F/bun-native/commit/0247f1e4b41b813c6a74a013f6221965f46a91b3))
+
 ## [0.37.24](https://github.com/AndrewM-F/bun-native/compare/v0.37.23...v0.37.24) (2026-12-08)
 
 
