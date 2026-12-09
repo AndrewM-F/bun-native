@@ -42,7 +42,7 @@ The Code Foundry-managed requirements below remain applicable. Interpret them al
 
 These instructions are the repository-level operating contract for coding agents, including Hermes, OpenCode, and other automation.
 
-They complement `.github/CONTRIBUTING.md`. More specific instructions in nested `AGENTS.md` files and project documentation take precedence for their directory.
+They complement `CONTRIBUTING.md`. More specific instructions in nested `AGENTS.md` files and project documentation take precedence for their directory.
 
 <!-- /code-foundry-managed: config-aware-policy -->
 
@@ -80,7 +80,7 @@ possible for everyone.
 
 Before editing:
 
-1. Read this file and `.github/CONTRIBUTING.md`.
+1. Read this file and `CONTRIBUTING.md`.
 2. Find and read any nested `AGENTS.md` that covers the files you will touch.
 3. Read the nearest README, package manifest, build configuration, and relevant tests.
 4. Inspect the current branch, worktree, remotes, and recent history:
@@ -142,7 +142,7 @@ Ask for clarification when a missing decision would materially change the implem
 8. Run the broadest applicable validation available.
 9. Report what changed, exact checks and results, skipped checks with reasons, risks, and remaining work.
 
-For normal feature work, branch from `main` and target pull requests at `main`. Treat `main` as the protected release branch. Follow `.github/CONTRIBUTING.md` for the complete internal and external contribution flow.
+For normal feature work, branch from `main` and target pull requests at `main`. Treat `main` as the protected release branch. Follow `CONTRIBUTING.md` for the complete internal and external contribution flow.
 
 <!-- /code-foundry-managed: standard-workflow -->
 
@@ -152,7 +152,7 @@ For normal feature work, branch from `main` and target pull requests at `main`. 
 
 This repository uses the `direct` workflow: topic branches **squash** directly into `main`, and the Release Please version PR **squashes** into `main` (`release_merge_strategy: squash`). Feature and release PRs land on `main` with squash merges. No integration branch exists; all pull requests target `main`.
 
-Merge only with the repository's canonical method. Never merge with `--admin`, never default or auto-select a merge method, and never use a method the branch ruleset does not allow. When in doubt, prefer the merge button's configured method and verify the ruleset after merging. Check `.github/CONTRIBUTING.md` for the complete flow and merge table.
+Merge only with the repository's canonical method. Never merge with `--admin`, never default or auto-select a merge method, and never use a method the branch ruleset does not allow. When in doubt, prefer the merge button's configured method and verify the ruleset after merging. Check `CONTRIBUTING.md` for the complete flow and merge table.
 
 ### Branch and commit policy
 

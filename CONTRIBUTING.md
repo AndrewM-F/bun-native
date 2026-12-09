@@ -1,6 +1,8 @@
 # Contributing to Bun Native
 
-**Bun Native is a browserless native desktop framework under active implementation.** The Bunly browser runtime is retired; its source remains in Git history. Follow the [active roadmap](https://github.com/AndrewM-F/bun-native/issues/1), [agent operating instructions](../AGENTS.md), and [current testing commands](../docs/testing.md). Native rendering and production Bun AOT have distinct acceptance criteria; passing the foundation checks alone does not qualify either capability.
+**Bun Native is a browserless native desktop framework under active implementation.** The Bunly browser runtime is retired; its source remains in Git history. Follow the [active roadmap](https://github.com/AndrewM-F/bun-native/issues/1), [agent operating instructions](AGENTS.md), and [current testing commands](docs/testing.md). Native rendering and production Bun AOT have distinct acceptance criteria; passing the foundation checks alone does not qualify either capability.
+
+Open every pull request at https://github.com/AndrewM-F/bun-native/pulls; that is where work is reviewed and merged.
 
 ## Current foundation checks
 
@@ -30,7 +32,7 @@ Use small, continuously updated draft PRs; when implementation is ready, mark re
 
 ## Engineering quality expectations
 
-Every implementation PR must follow [the Bun Native architecture and optimization standard](../docs/engineering-quality.md): clean package boundaries, no dead/duplicate files or browser shims, strict typed/native contracts, lifecycle and security tests, and benchmark evidence for performance-sensitive paths. Run focused checks continuously, complete the relevant BN milestone audit before closing it, and attach raw measurements for claimed improvements. Quality checkpoints are automated agent-owned work, **not extra human approvals**.
+Every implementation PR must follow [the Bun Native architecture and optimization standard](docs/engineering-quality.md): clean package boundaries, no dead/duplicate files or browser shims, strict typed/native contracts, lifecycle and security tests, and benchmark evidence for performance-sensitive paths. Run focused checks continuously, complete the relevant BN milestone audit before closing it, and attach raw measurements for claimed improvements. Quality checkpoints are automated agent-owned work, **not extra human approvals**.
 
 ## Test environments
 
@@ -47,7 +49,7 @@ This guide is the operating contract for humans and automation contributing to t
 
 It applies to TypeScript, Rust, Python, and mixed-language projects using this template.
 
-Quick links: [Code of Conduct](./CODE_OF_CONDUCT.md) · [Security Policy](./SECURITY.md) · [Pull Request Template](./PULL_REQUEST_TEMPLATE.md)
+Quick links: [Code of Conduct](.github/CODE_OF_CONDUCT.md) · [Security Policy](.github/SECURITY.md) · [Pull Request Template](.github/PULL_REQUEST_TEMPLATE.md)
 
 ### Contents
 
@@ -253,7 +255,7 @@ Every pull request should make these questions easy to answer:
 - Does it require migration, deployment, configuration, or rollback work?
 - Which files or areas deserve focused review?
 
-Keep pull requests focused and reviewable. Include screenshots or recordings for user-facing changes. Link related issues and use `Closes #123` when appropriate. Complete the [pull request template](./PULL_REQUEST_TEMPLATE.md).
+Keep pull requests focused and reviewable. Include screenshots or recordings for user-facing changes. Link related issues and use `Closes #123` when appropriate. Complete the [pull request template](.github/PULL_REQUEST_TEMPLATE.md).
 
 <!-- /code-foundry-managed: pull-request-standards -->
 
@@ -301,7 +303,7 @@ Reviewers focus on correctness, security, maintainability, test coverage, operat
 
 ## Security and emergencies
 
-Report vulnerabilities privately using [SECURITY.md](./SECURITY.md), never in a public issue or pull request.
+Report vulnerabilities privately using [SECURITY.md](.github/SECURITY.md), never in a public issue or pull request.
 
 For an urgent production or security issue:
 
