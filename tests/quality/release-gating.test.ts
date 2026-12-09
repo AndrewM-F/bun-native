@@ -68,10 +68,12 @@ test('reusable workflows use the current repository owners', () => {
     'opencode-security.yml',
   ]) {
     const contents = readFileSync(join(root, '.github/workflows', file), 'utf8')
-    // These owners are the renamed account's previous names; referencing one
-    // resolves to nothing (or to an unrelated owner), never to this repository.
-    expect(contents).not.toContain('0xPlayerOne/code-foundry')
-    expect(contents).not.toContain('0xPlayerOne/opencode-security')
+    // A reusable workflow owned by a renamed or unrelated account resolves to
+    // nothing, never to this repository, so every external one must belong to
+    // the repository owner. Marketplace actions and local workflows are exempt.
+    for (const [, target = ''] of contents.matchAll(/^\s*(?:-\s+)?uses:\s*([^\s#]+)/gm))
+      if (!target.startsWith('./') && !target.startsWith('actions/'))
+        expect(target.startsWith('AndrewM-F/')).toBe(true)
   }
   const config = readFileSync(join(root, '.github/code-foundry.yml'), 'utf8')
   expect(config).toContain('runtime_repository: AndrewM-F/code-foundry')

@@ -42,7 +42,7 @@ Per-platform capability details are in
 - [Architecture decisions](decisions/README.md).
 - [Engineering quality](engineering-quality.md): the audits every PR, phase and release needs.
 - [Provenance](provenance.md): licensing, copied code and attribution.
-- [Agent contract](../AGENTS.md) and [contributing](../.github/CONTRIBUTING.md).
+- [Agent contract](../AGENTS.md) and [contributing](../CONTRIBUTING.md).
 - [Roadmap issue #1](https://github.com/AndrewM-F/bun-native/issues/1) and the [BN0 to BN7 milestones](https://github.com/AndrewM-F/bun-native/milestones).
 
 ## Records
