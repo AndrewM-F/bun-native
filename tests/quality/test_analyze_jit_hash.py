@@ -1,6 +1,7 @@
 """Check that numeric hashes remain separate from collector edges."""
 
 import importlib.util
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,12 @@ SCRIPT = (
 spec = importlib.util.spec_from_file_location("analyze_jit_hash", SCRIPT)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
+CORRELATE = SCRIPT.with_name("correlate-jit-hashes.py")
+correlate_spec = importlib.util.spec_from_file_location(
+    "correlate_jit_hashes", CORRELATE
+)
+correlate_module = importlib.util.module_from_spec(correlate_spec)
+correlate_spec.loader.exec_module(correlate_module)
 
 
 def trace(records):
@@ -42,6 +49,19 @@ class HashTraceTests(unittest.TestCase):
             path.write_bytes(trace([(9, 62, 25)]))
             with self.assertRaisesRegex(ValueError, "without its plan"):
                 module.analyze(path)
+
+    def test_rejects_mismatched_fixture_hashes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            left, right = root / "left", root / "right"
+            left.mkdir()
+            right.mkdir()
+            for folder, digest in ((left, "a" * 64), (right, "b" * 64)):
+                (folder / "original-hashes.json").write_text(
+                    json.dumps([{"Hash": digest}] * 3)
+                )
+            with self.assertRaisesRegex(ValueError, "source differs"):
+                correlate_module.correlate(left, right, "original")
 
 
 if __name__ == "__main__":
