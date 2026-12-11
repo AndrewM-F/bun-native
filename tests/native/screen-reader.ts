@@ -44,6 +44,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { nvdaSpeech } from './screen-reader-speech.ts'
 import { PhraseTiming, pollPhraseIndex } from './screen-reader-timing.ts'
+import { matchesVoiceOverField } from './screen-reader-cursor.ts'
 
 const output = process.env['BUN_NATIVE_SR_EVIDENCE']
 const executable = process.env['BUN_NATIVE_HOST']
@@ -815,12 +816,28 @@ try {
     } catch (error) {
       cursor = { error: String(error) }
     }
+    const owner =
+      phase === 'competitor-activated' ||
+      (phase === 'before-fixture-activation' && variant === 'competitor')
+        ? 'competitor'
+        : 'fixture'
+    const ownerPid = owner === 'competitor' ? (competition.competitorPid ?? 0) : pid
     competition.snapshots.push({
       phase,
       startMs,
       endMs: performance.now() - started,
       system,
+      systemWideAx:
+        (system as { focusedAppError?: number })?.focusedAppError === 0
+          ? 'observed'
+          : 'unsupported',
       cursor,
+      fieldMatches: matchesVoiceOverField(
+        { system, cursor },
+        owner,
+        ownerPid,
+        owner === 'competitor' ? 'competing sentinel' : 'typed'
+      ),
       phraseCount: reader.utterances().length,
     })
   }
@@ -843,6 +860,8 @@ try {
       competition.competitorPid = Number(readFileSync(ready, 'utf8'))
       if (competition.competitorPid !== competing.pid)
         throw new Error('Competing control PID mismatch')
+      await reader.attach(competing.pid)
+      await snapshot('competitor-activated')
       await waitFor(
         () =>
           reader.utterances().some((phrase) => phrase.toLowerCase().includes('competing sentinel')),
@@ -853,18 +872,11 @@ try {
     }
     await snapshot('before-fixture-activation')
     if (variant === 'competitor') {
-      const last = competition.snapshots.at(-1) as {
-        system: {
-          focusedPid?: number
-          competitor?: { element?: { role?: string; value?: string } }
-        }
-      }
-      if (
-        last.system.focusedPid !== competition.competitorPid ||
-        last.system.competitor?.element?.role !== 'AXTextField' ||
-        last.system.competitor.element.value !== 'competing sentinel'
-      )
-        throw new Error('Competing control lacks the expected system AX focus and value')
+      const last = competition.snapshots.at(-1) as { fieldMatches?: boolean }
+      if (!last.fieldMatches)
+        throw new Error(
+          'Competing control lacks the expected frontmost AX field and VoiceOver cursor'
+        )
     }
   }
   await reader.attach(pid)

@@ -83,7 +83,7 @@ jobs:
       - name: Verify unchanged speech assertion and source scope
         run: |
           $changed = @(git diff --name-only 7bbce93 HEAD)
-          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/screen-reader.ts', 'tests/native/macos-voiceover-competing.m') }).Count -gt 0) { throw 'Unexpected application change' }
+          if (($changed | Where-Object { $_ -notin @('.github/workflows/native-platforms.yml', 'tests/native/screen-reader.ts', 'tests/native/macos-voiceover-competing.m', 'tests/native/screen-reader-cursor.ts', 'tests/native/screen-reader-cursor.test.ts') }).Count -gt 0) { throw 'Unexpected application change' }
           $original = git show 7bbce93:tests/native/screen-reader.ts | Out-String
           $current = Get-Content -Raw tests/native/screen-reader.ts
           $pattern = "(?s)  await step\(\s*'window activated',\s*null,\s*'search',\s*per\(\['entry typed\.'\], \{ name: 'typed', role: ROLE.entry \}\)\s*\)"
@@ -155,10 +155,15 @@ jobs:
                   $data = Get-Content -Raw $dataPath | ConvertFrom-Json
                   $control = $data.competingControl
                   $snapshots = @($control.snapshots)
-                  $valid = $control.mode -eq $variant -and $snapshots.Count -eq 3 -and ($variant -ne 'competitor' -or $control.precondition -eq 'observed')
+                  $expectedCount = if ($variant -eq 'competitor') { 4 } else { 3 }
+                  $valid = $control.mode -eq $variant -and $snapshots.Count -eq $expectedCount -and ($variant -ne 'competitor' -or $control.precondition -eq 'observed')
                   if ($valid) {
-                    foreach ($snapshot in $snapshots) { if (!$snapshot.system.focusedPid -or $snapshot.cursor -isnot [string] -or !$snapshot.cursor) { $valid = $false } }
-                    if ($snapshots[1].system.focusedPid -ne $control.fixturePid -or $snapshots[2].system.focusedPid -ne $control.fixturePid) { $valid = $false }
+                    $after = @($snapshots | Where-Object { $_.phase -in @('after-fixture-activation', 'after-initial-assertion') })
+                    if ($after.Count -ne 2 -or @($after | Where-Object { !$_.fieldMatches }).Count -ne 0) { $valid = $false }
+                    if ($variant -eq 'competitor') {
+                      $before = @($snapshots | Where-Object { $_.phase -eq 'before-fixture-activation' })
+                      if ($before.Count -ne 1 -or !$before[0].fieldMatches) { $valid = $false }
+                    }
                   }
                   if (!$valid) { $failures += "$mode $variant pair $i inconclusive precondition"; continue }
                   if ($exitCode -ne 0) { $failures += "$mode $variant pair $i original fixture failed" }
