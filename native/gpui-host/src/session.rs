@@ -654,6 +654,18 @@ impl Session {
         } = pending;
         match result {
             Ok(handle) => {
+                // The deferred open can finish after the OS has already closed
+                // the window. Never publish an opened handle that is gone.
+                if handle.update(cx, |_, _, _| ()).is_err() {
+                    state.borrow_mut().active = false;
+                    self.error(
+                        id,
+                        ErrorCode::NativeFailure,
+                        "native window closed during creation",
+                        cx,
+                    );
+                    return;
+                }
                 if self.evidence.enabled() {
                     let evidence = self.evidence.clone();
                     let _ = handle.update(cx, |_, window, cx| {

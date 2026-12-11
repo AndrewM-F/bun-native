@@ -20,8 +20,8 @@ pub(crate) enum FrameSource {
 }
 
 impl FrameSource {
-    pub(crate) fn for_device(name: Option<&str>) -> Self {
-        if name == Some(PARAVIRTUAL_DEVICE) {
+    pub(crate) fn for_device(name: Option<&str>, view_link_supported: bool) -> Self {
+        if !view_link_supported || name == Some(PARAVIRTUAL_DEVICE) {
             Self::CvDisplayLink
         } else {
             Self::ViewDisplayLink
@@ -56,8 +56,10 @@ static CHOSEN: std::sync::OnceLock<FrameSource> = std::sync::OnceLock::new();
 /// Choose the frame source before GPUI opens any window.
 #[cfg(target_os = "macos")]
 pub(crate) fn configure() {
-    let source =
-        FrameSource::for_device(bun_native_macos_surface::system_metal_device_name().as_deref());
+    let source = FrameSource::for_device(
+        bun_native_macos_surface::system_metal_device_name().as_deref(),
+        gpui_macos::view_display_link_supported(),
+    );
     if source == FrameSource::CvDisplayLink {
         gpui_macos::disable_view_display_link();
     }
@@ -83,9 +85,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_paravirtual_device_leaves_the_metal_display_link() {
+    fn frame_source_matches_device_and_platform_support() {
         assert_eq!(
-            FrameSource::for_device(Some("Apple Paravirtual device")),
+            FrameSource::for_device(Some("Apple Paravirtual device"), true),
             FrameSource::CvDisplayLink
         );
         for name in [
@@ -95,11 +97,15 @@ mod tests {
             None,
         ] {
             assert_eq!(
-                FrameSource::for_device(name),
+                FrameSource::for_device(name, true),
                 FrameSource::ViewDisplayLink,
                 "{name:?}"
             );
         }
+        assert_eq!(
+            FrameSource::for_device(Some("Apple M1"), false),
+            FrameSource::CvDisplayLink
+        );
         assert!(FrameSource::ViewDisplayLink.invalidates_layer());
         assert!(!FrameSource::CvDisplayLink.invalidates_layer());
         assert_eq!(FrameSource::CvDisplayLink.name(), "CVDisplayLink");

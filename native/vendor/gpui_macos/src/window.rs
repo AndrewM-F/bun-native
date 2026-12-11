@@ -1157,11 +1157,7 @@ impl MacWindow {
             let mut view_link = None;
             let state = Rc::new_cyclic(|weak_state| {
                 let frames = (!crate::display_link::view_display_link_disabled()
-                    && is_macos_version_at_least(NSOperatingSystemVersion {
-                        majorVersion: 14,
-                        minorVersion: 0,
-                        patchVersion: 0,
-                    }))
+                    && crate::view_display_link_supported())
                 .then(|| {
                     let weak_state = weak_state.clone();
                     let native_view = native_view_ptr.cast::<NSView>();

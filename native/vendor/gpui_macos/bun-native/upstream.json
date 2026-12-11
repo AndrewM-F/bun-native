@@ -11,7 +11,7 @@
   ],
   "added": [],
   "patches": {
-    "migration.patch": "e6b18dd6f0b3108b87371bb9fadb5a905df86c831338b6e342671a9ea42b070d"
+    "migration.patch": "a0f3f5039d05ca6b609f9e84dba1aba125b0b41dfca2df0b4f58ed9bd63ded9b"
   },
   "files": {
     "Cargo.toml": {
