@@ -9,7 +9,12 @@ presentation measurement. `native-mount-pairs.py` runs matching development and
 inspected AOT clients against separate release hosts, interleaving same-binary
 controls with alternating baseline/candidate pairs. The native mount workflow
 uses the PR base or a supplied ancestor SHA and retains individual observations,
-source identities and process cleanup reports.
+source identities and process cleanup reports. Protocol changes run a candidate
+comparison with interleaved controls; harness changes run a same-source A/A
+control using one host and AOT client. Documentation-only changes skip the
+expensive run. Manual dispatch requires an ancestor SHA and an explicit matching
+source scope; unrelated changes are rejected. The control reports noise, not a
+performance gain.
 
 `commit.ts` mounts a shared `@bun-native/renderer` root in rows of
 `box > [text > text-node, button(onClick)]` and measures one acknowledged commit

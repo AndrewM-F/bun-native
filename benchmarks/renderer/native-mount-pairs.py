@@ -27,6 +27,14 @@ def require_distinct_hosts(frozen):
         raise ValueError("Baseline and candidate hosts are identical")
 
 
+def require_same_binaries(frozen):
+    if any(
+        frozen["base_" + name] != frozen["candidate_" + name]
+        for name in ("host", "aot")
+    ):
+        raise ValueError("Same-source control requires identical hosts and AOT clients")
+
+
 def validate(result, host, bun_revision):
     if result.get("status") != "passed" or result.get("host") != str(host):
         raise ValueError("Wrong host or failed workload")
@@ -43,7 +51,15 @@ def validate(result, host, bun_revision):
     return {key: statistics.median(result["samples"][key]) for key in CASES}
 
 
-def comparison_plan():
+def comparison_plan(same_source=False):
+    if same_source:
+        return [("warmup", 0, "base", "base")] + [
+            ("aa", pair, label, "base")
+            for pair in range(30)
+            for label in (
+                ("base", "candidate") if pair % 2 == 0 else ("candidate", "base")
+            )
+        ]
     plan = [("warmup", 0, variant, variant) for variant in ("base", "candidate")]
     # Interleave same-binary A/A controls to expose temporal load drift.
     for index in range(30):
@@ -72,6 +88,7 @@ def main():
         "output",
     ):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--same-source-control", action="store_true")
     parser.add_argument("--base-commit", required=True)
     parser.add_argument("--candidate-commit", required=True)
     parser.add_argument("--bun-revision", required=True)
@@ -98,7 +115,10 @@ def main():
         name: digest(paths[name])
         for name in ("base_host", "candidate_host", "base_aot", "candidate_aot", "bun")
     }
-    require_distinct_hosts(frozen)
+    if args.same_source_control:
+        require_same_binaries(frozen)
+    else:
+        require_distinct_hosts(frozen)
     frozen["base_renderer"] = digest(
         paths["base_source"] / "packages/renderer/src/native-tree.ts"
     )
@@ -109,6 +129,9 @@ def main():
     output.mkdir(parents=True)
     report = {
         "status": "running",
+        "comparison": "same-source-control"
+        if args.same_source_control
+        else "candidate",
         "scope": "Real native windows; mounts from staging to acknowledged native command, not physical input or display presentation. Each fresh process is an independent trial.",
         "platform": platform.platform(),
         "machine": platform.machine(),
@@ -121,7 +144,7 @@ def main():
     }
     try:
         for mode in ("development", "aot"):
-            plan = comparison_plan()
+            plan = comparison_plan(args.same_source_control)
             for serial, (stage, index, label, actual) in enumerate(plan):
                 directory = output / f"{mode}-{serial:02d}-{stage}-{label}"
                 directory.mkdir()
@@ -187,7 +210,12 @@ def main():
         rng = random.Random(20261124)
         report["comparisons"] = []
         for mode in ("development", "aot"):
-            for stage, count in (("aa", 15), ("paired", 30)):
+            stages = (
+                (("aa", 30),)
+                if args.same_source_control
+                else (("aa", 15), ("paired", 30))
+            )
+            for stage, count in stages:
                 trials = [
                     row
                     for row in report["trials"]

@@ -21,6 +21,25 @@ class NativeMountPairsTests(unittest.TestCase):
             {"base_host": "base", "candidate_host": "candidate"}
         )
 
+    def test_same_source_control_requires_matching_binaries_and_has_no_candidate_stage(
+        self,
+    ):
+        frozen = {
+            "base_host": "host",
+            "candidate_host": "host",
+            "base_aot": "app",
+            "candidate_aot": "app",
+        }
+        pairs.require_same_binaries(frozen)
+        for key in ("candidate_host", "candidate_aot"):
+            with self.assertRaises(ValueError):
+                pairs.require_same_binaries({**frozen, key: "different"})
+        plan = pairs.comparison_plan(same_source=True)
+        self.assertEqual(len(plan), 61)
+        self.assertEqual(sum(row[0] == "aa" for row in plan), 60)
+        self.assertTrue(all(row[3] == "base" for row in plan))
+        self.assertNotIn("paired", {row[0] for row in plan})
+
     def test_controls_are_interleaved_and_keep_alternating_pair_order(self):
         plan = pairs.comparison_plan()
         self.assertEqual(len(plan), 92)
