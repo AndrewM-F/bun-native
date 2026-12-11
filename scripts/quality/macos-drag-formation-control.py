@@ -6,6 +6,7 @@ from pathlib import Path
 ROOT = Path('.')
 SPECS = {
     'tests/native/macos-drag-source.m': '1c0a395d622080be1f3c59ad5018971a5a80ae7e8cdff7d15ff6e8c0f18b70f6',
+    'tests/native/macos-drag-session-test.m': 'a0aa41bdf63f69053ed131402ea08dbef2c9ac459e298766ef9fde6da4ff9334',
     'tests/native/drag-source.ts': 'aad039554fdf6ec08c94a05d130d93d8f852a69f6f3711ab2d35cfe6d10d7c51',
     'native/vendor/gpui_macos/src/window.rs': '967f76c17c3bff706187414c2b00a9ea5e9a570a60ce0595e05fad4bb4031929',
 }
@@ -33,6 +34,12 @@ def main() -> None:
     line = '    session.draggingFormation = NSDraggingFormationNone;\n'
     candidate = replace_once(source, line, '')
     contents[name] = source
+    name = 'tests/native/macos-drag-session-test.m'
+    test = contents[name]
+    test = replace_once(test, '@implementation FakeSession\n', '@implementation FakeSession\n- (NSInteger)draggingSequenceNumber { return 42; }\n')
+    test = replace_once(test, 'if (sessionMoves != 0) {', 'if (sessionMoves != 0 || session_sequence() != -1) {')
+    test = replace_once(test, 'if (session_moves(&point) != 1 || point.x != 362 || point.y != 355) {', 'if (session_moves(&point) != 1 || session_sequence() != 42 || point.x != 362 || point.y != 355) {')
+    contents[name] = test
     name = 'tests/native/drag-source.ts'
     contents[name] = replace_once(contents[name], "        this.trace.push(`${command.slice(0, 60)} -> ${line.slice(0, 240)}`)", "        if (this.backend === 'appkit' && command.startsWith('enter '))\n          console.log('AppKit drag session:', JSON.stringify({ command, sequence: reply['sequence'] }))\n        this.trace.push(`${command.slice(0, 60)} -> ${line.slice(0, 240)}`)")
     name = 'native/vendor/gpui_macos/src/window.rs'
