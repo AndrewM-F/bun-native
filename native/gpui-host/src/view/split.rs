@@ -14,8 +14,9 @@ use bun_native_protocol::{
     Direction, Element as NativeElement, Event, NodeId, ResizeSource, SPLIT_DIVIDER, Style, Tree,
 };
 use gpui::{
-    AnyElement, App, Context, Div, DragMoveEvent, ElementId, Empty, FocusHandle, KeyBinding,
-    MouseButton, Pixels, Role, Size, Stateful, Window, actions, canvas, div, prelude::*, px, rgb,
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, Element, ElementId, Empty, FocusHandle,
+    GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, Pixels, Role, Size,
+    Stateful, Window, actions, canvas, div, prelude::*, px, rgb,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -347,6 +348,81 @@ fn pixels(value: Pixels) -> f64 {
     f64::from(f32::from(value))
 }
 
+fn pane_space(length: f64, inset: f64) -> Option<f64> {
+    let available = length - 2. * inset - SPLIT_DIVIDER;
+    (available > 0.).then_some(available)
+}
+
+/// Measure the current split before its children contribute accessibility.
+struct MeasureSplit {
+    child: AnyElement,
+    available: Rc<Cell<Option<f64>>>,
+    row: bool,
+    inset: f64,
+}
+
+impl IntoElement for MeasureSplit {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for MeasureSplit {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let length = if self.row {
+            bounds.size.width
+        } else {
+            bounds.size.height
+        };
+        self.available.set(pane_space(pixels(length), self.inset));
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
 impl NativeView {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn split(
@@ -384,6 +460,7 @@ impl NativeView {
             .then(|| snapped(ratio, state.available(), min_size, viewport.scale()))
             .flatten();
         let panes = state.panes.clone();
+        let current_available = Rc::new(Cell::new(None));
         let focus = state.focus.clone();
         let (low, high) = state
             .available()
@@ -491,7 +568,14 @@ impl NativeView {
         if let Some(label) = node.element().accessible_label() {
             divider = divider.aria_label(label.to_owned());
         }
-        let divider = super::accessibility::states(divider, false, modal.hidden());
+        let measured = current_available.clone();
+        let divider = super::accessibility::states(divider, false, modal.hidden(), move |node| {
+            if let Some(available) = measured.get() {
+                let (low, high) = limits(available, min_size);
+                node.set_min_numeric_value(low * 100.);
+                node.set_max_numeric_value(high * 100.);
+            }
+        });
         let divider = assistive(divider, node_id, row, cx);
         let step = |delta: f64, axis: bool| Step::By { row: axis, delta };
         let divider = bind::<DividerLeft>(divider, node_id, step(-KEYBOARD_STEP, true), row, cx);
@@ -514,35 +598,43 @@ impl NativeView {
         };
         // Padding and border inset the panes from the bounds GPUI reports.
         let inset = properties.padding.unwrap_or(0.) + properties.border_width.unwrap_or(0.);
-        base.on_drag_move(
-            cx.listener(move |view, event: &DragMoveEvent<SplitDrag>, _, cx| {
-                if event.drag(cx).0 != node_id {
-                    return;
-                }
-                let bounds = event.bounds;
-                let (position, start, length) = if row {
-                    (event.event.position.x, bounds.origin.x, bounds.size.width)
-                } else {
-                    (event.event.position.y, bounds.origin.y, bounds.size.height)
-                };
-                let ratio = ratio_at(
-                    pixels(position),
-                    pixels(start) + inset,
-                    pixels(length) - 2. * inset,
-                    min_size,
-                );
-                if let Some(state) = view.splits.0.get_mut(&node_id) {
-                    state.drag_start.get_or_insert(state.ratio);
-                    if state.ratio != ratio {
-                        state.ratio = ratio;
-                        view.invalidate(cx);
+        let split = base
+            .on_drag_move(
+                cx.listener(move |view, event: &DragMoveEvent<SplitDrag>, _, cx| {
+                    if event.drag(cx).0 != node_id {
+                        return;
                     }
-                }
-            }),
-        )
-        .child(leading)
-        .child(divider)
-        .child(trailing)
+                    let bounds = event.bounds;
+                    let (position, start, length) = if row {
+                        (event.event.position.x, bounds.origin.x, bounds.size.width)
+                    } else {
+                        (event.event.position.y, bounds.origin.y, bounds.size.height)
+                    };
+                    let ratio = ratio_at(
+                        pixels(position),
+                        pixels(start) + inset,
+                        pixels(length) - 2. * inset,
+                        min_size,
+                    );
+                    if let Some(state) = view.splits.0.get_mut(&node_id) {
+                        state.drag_start.get_or_insert(state.ratio);
+                        if state.ratio != ratio {
+                            state.ratio = ratio;
+                            view.invalidate(cx);
+                        }
+                    }
+                }),
+            )
+            .child(leading)
+            .child(divider)
+            .child(trailing)
+            .into_any_element();
+        MeasureSplit {
+            child: split,
+            available: current_available,
+            row,
+            inset,
+        }
         .into_any_element()
     }
 
@@ -643,7 +735,14 @@ pub(super) fn tab_order(
 
 #[cfg(test)]
 mod tests {
-    use super::{Step, limits, ratio_at, snapped, stepped};
+    use super::{Step, limits, pane_space, ratio_at, snapped, stepped};
+
+    #[test]
+    fn current_split_bounds_exclude_both_insets_and_divider() {
+        assert_eq!(pane_space(600., 0.), Some(594.));
+        assert_eq!(pane_space(430., 12.), Some(400.));
+        assert_eq!(pane_space(30., 12.), None);
+    }
 
     #[test]
     fn divider_ratio_follows_the_pointer_and_minimum_sizes() {

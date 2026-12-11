@@ -89,14 +89,23 @@ pub(super) fn beneath_modal(tree: &Tree, node: NodeId, modal: NodeId) -> bool {
     !tree.is_within(node, modal) && !tree.is_within(modal, node)
 }
 
-/// The disabled and hidden states of a node that has a role.
-pub(super) fn states(base: Stateful<Div>, disabled: bool, hidden: bool) -> Stateful<Div> {
-    Semantics {
+/// Apply states and update properties once the element has been prepainted.
+pub(super) fn states(
+    base: Stateful<Div>,
+    disabled: bool,
+    hidden: bool,
+    update: impl FnOnce(&mut accesskit::Node) + 'static,
+) -> Stateful<Div> {
+    let semantics = Semantics {
         disabled,
         hidden,
         ..Semantics::default()
-    }
-    .states(base)
+    };
+    base.a11y_synthetic_children(move |builder| {
+        let node = builder.parent_node();
+        semantics.write_states(node);
+        update(node);
+    })
 }
 
 /// What the accessibility tree reads from a node's element: its role, name,
