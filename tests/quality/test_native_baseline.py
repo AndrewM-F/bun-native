@@ -451,6 +451,26 @@ class ProvenanceTests(unittest.TestCase):
             [{"pid": pid, "identity": "gone-or-changed"}],
         )
 
+    @unittest.skipUnless(
+        sys.platform == "linux" and BASELINE.NATIVE_INPUT.proc_identity_matches(),
+        "Linux process IDs and /proc must share a PID namespace",
+    )
+    def test_sigterm_after_wait_lock_acquisition_does_not_strand_child(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "scripts/quality/baseline-signal-lock-control.py"),
+                "--current-only",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        )
+        current = json.loads(result.stdout)["cases"]["current"]
+        self.assertFalse(current["timeout"])
+        self.assertEqual(current["exit"], 42)
+
     @unittest.skipUnless(sys.platform != "win32", "POSIX SIGTERM semantics required")
     def test_sigterm_does_not_escape_the_subprocess_wait(self):
         class Trial:
