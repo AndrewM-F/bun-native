@@ -259,6 +259,18 @@ try {
       window.root,
       batch.create({ kind: 'button', text: 'Open dialog', style: { height: 40 } })
     )
+    const gapped = add(
+      window.root,
+      batch.create({
+        kind: 'split',
+        ratio: 0.5,
+        min_size: 50,
+        accessible_label: 'Gapped',
+        style: { width: 400, height: 50, flex_shrink: 0, gap: 8, padding: 4, border_width: 2 },
+      })
+    )
+    add(gapped, batch.create({ kind: 'box' }))
+    add(gapped, batch.create({ kind: 'box' }))
     return { split, action, search, fixed, open }
   })
   window.onInput(nodes.search, (event) => void searchValues.push(event.value))
@@ -393,6 +405,13 @@ try {
     }
     throw error
   }
+  const gappedTree = find(initial, 'separator', 'Gapped')
+    ? initial
+    : await poll('gapped split', (tree) => find(tree, 'separator', 'Gapped') !== undefined)
+  const gappedDivider = find(gappedTree, 'separator', 'Gapped')!
+  const gappedPanes = 400 - DIVIDER - 2 * (8 + 4 + 2)
+  near(gappedDivider.minimum, (50 / gappedPanes) * 100, 'gapped divider minimum')
+  near(gappedDivider.maximum, (1 - 50 / gappedPanes) * 100, 'gapped divider maximum')
   assert(!initial.some((node) => node.role === 'dialog'), 'no dialog before it opens')
   if (mac) {
     record('initialFocusedElement', await focusedField('initial focused element', TITLE, 'typed'))

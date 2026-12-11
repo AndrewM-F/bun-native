@@ -348,8 +348,8 @@ fn pixels(value: Pixels) -> f64 {
     f64::from(f32::from(value))
 }
 
-fn pane_space(length: f64, inset: f64) -> Option<f64> {
-    let available = length - 2. * inset - SPLIT_DIVIDER;
+fn pane_space(length: f64, inset: f64, gap: f64) -> Option<f64> {
+    let available = length - 2. * (inset + gap) - SPLIT_DIVIDER;
     (available > 0.).then_some(available)
 }
 
@@ -359,6 +359,7 @@ struct MeasureSplit {
     available: Rc<Cell<Option<f64>>>,
     row: bool,
     inset: f64,
+    gap: f64,
 }
 
 impl IntoElement for MeasureSplit {
@@ -405,7 +406,8 @@ impl Element for MeasureSplit {
         } else {
             bounds.size.height
         };
-        self.available.set(pane_space(pixels(length), self.inset));
+        self.available
+            .set(pane_space(pixels(length), self.inset, self.gap));
         self.child.prepaint(window, cx);
     }
 
@@ -570,11 +572,13 @@ impl NativeView {
         }
         let measured = current_available.clone();
         let divider = super::accessibility::states(divider, false, modal.hidden(), move |node| {
-            if let Some(available) = measured.get() {
-                let (low, high) = limits(available, min_size);
-                node.set_min_numeric_value(low * 100.);
-                node.set_max_numeric_value(high * 100.);
-            }
+            let (low, high) = match measured.get() {
+                Some(available) => limits(available, min_size),
+                None if min_size > 0. => (0.5, 0.5),
+                None => (0., 1.),
+            };
+            node.set_min_numeric_value(low * 100.);
+            node.set_max_numeric_value(high * 100.);
         });
         let divider = assistive(divider, node_id, row, cx);
         let step = |delta: f64, axis: bool| Step::By { row: axis, delta };
@@ -634,6 +638,7 @@ impl NativeView {
             available: current_available,
             row,
             inset,
+            gap: properties.gap.unwrap_or(0.),
         }
         .into_any_element()
     }
@@ -738,10 +743,10 @@ mod tests {
     use super::{Step, limits, pane_space, ratio_at, snapped, stepped};
 
     #[test]
-    fn current_split_bounds_exclude_both_insets_and_divider() {
-        assert_eq!(pane_space(600., 0.), Some(594.));
-        assert_eq!(pane_space(430., 12.), Some(400.));
-        assert_eq!(pane_space(30., 12.), None);
+    fn current_split_bounds_exclude_insets_gaps_and_divider() {
+        assert_eq!(pane_space(600., 0., 0.), Some(594.));
+        assert_eq!(pane_space(446., 12., 8.), Some(400.));
+        assert_eq!(pane_space(46., 12., 8.), None);
     }
 
     #[test]
