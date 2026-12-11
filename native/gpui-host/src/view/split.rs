@@ -348,18 +348,23 @@ fn pixels(value: Pixels) -> f64 {
     f64::from(f32::from(value))
 }
 
-fn pane_space(length: f64, inset: f64, gap: f64) -> Option<f64> {
-    let available = length - 2. * (inset + gap) - SPLIT_DIVIDER;
-    (available > 0.).then_some(available)
+#[derive(Default)]
+struct SplitMeasurement {
+    layouts: [Cell<Option<LayoutId>>; 2],
+    available: Cell<Option<f64>>,
 }
 
-/// Measure the current split before its children contribute accessibility.
+#[derive(Clone, Copy)]
+enum MeasureRole {
+    Split { row: bool },
+    Pane { index: usize },
+}
+
+/// Capture pane layouts and measure them before child accessibility is built.
 struct MeasureSplit {
     child: AnyElement,
-    available: Rc<Cell<Option<f64>>>,
-    row: bool,
-    inset: f64,
-    gap: f64,
+    measurement: Rc<SplitMeasurement>,
+    role: MeasureRole,
 }
 
 impl IntoElement for MeasureSplit {
@@ -389,25 +394,38 @@ impl Element for MeasureSplit {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
+        let layout = self.child.request_layout(window, cx);
+        if let MeasureRole::Pane { index } = self.role {
+            self.measurement.layouts[index].set(Some(layout));
+        }
+        (layout, ())
     }
 
     fn prepaint(
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        _: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        let length = if self.row {
-            bounds.size.width
-        } else {
-            bounds.size.height
-        };
-        self.available
-            .set(pane_space(pixels(length), self.inset, self.gap));
+        if let MeasureRole::Split { row } = self.role {
+            let available = self.measurement.layouts[0]
+                .get()
+                .zip(self.measurement.layouts[1].get())
+                .and_then(|(leading, trailing)| {
+                    let first = window.layout_bounds(leading).size;
+                    let second = window.layout_bounds(trailing).size;
+                    let total = if row {
+                        pixels(first.width) + pixels(second.width)
+                    } else {
+                        pixels(first.height) + pixels(second.height)
+                    };
+                    (total > 0.).then_some(total)
+                });
+            self.measurement.available.set(available);
+        }
         self.child.prepaint(window, cx);
     }
 
@@ -462,7 +480,7 @@ impl NativeView {
             .then(|| snapped(ratio, state.available(), min_size, viewport.scale()))
             .flatten();
         let panes = state.panes.clone();
-        let current_available = Rc::new(Cell::new(None));
+        let measurement = Rc::new(SplitMeasurement::default());
         let focus = state.focus.clone();
         let (low, high) = state
             .available()
@@ -516,7 +534,7 @@ impl NativeView {
             // follows the model child, so layout evidence keeps index 0.
             let panes = panes.clone();
             let stale = stale.clone();
-            pane.child(
+            let pane = pane.child(
                 canvas(
                     move |bounds, window, _| {
                         let size = if row {
@@ -538,7 +556,13 @@ impl NativeView {
                 .top_0()
                 .left_0()
                 .size_full(),
-            )
+            );
+            MeasureSplit {
+                child: pane.into_any_element(),
+                measurement: measurement.clone(),
+                role: MeasureRole::Pane { index },
+            }
+            .into_any_element()
         };
         let leading = pane(0, ratio, cx);
         let trailing = pane(1, 1. - ratio, cx);
@@ -570,9 +594,9 @@ impl NativeView {
         if let Some(label) = node.element().accessible_label() {
             divider = divider.aria_label(label.to_owned());
         }
-        let measured = current_available.clone();
+        let measured = measurement.clone();
         let divider = super::accessibility::states(divider, false, modal.hidden(), move |node| {
-            let (low, high) = match measured.get() {
+            let (low, high) = match measured.available.get() {
                 Some(available) => limits(available, min_size),
                 None if min_size > 0. => (0.5, 0.5),
                 None => (0., 1.),
@@ -635,10 +659,8 @@ impl NativeView {
             .into_any_element();
         MeasureSplit {
             child: split,
-            available: current_available,
-            row,
-            inset,
-            gap: properties.gap.unwrap_or(0.),
+            measurement,
+            role: MeasureRole::Split { row },
         }
         .into_any_element()
     }
@@ -740,14 +762,7 @@ pub(super) fn tab_order(
 
 #[cfg(test)]
 mod tests {
-    use super::{Step, limits, pane_space, ratio_at, snapped, stepped};
-
-    #[test]
-    fn current_split_bounds_exclude_insets_gaps_and_divider() {
-        assert_eq!(pane_space(600., 0., 0.), Some(594.));
-        assert_eq!(pane_space(446., 12., 8.), Some(400.));
-        assert_eq!(pane_space(46., 12., 8.), None);
-    }
+    use super::{Step, limits, ratio_at, snapped, stepped};
 
     #[test]
     fn divider_ratio_follows_the_pointer_and_minimum_sizes() {
