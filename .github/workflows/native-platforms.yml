@@ -171,13 +171,48 @@ jobs:
                 $code = $LASTEXITCODE
                 "$($case.label) $($runtime.label) exit $code" | Add-Content (Join-Path $env:REFS_CONTROL 'exit-codes.txt')
                 $report = Get-Content -Raw $output | ConvertFrom-Json
-                if ($report.root -ne $dir -or @($report.results).Count -ne 60) { throw 'Incorrect control root or incomplete results' }
+                if ($report.root -ne $dir -or @($report.results).Count -ne 60 -or @($report.missingControls).Count -ne 4) { throw 'Incorrect control root or incomplete results' }
                 foreach ($result in $report.results) {
                   if ($result.target -ne (Join-Path $dir "$($result.method)-$($result.shape)-$($result.iteration)") -or $result.sentinel -ne (Join-Path $dir "sentinel-$($result.method)-$($result.iteration)")) { throw 'Control target escaped its private directory' }
                 }
                 $failures = @($report.results | Where-Object { $_.error -or $_.remains -or -not $_.sentinelIntact })
-                if (($code -eq 0) -ne ($failures.Count -eq 0)) { throw 'Control exit code disagrees with outcomes' }
-                if ($runtime.label -in @('node', 'candidate', 'candidate-aot') -and $failures.Count -ne 0) { $requiredFailures += "$($case.label) $($runtime.label): $($failures.Count) failures" }
+                $missingFailures = @($report.missingControls | Where-Object { $_.remains -or ($_.force -and $_.error) -or (-not $_.force -and $_.error.code -ne 'ENOENT') })
+                if (($code -eq 0) -ne ($failures.Count -eq 0 -and $missingFailures.Count -eq 0)) { throw 'Control exit code disagrees with outcomes' }
+                if ($runtime.label -in @('node', 'candidate', 'candidate-aot') -and ($failures.Count -ne 0 -or $missingFailures.Count -ne 0)) { $requiredFailures += "$($case.label) $($runtime.label): $($failures.Count) failures, $($missingFailures.Count) missing-path failures" }
+                # A held, read-only file must survive failed recursive removal and retain
+                # its attributes. This does not prove that the legacy attribute-clearing
+                # branch was reached: sharing can reject the initial open instead.
+                $lockRoot = Join-Path $caseRoot ("locked-" + $runtime.label)
+                $victim = Join-Path $lockRoot 'victim'
+                New-Item -ItemType Directory $victim -Force | Out-Null
+                $held = Join-Path $victim 'held.txt'
+                [IO.File]::WriteAllText($held, 'preserve')
+                [IO.File]::SetAttributes($held, [IO.FileAttributes]::ReadOnly)
+                $handle = [IO.File]::Open($held, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+                try {
+                  $env:BN_REFS_ROOT = $lockRoot
+                  $env:BN_REFS_SINGLE = '1'
+                  $lockOut = Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label)-held.json"
+                  if ($runtime.compiled) { & $runtime.exe | Out-File -Encoding utf8 $lockOut } else { & $runtime.exe 'tests/native/windows-refs-current.mjs' | Out-File -Encoding utf8 $lockOut }
+                  $exit = $LASTEXITCODE
+                  $heldReport = Get-Content -Raw $lockOut | ConvertFrom-Json
+                  $present = Test-Path -LiteralPath $held
+                  $readonly = $present -and (([IO.File]::GetAttributes($held) -band [IO.FileAttributes]::ReadOnly) -ne 0)
+                  @{present=$present; readonly=$readonly; exit=$exit} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label)-held-state.json")
+                  if ($exit -ne 0 -or !$heldReport.error -or !$present -or !$readonly) { $requiredFailures += "$($case.label) $($runtime.label) held readonly file" }
+                } finally {
+                  $handle.Dispose()
+                  Remove-Item Env:BN_REFS_SINGLE -ErrorAction SilentlyContinue
+                }
+                # The junction target and every replacement candidate stay in a unique
+                # directory on the filesystem under test. Only the disposable sentinel
+                # is at risk if traversal follows a raced junction.
+                $env:BN_REFS_RACE_ROOT = Join-Path $caseRoot ("race-" + $runtime.label)
+                $env:BN_REFS_RACE_RUNTIME = $runtime.exe
+                $env:BN_REFS_RACE_SCRIPT = (Resolve-Path 'tests/native/windows-refs-current.mjs').Path
+                $env:BN_REFS_RACE_COMPILED = if ($runtime.compiled) { '1' } else { '0' }
+                node tests/native/windows-refs-race.mjs | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($runtime.label)-race.json")
+                if ($LASTEXITCODE -ne 0) { $requiredFailures += "$($case.label) $($runtime.label) junction replacement stress" }
               }
             } finally {
               node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $caseRoot

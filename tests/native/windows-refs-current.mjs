@@ -14,6 +14,18 @@ import { isAbsolute, join } from 'node:path'
 const root = process.env.BN_REFS_ROOT
 if (!root || !isAbsolute(root)) throw new Error('Expected an absolute private control directory')
 mkdirSync(root, { recursive: true })
+// The driver fixes the name under its owned root; no caller supplies a deletion path.
+if (process.env.BN_REFS_SINGLE === '1') {
+  const target = join(root, 'victim')
+  let error = null
+  try {
+    rmSync(target, { recursive: true, force: true })
+  } catch (cause) {
+    error = { code: cause.code, message: cause.message }
+  }
+  console.log(JSON.stringify({ target, error, remains: existsSync(target) }))
+  process.exit(0)
+}
 const results = []
 for (const method of ['async', 'sync']) {
   for (const shape of ['empty', 'file', 'nested', 'readonly', 'junction', 'missing']) {
@@ -59,12 +71,31 @@ for (const method of ['async', 'sync']) {
     }
   }
 }
+const missingControls = []
+for (const method of ['async', 'sync']) {
+  for (const force of [false, true]) {
+    const target = join(root, `missing-control-${method}-${force}`)
+    let error = null
+    try {
+      if (method === 'async') await rm(target, { recursive: true, force })
+      else rmSync(target, { recursive: true, force })
+    } catch (cause) {
+      error = { code: cause.code, message: cause.message }
+    }
+    missingControls.push({ method, force, target, error, remains: existsSync(target) })
+  }
+}
 console.log(
   JSON.stringify(
-    { bun: process.versions.bun ?? null, node: process.version, root, results },
+    { bun: process.versions.bun ?? null, node: process.version, root, results, missingControls },
     null,
     2
   )
 )
-if (results.some((result) => result.error || result.remains || !result.sentinelIntact))
+if (
+  results.some((result) => result.error || result.remains || !result.sentinelIntact) ||
+  missingControls.some(
+    ({ force, error, remains }) => remains || (force ? error !== null : error?.code !== 'ENOENT')
+  )
+)
   process.exitCode = 1
