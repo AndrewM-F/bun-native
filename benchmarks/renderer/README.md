@@ -13,8 +13,9 @@ source identities and process cleanup reports. Protocol changes run a candidate
 comparison with interleaved controls; harness changes run a same-source A/A
 control using one host and AOT client. Documentation-only changes skip the
 expensive run. Manual dispatch requires an ancestor SHA and an explicit matching
-source scope; unrelated changes are rejected. The control reports noise, not a
-performance gain.
+source scope. The A/A mode accepts an unchanged commit or harness-only changes;
+unrelated changes and protocol-changing A/A requests are rejected. The control
+reports noise, not a performance gain.
 
 `commit.ts` mounts a shared `@bun-native/renderer` root in rows of
 `box > [text > text-node, button(onClick)]` and measures one acknowledged commit

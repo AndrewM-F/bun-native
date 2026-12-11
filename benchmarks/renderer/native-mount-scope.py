@@ -30,17 +30,23 @@ def scope(changed):
     return "skip"
 
 
+def select_mode(changed, requested=None):
+    selected = scope(changed)
+    if requested == "aa" and selected in ("skip", "aa"):
+        return "aa"
+    if requested and selected != requested:
+        raise ValueError(
+            f"Requested {requested} control, but source scope is {selected}"
+        )
+    return selected
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("changed", type=Path)
     parser.add_argument("--mode", choices=("ab", "aa"))
     args = parser.parse_args()
-    selected = scope(set(args.changed.read_text().splitlines()))
-    if args.mode and selected != args.mode:
-        raise ValueError(
-            f"Requested {args.mode} control, but source scope is {selected}"
-        )
-    print(selected)
+    print(select_mode(set(args.changed.read_text().splitlines()), args.mode))
 
 
 if __name__ == "__main__":
