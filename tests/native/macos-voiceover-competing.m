@@ -61,6 +61,7 @@ static NSDictionary *snapshot(pid_t requested, pid_t competitor) {
 @interface Control : NSObject <NSApplicationDelegate>
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, copy) NSString *readyPath;
+@property(nonatomic, copy) NSString *activationPath;
 @end
 @implementation Control
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
@@ -73,6 +74,16 @@ static NSDictionary *snapshot(pid_t requested, pid_t competitor) {
   [self.window makeKeyAndOrderFront:nil];
   [self.window makeFirstResponder:field];
   [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateAllWindows];
+  // Activate from inside the owned app after the fixture requests it. The
+  // external oracle still independently verifies the frontmost PID.
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:20];
+  [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) {
+    if (deadline.timeIntervalSinceNow < 0) { [timer invalidate]; return; }
+    if (![[NSFileManager defaultManager] fileExistsAtPath:self.activationPath]) return;
+    [self.window makeKeyAndOrderFront:nil];
+    [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps];
+    if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid()) [timer invalidate];
+  }];
   NSError *error = nil;
   NSString *pid = [NSString stringWithFormat:@"%d", getpid()];
   if (![pid writeToFile:self.readyPath atomically:YES encoding:NSUTF8StringEncoding error:&error]) { NSLog(@"%@", error); [NSApp terminate:nil]; }
@@ -86,10 +97,10 @@ int main(int argc, const char *argv[]) {
       if (!json) return 1;
       fwrite(json.bytes, 1, json.length, stdout); fputc('\n', stdout); return 0;
     }
-    if (argc != 2) return 2;
+    if (argc != 3) return 2;
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-    __attribute__((objc_precise_lifetime)) Control *delegate = [Control new]; delegate.readyPath = [NSString stringWithUTF8String:argv[1]];
+    __attribute__((objc_precise_lifetime)) Control *delegate = [Control new]; delegate.readyPath = [NSString stringWithUTF8String:argv[1]]; delegate.activationPath = [NSString stringWithUTF8String:argv[2]];
     NSApp.delegate = delegate;
     [NSApp run];
     return 0;

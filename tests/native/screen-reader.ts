@@ -846,7 +846,8 @@ try {
     competition.fixturePid = pid
     if (variant === 'competitor') {
       const ready = join(evidence, 'competing-window.ready')
-      competing = Bun.spawn([control!, ready], {
+      const activate = join(evidence, 'competing-window.activate')
+      competing = Bun.spawn([control!, ready, activate], {
         stdin: 'ignore',
         stdout: 'ignore',
         stderr: 'pipe',
@@ -860,6 +861,7 @@ try {
       competition.competitorPid = Number(readFileSync(ready, 'utf8'))
       if (competition.competitorPid !== competing.pid)
         throw new Error('Competing control PID mismatch')
+      writeFileSync(activate, 'activate\n', { flag: 'wx' })
       await reader.attach(competing.pid)
       await snapshot('competitor-activated')
       await waitFor(
