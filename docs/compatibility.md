@@ -40,9 +40,9 @@ names, or when two sources for one pin disagree.
 | `gpui`               | `0.2.2`                                    | [`toolchain.json`][toolchain] `gpui.version`                                                                         |
 | `solid-js`           | `1.9.20`                                   | [`@bun-native/solid`][solid-pin] and root `package.json`                                                             |
 | `babel-preset-solid` | `1.9.19`                                   | [`@bun-native/solid`][solid-pin] and root `package.json`; Babel 8 stays excluded under [#316][i316]                  |
-| `@babel/core`        | `7.29.13`                                  | [`@bun-native/solid`][solid-pin] and root `package.json`                                                             |
+| `@babel/core`        | `7.29.17`                                  | [`@bun-native/solid`][solid-pin] and root `package.json`                                                             |
 | `react`              | `19.3.1`                                   | [`@bun-native/react`][react-pin] and root `package.json`                                                             |
-| `oxlint`             | `1.95.0`                                   | root [`package.json`][root-manifest] `devDependencies`, the packaged CLI dependency and standalone consumer projects |
+| `oxlint`             | `1.96.0`                                   | root [`package.json`][root-manifest] `devDependencies`, the packaged CLI dependency and standalone consumer projects |
 | `react-reconciler`   | `0.34.0`                                   | [`@bun-native/react`][react-pin]                                                                                     |
 | `native protocol`    | `12`                                       | [`PROTOCOL_VERSION`][protocol-schema], generated into TypeScript and Rust, which must match                          |
 

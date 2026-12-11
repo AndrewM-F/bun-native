@@ -95,11 +95,11 @@ test('a verified package set becomes publishable package directories in dependen
     expect(Object.keys(react.peerDependencies ?? {})).toContain('react')
     // The Solid build transform ships with the Solid adapter; the CLI carries no Babel.
     const cli = JSON.parse(readFileSync(join(output, 'cli', 'package.json'), 'utf8'))
-    expect(cli.dependencies).toEqual({ oxlint: '1.95.0' })
+    expect(cli.dependencies).toEqual({ oxlint: '1.96.0' })
     const solid = JSON.parse(readFileSync(join(output, 'solid', 'package.json'), 'utf8'))
     expect(solid.exports['./build']).toBe('./src/build.ts')
     expect(solid.dependencies).toMatchObject({
-      '@babel/core': '7.29.13',
+      '@babel/core': '7.29.17',
       'babel-preset-solid': '1.9.19',
     })
     expect(solid.peerDependencies).toEqual({ 'solid-js': '1.9.20' })
