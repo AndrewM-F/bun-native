@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.37.26](https://github.com/AndrewM-F/bun-native/compare/v0.37.25...v0.37.26) (2026-12-11)
+
+
+### Bug Fixes
+
+* **accessibility:** measure split limits before exposure ([#922](https://github.com/AndrewM-F/bun-native/issues/922)) ([65de282](https://github.com/AndrewM-F/bun-native/commit/65de2826cdc9de763e69797b87dc4c8b2f875260))
+* **ci:** compare renderer changes against PR base ([#923](https://github.com/AndrewM-F/bun-native/issues/923)) ([6ff6178](https://github.com/AndrewM-F/bun-native/commit/6ff6178742c1c3a98a7f88ca781f44ce86256ea9))
+
 ## [0.37.25](https://github.com/AndrewM-F/bun-native/compare/v0.37.24...v0.37.25) (2026-12-09)
 
 
