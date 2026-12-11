@@ -63,6 +63,45 @@ class HashTraceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "source differs"):
                 correlate_module.correlate(left, right, "original")
 
+    def test_joins_hashes_without_assuming_trace_file_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            logged, hashed = root / "logged", root / "hashed"
+            for folder in (logged, hashed):
+                folder.mkdir()
+                (folder / "original-hashes.json").write_text(
+                    json.dumps([{"Hash": "a" * 64}] * 3)
+                )
+            log = logged / "original-baseline-vs-trace/ab-00-candidate"
+            log.mkdir(parents=True)
+            (log / "output.log").write_text(
+                "DFG(Driver) compiling render#AAAABA:[0x2->0x4]\n"
+            )
+            trial = hashed / "original-baseline-vs-trace/ab-00-candidate"
+            trace_dir = trial / "collector-trace"
+            trace_dir.mkdir(parents=True)
+            trace_data = bytearray(trace([(1, 2, 23), (1, 3, 24), (2, 62, 25)]))
+            trace_data[: module.HEADER.size] = module.HEADER.pack(
+                b"BNGCTRC1", 1, module.RECORD.size, 4, 3, 3
+            )
+            (trace_dir / "bn-gc-7-4.bin").write_bytes(trace_data)
+            (trial / "result.json").write_text(
+                json.dumps(
+                    {
+                        "status": "failed",
+                        "retentionObservation": {
+                            "stillAddresses": {"297": "0x3"},
+                            "secondObservationTraceFiles": [
+                                "bn-gc-7-4.bin",
+                                "bn-gc-7-1.bin",
+                            ],
+                        },
+                    }
+                )
+            )
+            result = correlate_module.correlate(logged, hashed, "original")
+            self.assertEqual(result["matches"][0]["namesFromSeparateLog"], ["render"])
+
 
 if __name__ == "__main__":
     unittest.main()

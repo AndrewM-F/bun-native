@@ -55,9 +55,14 @@ def correlate(log_root: Path, hash_root: Path, variant: str) -> dict:
         files = observation["secondObservationTraceFiles"]
         counts["trials"] += 1
         counts[f"status_{result['status']}"] += 1
-        if not files:
-            raise ValueError("missing second observation trace")
-        trace = hash_trace.analyze(trial / "collector-trace" / files[-1])
+        second_epoch = [
+            name for name in files if re.fullmatch(r"bn-gc-\d+-4\.bin", name)
+        ]
+        if len(second_epoch) != 1:
+            raise ValueError("missing or ambiguous second observation trace")
+        trace = hash_trace.analyze(trial / "collector-trace" / second_epoch[0])
+        if trace["epoch"] != 4:
+            raise ValueError("second observation trace has the wrong epoch")
         for index, address in survivors.items():
             for plan in trace["plans"]:
                 if address not in plan["values"]:
