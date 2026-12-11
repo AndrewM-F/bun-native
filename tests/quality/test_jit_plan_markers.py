@@ -86,6 +86,9 @@ class JitPlanMarkersTests(unittest.TestCase):
             analyzer.analyze(with_value, True)["conditionalValues"],
             [{"plan": "0x20", "value": "0x40"}],
         )
+        unmatched = with_value[: -r.size] + r.pack(0x21, 0x40, 24, 0)
+        with self.assertRaisesRegex(ValueError, "lacks its plan marker"):
+            analyzer.analyze(unmatched, True)
         invalid = [
             valid[:-1],
             h.pack(b"BNGCTRC1", 1, r.size, 7, 4, 3) + valid[h.size :],

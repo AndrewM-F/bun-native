@@ -43,6 +43,10 @@ def analyze(data: bytes, require_marker: bool = False) -> dict:
         raise ValueError("positive marker control was not observed")
     if owner_counts != plan_counts:
         raise ValueError("incomplete conditional markers")
+    if {plan for plan, _ in values} - {
+        plan for info in blocks.values() for plan in info["plans"]
+    }:
+        raise ValueError("conditional value lacks its plan marker")
     return {
         "epoch": epoch,
         "kind": "conditional plan visitation; not a root or survivor path",

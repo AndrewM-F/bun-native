@@ -149,6 +149,10 @@ def inspect_collector_traces(
                         image_pcs.add(source)
         if jit_plan_markers and owner_counts != plan_counts:
             raise ValueError("Incomplete conditional JIT plan markers")
+        if jit_plan_markers and {plan for plan, _ in conditional_values} - {
+            plan for block_plans in plans.values() for plan in block_plans
+        }:
+            raise ValueError("Conditional value lacks its JIT plan marker")
         if root_callers and callers != null_parents:
             raise ValueError("Null-parent appends and caller records disagree")
         if parent_stacks and (
