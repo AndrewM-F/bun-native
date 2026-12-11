@@ -14,8 +14,9 @@ use bun_native_protocol::{
     Direction, Element as NativeElement, Event, NodeId, ResizeSource, SPLIT_DIVIDER, Style, Tree,
 };
 use gpui::{
-    AnyElement, App, Context, Div, DragMoveEvent, ElementId, Empty, FocusHandle, KeyBinding,
-    MouseButton, Pixels, Role, Size, Stateful, Window, actions, canvas, div, prelude::*, px, rgb,
+    AnyElement, App, Bounds, Context, Div, DragMoveEvent, Element, ElementId, Empty, FocusHandle,
+    GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, Pixels, Role, Size,
+    Stateful, Window, actions, canvas, div, prelude::*, px, rgb,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -347,6 +348,101 @@ fn pixels(value: Pixels) -> f64 {
     f64::from(f32::from(value))
 }
 
+#[derive(Default)]
+struct SplitMeasurement {
+    layouts: [Cell<Option<LayoutId>>; 2],
+    available: Cell<Option<f64>>,
+}
+
+#[derive(Clone, Copy)]
+enum MeasureRole {
+    Split { row: bool },
+    Pane { index: usize },
+}
+
+/// Capture pane layouts and measure them before child accessibility is built.
+struct MeasureSplit {
+    child: AnyElement,
+    measurement: Rc<SplitMeasurement>,
+    role: MeasureRole,
+}
+
+impl IntoElement for MeasureSplit {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for MeasureSplit {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let layout = self.child.request_layout(window, cx);
+        if let MeasureRole::Pane { index } = self.role {
+            self.measurement.layouts[index].set(Some(layout));
+        }
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let MeasureRole::Split { row } = self.role {
+            let available = self.measurement.layouts[0]
+                .get()
+                .zip(self.measurement.layouts[1].get())
+                .and_then(|(leading, trailing)| {
+                    let first = window.layout_bounds(leading).size;
+                    let second = window.layout_bounds(trailing).size;
+                    let total = if row {
+                        pixels(first.width) + pixels(second.width)
+                    } else {
+                        pixels(first.height) + pixels(second.height)
+                    };
+                    (total > 0.).then_some(total)
+                });
+            self.measurement.available.set(available);
+        }
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
 impl NativeView {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn split(
@@ -384,6 +480,7 @@ impl NativeView {
             .then(|| snapped(ratio, state.available(), min_size, viewport.scale()))
             .flatten();
         let panes = state.panes.clone();
+        let measurement = Rc::new(SplitMeasurement::default());
         let focus = state.focus.clone();
         let (low, high) = state
             .available()
@@ -437,7 +534,7 @@ impl NativeView {
             // follows the model child, so layout evidence keeps index 0.
             let panes = panes.clone();
             let stale = stale.clone();
-            pane.child(
+            let pane = pane.child(
                 canvas(
                     move |bounds, window, _| {
                         let size = if row {
@@ -459,7 +556,13 @@ impl NativeView {
                 .top_0()
                 .left_0()
                 .size_full(),
-            )
+            );
+            MeasureSplit {
+                child: pane.into_any_element(),
+                measurement: measurement.clone(),
+                role: MeasureRole::Pane { index },
+            }
+            .into_any_element()
         };
         let leading = pane(0, ratio, cx);
         let trailing = pane(1, 1. - ratio, cx);
@@ -491,7 +594,16 @@ impl NativeView {
         if let Some(label) = node.element().accessible_label() {
             divider = divider.aria_label(label.to_owned());
         }
-        let divider = super::accessibility::states(divider, false, modal.hidden());
+        let measured = measurement.clone();
+        let divider = super::accessibility::states(divider, false, modal.hidden(), move |node| {
+            let (low, high) = match measured.available.get() {
+                Some(available) => limits(available, min_size),
+                None if min_size > 0. => (0.5, 0.5),
+                None => (0., 1.),
+            };
+            node.set_min_numeric_value(low * 100.);
+            node.set_max_numeric_value(high * 100.);
+        });
         let divider = assistive(divider, node_id, row, cx);
         let step = |delta: f64, axis: bool| Step::By { row: axis, delta };
         let divider = bind::<DividerLeft>(divider, node_id, step(-KEYBOARD_STEP, true), row, cx);
@@ -514,35 +626,42 @@ impl NativeView {
         };
         // Padding and border inset the panes from the bounds GPUI reports.
         let inset = properties.padding.unwrap_or(0.) + properties.border_width.unwrap_or(0.);
-        base.on_drag_move(
-            cx.listener(move |view, event: &DragMoveEvent<SplitDrag>, _, cx| {
-                if event.drag(cx).0 != node_id {
-                    return;
-                }
-                let bounds = event.bounds;
-                let (position, start, length) = if row {
-                    (event.event.position.x, bounds.origin.x, bounds.size.width)
-                } else {
-                    (event.event.position.y, bounds.origin.y, bounds.size.height)
-                };
-                let ratio = ratio_at(
-                    pixels(position),
-                    pixels(start) + inset,
-                    pixels(length) - 2. * inset,
-                    min_size,
-                );
-                if let Some(state) = view.splits.0.get_mut(&node_id) {
-                    state.drag_start.get_or_insert(state.ratio);
-                    if state.ratio != ratio {
-                        state.ratio = ratio;
-                        view.invalidate(cx);
+        let split = base
+            .on_drag_move(
+                cx.listener(move |view, event: &DragMoveEvent<SplitDrag>, _, cx| {
+                    if event.drag(cx).0 != node_id {
+                        return;
                     }
-                }
-            }),
-        )
-        .child(leading)
-        .child(divider)
-        .child(trailing)
+                    let bounds = event.bounds;
+                    let (position, start, length) = if row {
+                        (event.event.position.x, bounds.origin.x, bounds.size.width)
+                    } else {
+                        (event.event.position.y, bounds.origin.y, bounds.size.height)
+                    };
+                    let ratio = ratio_at(
+                        pixels(position),
+                        pixels(start) + inset,
+                        pixels(length) - 2. * inset,
+                        min_size,
+                    );
+                    if let Some(state) = view.splits.0.get_mut(&node_id) {
+                        state.drag_start.get_or_insert(state.ratio);
+                        if state.ratio != ratio {
+                            state.ratio = ratio;
+                            view.invalidate(cx);
+                        }
+                    }
+                }),
+            )
+            .child(leading)
+            .child(divider)
+            .child(trailing)
+            .into_any_element();
+        MeasureSplit {
+            child: split,
+            measurement,
+            role: MeasureRole::Split { row },
+        }
         .into_any_element()
     }
 
