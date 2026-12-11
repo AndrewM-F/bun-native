@@ -58,6 +58,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: native-platforms-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && (inputs.running-update && '-running-update' || inputs.filetime-repro && '-filetime-repro' || inputs.filetime-rounding && '-filetime-rounding' || '') || '' }}
@@ -79,19 +80,56 @@ jobs:
       - uses: ./.github/actions/native-toolchain
         with:
           rust: 'false'
-      - name: Prepare current Bun and inspected AOT control
+      - name: Download and verify the source-matched runtimes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'bun-native-refs-current'
           New-Item -ItemType Directory $root | Out-Null
           "REFS_CONTROL=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $runs = @(
+            @{label='baseline'; id='47292513975'; head='b5b206e3db4bb91e3f0e2e66b4117ae25394db4a'; artifact='windows-canary-source-baseline-runtime'},
+            @{label='candidate'; id='48884040902'; head='10c10ee82d420620147951ec460e91a002fea188'; artifact='windows-current-refs-source-runtime'}
+          )
+          foreach ($run in $runs) {
+            $info = gh run view $run.id --json status,conclusion,event,headSha,workflowName | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $info.status -ne 'completed' -or $info.conclusion -ne 'success' -or $info.event -ne 'workflow_dispatch' -or $info.headSha -cne $run.head -or $info.workflowName -ne 'Benchmark comparison') { throw "Unverified $($run.label) build identity" }
+            $dir = Join-Path $root $run.label
+            gh run download $run.id --name $run.artifact --dir $dir
+            if ($LASTEXITCODE -ne 0) { throw "Could not download $($run.label) runtime" }
+            $runtime = @(Get-ChildItem $dir -Recurse -File -Filter bun.exe)
+            $receipt = @(Get-ChildItem $dir -Recurse -File -Filter canary-runtime-hash.json)
+            $adjustments = @(Get-ChildItem $dir -Recurse -File -Filter canary-build-adjustments.json)
+            if ($runtime.Count -ne 1 -or $receipt.Count -ne 1 -or $adjustments.Count -ne 1) { throw "Missing or ambiguous $($run.label) identity" }
+            $hash = Get-Content -Raw $receipt[0].FullName | ConvertFrom-Json
+            if ($hash.Algorithm -ne 'SHA256' -or (Get-FileHash -Algorithm SHA256 $runtime[0].FullName).Hash -cne $hash.Hash) { throw "Unexpected $($run.label) runtime digest" }
+            if ((& $runtime[0].FullName -e 'process.stdout.write(Bun.revision)') -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $LASTEXITCODE -ne 0) { throw "Unexpected $($run.label) revision" }
+            "$($run.label.ToUpperInvariant())_BUN=$($runtime[0].FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          }
+          $base = (Get-ChildItem (Join-Path $root 'baseline') -Recurse -Filter canary-build-adjustments.json).FullName
+          $candidate = (Get-ChildItem (Join-Path $root 'candidate') -Recurse -Filter canary-build-adjustments.json).FullName
+          if ((Get-FileHash -Algorithm SHA256 $base).Hash -cne (Get-FileHash -Algorithm SHA256 $candidate).Hash) { throw 'Source build adjustments differ' }
+          $refs = @(Get-ChildItem (Join-Path $root 'candidate') -Recurse -Filter canary-refs-adjustments.json)
+          if ($refs.Count -ne 1) { throw 'Missing candidate source adjustment identity' }
+          $manifest = Get-Content -Raw $refs[0].FullName | ConvertFrom-Json
+          if ($manifest.bun -cne 'eb788fcfeac80f6e701a25086672237775e02fe3' -or $manifest.modOriginal -cne 'e91980a09c61db0b0a41c3a770e1b5d2bdf4d63e3ce790c9ad33d4b169cab432' -or $manifest.modAdjusted -cne 'dbc3bf888fc4c20b4cc4422ed37841a7d2bdb5b448dc6917057f8931ecda61d5' -or $manifest.fsOriginal -cne 'e05e9d77ac08cef1ad87c63078bc722c6fd88d900b79198198e595fce888eb9e' -or $manifest.fsAdjusted -cne '27b25a1bc8dae586dac5afc2cbbd382b85512295034d089977c88ebb9993b217') { throw 'Unexpected source patch identity' }
+      - name: Prepare current Bun and inspected AOT control
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'bun-native-refs-current'
           bun --revision | Out-File (Join-Path $root 'bun-revision.txt')
           node --version | Out-File (Join-Path $root 'node-version.txt')
           Get-ComputerInfo | Select-Object OsName,OsVersion,OsBuildNumber,CsProcessors | ConvertTo-Json -Depth 5 | Out-File (Join-Path $root 'environment.json')
-          $env:REFS_AOT = Join-Path $root 'refs-control.exe'
-          & bun -e 'import { compileApplication } from "./scripts/native/compile.ts"; console.log(JSON.stringify(compileApplication("tests/native/windows-refs-current.mjs", process.argv[1], process.cwd(), true)))' $env:REFS_AOT |
-            Out-File -Encoding utf8 (Join-Path $root 'aot-inspection.json')
-          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $env:REFS_AOT)) { throw 'AOT compilation or inspection failed' }
-          "REFS_AOT=$env:REFS_AOT" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $compilers = @(@{label='distributed'; exe=(Get-Command bun -CommandType Application).Source}, @{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN})
+          foreach ($compiler in $compilers) {
+            $dir = Join-Path $root ("aot-" + $compiler.label)
+            New-Item -ItemType Directory $dir | Out-Null
+            $out = Join-Path $dir 'control.exe'
+            & $compiler.exe -e 'import { compileApplication } from "./scripts/native/compile.ts"; console.log(JSON.stringify(compileApplication("tests/native/windows-refs-current.mjs", process.argv[1], process.cwd(), true)))' $out |
+              Out-File -Encoding utf8 (Join-Path $dir 'inspection.json')
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) { throw "AOT compilation failed for $($compiler.label)" }
+            $info = Get-Content -Raw (Join-Path $dir 'inspection.json') | ConvertFrom-Json
+            if (!$info.inspection.hasCompiledProgram -or $info.runtimeFeatures.jit -ne 'unused' -or $info.runtimeFeatures.interpreter -ne 'unused') { throw "AOT inspection failed for $($compiler.label)" }
+          }
       - name: Create a private ReFS virtual volume
         run: |
           $vhd = Join-Path $env:RUNNER_TEMP ("bun-native-refs-" + [guid]::NewGuid() + '.vhd')
@@ -114,8 +152,9 @@ jobs:
           "REFS_TEST_ROOT=$($partition.DriveLetter):\" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Record pinned Bun and Node deletion outcomes
         run: |
+          $requiredFailures = @()
           $cases = @(@{label='ntfs'; root=$env:RUNNER_TEMP; filesystem='NTFS'}, @{label='refs'; root=$env:REFS_TEST_ROOT; filesystem='ReFS'})
-          $runtimes = @(@{label='bun'; exe=(Get-Command bun -CommandType Application).Source; compiled=$false}, @{label='bun-aot'; exe=$env:REFS_AOT; compiled=$true}, @{label='node'; exe=(Get-Command node -CommandType Application).Source; compiled=$false})
+          $runtimes = @(@{label='bun'; exe=(Get-Command bun -CommandType Application).Source; compiled=$false}, @{label='bun-aot'; exe=(Join-Path $env:REFS_CONTROL 'aot-distributed/control.exe'); compiled=$true}, @{label='baseline'; exe=$env:BASELINE_BUN; compiled=$false}, @{label='baseline-aot'; exe=(Join-Path $env:REFS_CONTROL 'aot-baseline/control.exe'); compiled=$true}, @{label='candidate'; exe=$env:CANDIDATE_BUN; compiled=$false}, @{label='candidate-aot'; exe=(Join-Path $env:REFS_CONTROL 'aot-candidate/control.exe'); compiled=$true}, @{label='node'; exe=(Get-Command node -CommandType Application).Source; compiled=$false})
           foreach ($case in $cases) {
             $caseRoot = Join-Path $case.root ("bun-native-refs-current-" + [guid]::NewGuid())
             New-Item -ItemType Directory $caseRoot | Out-Null
@@ -138,13 +177,14 @@ jobs:
                 }
                 $failures = @($report.results | Where-Object { $_.error -or $_.remains -or -not $_.sentinelIntact })
                 if (($code -eq 0) -ne ($failures.Count -eq 0)) { throw 'Control exit code disagrees with outcomes' }
-                if ($runtime.label -eq 'node' -and $failures.Count -ne 0) { throw 'Node reference failed' }
+                if ($runtime.label -in @('node', 'candidate', 'candidate-aot') -and $failures.Count -ne 0) { $requiredFailures += "$($case.label) $($runtime.label): $($failures.Count) failures" }
               }
             } finally {
               node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $caseRoot
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $caseRoot)) { throw 'Owned control cleanup failed' }
             }
           }
+          if ($requiredFailures.Count) { throw "Required controls failed: $($requiredFailures -join ' ; ')" }
       - name: Detach the private volume
         if: ${{ always() }}
         run: |
@@ -161,7 +201,8 @@ jobs:
           name: windows-refs-current-${{ github.sha }}
           path: |
             ${{ runner.temp }}/bun-native-refs-current/
-            !${{ runner.temp }}/bun-native-refs-current/*.exe
+            !${{ runner.temp }}/bun-native-refs-current/**/*.exe
+            !${{ runner.temp }}/bun-native-refs-current/**/*.pdb
           if-no-files-found: warn
           retention-days: 30
   macos-launcher-signals:
