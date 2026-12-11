@@ -16,6 +16,10 @@ on:
         description: Compare direct entry with window-stack observation
         type: boolean
         default: true
+      macos-drag-formation-control:
+        description: Compare source with and without the default formation setter
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -31,6 +35,7 @@ jobs:
       CARGO_INCREMENTAL: 0
       BUN_NATIVE_HOST_PROFILE: release
       DRAG_PAIRS: ${{ inputs.macos-drag-pairs }}
+      DRAG_FORMATION_CONTROL: ${{ inputs.macos-drag-formation-control && 'true' || 'false' }}
       DRAG_WINDOW_CONTROL: ${{ inputs.macos-drag-window-control && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,6 +65,11 @@ jobs:
           python instrumentation/scripts/quality/macos-drag-window-control.py tests/native/drag-drop.ts
           if ($LASTEXITCODE -ne 0) { throw 'Drag observation transform failed' }
           if ((Get-FileHash -Algorithm SHA256 tests/native/drag-drop.ts).Hash -ne 'EC79885DB81F9DFA639527AC9F83949385B12FE8FFB5DDDA9338CE09DE32DACF') { throw 'Unexpected instrumented drag fixture' }
+          if ($env:DRAG_FORMATION_CONTROL -eq 'true') {
+            if ($env:DRAG_WINDOW_CONTROL -eq 'true') { throw 'Choose one control' }
+            python instrumentation/scripts/quality/macos-drag-formation-control.py (Join-Path $env:DRAG_EVIDENCE 'macos-drag-source-omit.m')
+            if ($LASTEXITCODE -ne 0) { throw 'Formation transform failed' }
+          }
           $env:GITHUB_SHA | Out-File (Join-Path $env:DRAG_EVIDENCE 'instrumentation-source.txt')
       - uses: ./.github/actions/native-toolchain
         with:
@@ -83,12 +93,20 @@ jobs:
           $dragSource = Join-Path $env:DRAG_EVIDENCE 'macos-drag-source'
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-source.m -o $dragSource
           if ($LASTEXITCODE -ne 0) { throw 'Drag source build failed' }
+          if ($env:DRAG_FORMATION_CONTROL -eq 'true') {
+            $dragOmit = Join-Path $env:DRAG_EVIDENCE 'macos-drag-source-omit'
+            xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics (Join-Path $env:DRAG_EVIDENCE 'macos-drag-source-omit.m') -o $dragOmit
+            if ($LASTEXITCODE -ne 0) { throw 'Omission source build failed' }
+            if ((Get-FileHash $dragOmit).Hash -eq (Get-FileHash $dragSource).Hash) { throw 'Source binaries unexpectedly identical' }
+            "BUN_NATIVE_DRAG_OMIT=$dragOmit" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Get-FileHash -Algorithm SHA256 $dragOmit, (Join-Path $env:DRAG_EVIDENCE 'macos-drag-source-omit.m'), tests/native/drag-source.ts | ConvertTo-Json | Out-File (Join-Path $env:DRAG_EVIDENCE 'formation-sha256.json')
+          }
           $sessionTest = Join-Path $env:DRAG_EVIDENCE 'macos-drag-session-test'
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-session-test.m -o $sessionTest
           if ($LASTEXITCODE -ne 0) { throw 'Drag session test build failed' }
           & $sessionTest
           if ($LASTEXITCODE -ne 0) { throw 'Drag session test failed' }
-          "BUN_NATIVE_DRAG_SOURCE=$dragSource" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "BUN_NATIVE_DRAG_BASE=$dragSource" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Get-FileHash -Algorithm SHA256 $hostPath, $dragSource, tests/native/drag-drop.ts, tests/native/macos-drag-source.m, native/vendor/gpui_macos/src/window.rs, native/gpui-host/src/startup_log.rs |
             ConvertTo-Json | Out-File (Join-Path $env:DRAG_EVIDENCE 'sha256.json')
       - name: Compile and inspect the AOT fixture
@@ -103,11 +121,12 @@ jobs:
           $failures = @()
           for ($i = 1; $i -le [int]$env:DRAG_PAIRS; $i++) {
             foreach ($mode in @('development', 'aot')) {
-              $pair = if ($env:DRAG_WINDOW_CONTROL -eq 'true') { @('direct', 'direct-window') } else { @('direct', 'motion') }
+              $pair = if ($env:DRAG_FORMATION_CONTROL -eq 'true') { @('direct', 'omit-formation') } elseif ($env:DRAG_WINDOW_CONTROL -eq 'true') { @('direct', 'direct-window') } else { @('direct', 'motion') }
               $variants = if (($i % 2) -eq 1) { $pair } else { @($pair[1], $pair[0]) }
               foreach ($variant in $variants) {
                 $evidence = Join-Path $env:DRAG_EVIDENCE "$mode-$variant-$i"
                 New-Item -ItemType Directory $evidence | Out-Null
+                $env:BUN_NATIVE_DRAG_SOURCE = if ($variant -eq 'omit-formation') { $env:BUN_NATIVE_DRAG_OMIT } else { $env:BUN_NATIVE_DRAG_BASE }
                 $env:BUN_NATIVE_DRAG_DROP_EVIDENCE = $evidence
                 $env:BUN_NATIVE_DRAG_DROP_MODE = $mode
                 $env:BUN_NATIVE_DRAG_IN_TARGET_MOTION = if ($variant -eq 'motion') { '1' } else { '0' }
