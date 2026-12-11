@@ -105,6 +105,20 @@ class CrashEvidenceTests(unittest.TestCase):
         self.assertFalse(limited)
         self.assertEqual(entries, [0, 1, 2])
 
+    def test_pid_matched_path_rejection_reports_only_shape(self):
+        self.body["procPath"] = "/redacted/*/bun-native-host"
+        self.write_report()
+        reasons = {}
+        self.assertIsNone(
+            crash.read_candidate(self.report, 123, self.host, self.now - 1, reasons)
+        )
+        self.assertEqual(reasons["path_mismatch"], 1)
+        self.assertEqual(reasons["path_basename_matches"], 1)
+        self.assertEqual(reasons["path_has_redaction"], 1)
+        self.assertEqual(reasons["path_suffix_components_1"], 1)
+        self.assertNotIn("redacted", json.dumps(reasons))
+        self.assertNotIn(str(self.root), json.dumps(reasons))
+
     def test_macos_timestamp_with_spaced_utc_offset_matches(self):
         stamp = datetime.fromtimestamp(self.now, UTC).strftime(
             "%Y-%m-%d %H:%M:%S.%f %z"

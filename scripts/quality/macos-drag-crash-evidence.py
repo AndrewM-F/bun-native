@@ -145,10 +145,34 @@ def read_candidate(path, expected_pid, expected_host, since, reasons=None):
         if body.get("pid") != expected_pid:
             return reject("pid_mismatch")
         process_path = body.get("procPath")
-        if (
-            not isinstance(process_path, str)
-            or Path(process_path).resolve() != expected_host.resolve()
-        ):
+        if not isinstance(process_path, str):
+            return reject("path_missing")
+        if len(process_path) > 4096:
+            return reject("path_oversized")
+        report_path = Path(process_path)
+        if report_path.resolve() != expected_host.resolve():
+            # PID already matched. Retain only aggregate path-shape facts, never
+            # the rejected report's path, components or other contents.
+            if reasons is not None:
+                facts = {
+                    "path_absolute": report_path.is_absolute(),
+                    "path_basename_matches": report_path.name == expected_host.name,
+                    "path_has_redaction": any(c in process_path for c in "*?"),
+                }
+                actual_parts = report_path.resolve().parts
+                expected_parts = expected_host.resolve().parts
+                suffix = 0
+                for actual, expected in zip(
+                    reversed(actual_parts), reversed(expected_parts)
+                ):
+                    if actual != expected:
+                        break
+                    suffix += 1
+                for name, enabled in facts.items():
+                    if enabled:
+                        reasons[name] = reasons.get(name, 0) + 1
+                name = f"path_suffix_components_{min(suffix, 16)}"
+                reasons[name] = reasons.get(name, 0) + 1
             return reject("path_mismatch")
         started = parse_time(body.get("procStart"))
         crash = parse_time(body.get("captureTime"))
