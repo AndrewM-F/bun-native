@@ -324,7 +324,11 @@ class Orca implements Reader {
       () => JSON.stringify(this.utterances())
     )
     const speechd = await run(['speech-dispatcher', '--version'])
-    return { orca: version, speechDispatcher: speechd.split('\n')[0], output: 'sd_generic to file' }
+    return {
+      orca: version,
+      speechDispatcher: speechd.split('\n')[0],
+      output: 'sd_generic to file',
+    }
   }
 
   async attach() {
@@ -683,6 +687,14 @@ function spawnFocusObserver(script: string, output: string, ready: string, stop:
     { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }
   )
 }
+let competing: ReturnType<typeof Bun.spawn> | undefined
+const competition: {
+  mode?: string
+  competitorPid?: number
+  fixturePid?: number
+  snapshots: unknown[]
+  precondition?: string
+} = { snapshots: [] }
 let focusObserver: ReturnType<typeof spawnFocusObserver> | undefined
 let focusObserverInfo: Record<string, unknown> | undefined
 const focusObserverStop = join(evidence, 'uia-focus-events.stop')
@@ -776,7 +788,87 @@ try {
 
   await waitFor(() => focusTrace().includes('search'), 'initial input focus')
   const pid = mac ? await hostPid() : 0
+  const variant = process.env['BUN_NATIVE_SR_COMPETING']
+  const control = process.env['BUN_NATIVE_SR_COMPETING_HELPER']
+  const diagnostic = mac && (variant === 'baseline' || variant === 'competitor')
+  if (
+    diagnostic &&
+    (process.env['CI'] !== 'true' ||
+      process.env['RUNNER_ENVIRONMENT'] !== 'github-hosted' ||
+      !control ||
+      !isAbsolute(control))
+  )
+    throw new Error('Competing VoiceOver control requires the hosted runner and an absolute helper')
+  const snapshot = async (phase: string) => {
+    const startMs = performance.now() - started
+    let system: unknown
+    let cursor: unknown
+    try {
+      system = JSON.parse(
+        await run([control!, '--snapshot', String(pid), String(competition.competitorPid ?? 0)])
+      )
+    } catch (error) {
+      system = { error: String(error) }
+    }
+    try {
+      cursor = await osascript('tell application "VoiceOver" to return bounds of vo cursor')
+    } catch (error) {
+      cursor = { error: String(error) }
+    }
+    competition.snapshots.push({
+      phase,
+      startMs,
+      endMs: performance.now() - started,
+      system,
+      cursor,
+      phraseCount: reader.utterances().length,
+    })
+  }
+  if (diagnostic) {
+    competition.mode = variant
+    competition.fixturePid = pid
+    if (variant === 'competitor') {
+      const ready = join(evidence, 'competing-window.ready')
+      competing = Bun.spawn([control!, ready], {
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'pipe',
+      })
+      await waitFor(
+        () => existsSync(ready) || competing?.exitCode !== null,
+        'competing control window',
+        10_000
+      )
+      if (!existsSync(ready)) throw new Error('Competing control window did not start')
+      competition.competitorPid = Number(readFileSync(ready, 'utf8'))
+      if (competition.competitorPid !== competing.pid)
+        throw new Error('Competing control PID mismatch')
+      await waitFor(
+        () =>
+          reader.utterances().some((phrase) => phrase.toLowerCase().includes('competing sentinel')),
+        'competing control spoken precondition',
+        15_000
+      )
+      competition.precondition = 'observed'
+    }
+    await snapshot('before-fixture-activation')
+    if (variant === 'competitor') {
+      const last = competition.snapshots.at(-1) as {
+        system: {
+          focusedPid?: number
+          competitor?: { element?: { role?: string; value?: string } }
+        }
+      }
+      if (
+        last.system.focusedPid !== competition.competitorPid ||
+        last.system.competitor?.element?.role !== 'AXTextField' ||
+        last.system.competitor.element.value !== 'competing sentinel'
+      )
+        throw new Error('Competing control lacks the expected system AX focus and value')
+    }
+  }
   await reader.attach(pid)
+  if (diagnostic) await snapshot('after-fixture-activation')
 
   // What VoiceOver asks the application for: its AXFocusedUIElement.
   interface AxFocus {
@@ -943,6 +1035,7 @@ try {
     'search',
     per(['entry typed.'], { name: 'typed', role: ROLE.entry })
   )
+  if (diagnostic) await snapshot('after-initial-assertion')
   if (platform === 'win32' && uiaEvents && isAbsolute(uiaEvents)) {
     const output = join(evidence, 'uia-focus-events.tsv')
     const ready = join(evidence, 'uia-focus-events.ready')
@@ -1202,12 +1295,25 @@ try {
         missed,
         axMissed,
         uiaFocusObserver: focusObserverInfo,
+        ...(competition.mode ? { competingControl: competition } : {}),
         ...(reader instanceof VoiceOver ? { voiceOverTiming: reader.timing() } : {}),
       },
       null,
       2
     ) + '\n'
   )
+  if (competing) {
+    try {
+      competing.kill('SIGTERM')
+      const stopped = await Promise.race([competing.exited, Bun.sleep(3_000).then(() => null)])
+      if (stopped === null) {
+        competing.kill('SIGKILL')
+        await competing.exited
+      }
+    } catch {
+      /* Already exited. */
+    }
+  }
   await app.shutdown()
   await app.closed
   await reader.stop()
