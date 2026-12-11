@@ -332,14 +332,6 @@ impl Stub {
     }
 }
 
-impl IntoElement for Stub {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for Stub {
     type RequestLayoutState = Vec<LayoutId>;
     type PrepaintState = ();

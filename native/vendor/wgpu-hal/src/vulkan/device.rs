@@ -330,6 +330,7 @@ impl super::Device {
             format: desc.format,
             copy_size: desc.copy_extent(),
             identity,
+            present_transition: super::PresentTransition::PresentSrc,
         }
     }
 
@@ -409,6 +410,24 @@ impl super::Device {
                 vk::ImageCreateFlags::MUTABLE_FORMAT | vk::ImageCreateFlags::EXTENDED_USAGE;
         }
 
+        let mut usage = conv::map_texture_usage(desc.usage);
+        // wgpu allows views of textures that are only ever copied to or from, but Vulkan
+        // requires a viewable image to carry at least one of `VIEWABLE_IMAGE_USAGES`. Add a
+        // usage the format supports so that such views stay valid. Images backed by external
+        // memory are left alone: their usage has to match the resource being imported.
+        if !usage.intersects(conv::VIEWABLE_IMAGE_USAGES)
+            && external_memory_image_create_info.is_none()
+            && super::adapter::supports_format(
+                &self.shared.instance.raw,
+                self.shared.physical_device,
+                original_format,
+                tiling,
+                vk::FormatFeatureFlags::SAMPLED_IMAGE,
+            )
+        {
+            usage |= vk::ImageUsageFlags::SAMPLED;
+        }
+
         let mut vk_info = vk::ImageCreateInfo::default()
             .flags(raw_flags)
             .image_type(conv::map_texture_dimension(desc.dimension))
@@ -418,7 +437,7 @@ impl super::Device {
             .array_layers(desc.array_layer_count())
             .samples(vk::SampleCountFlags::from_raw(desc.sample_count))
             .tiling(tiling)
-            .usage(conv::map_texture_usage(desc.usage))
+            .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE)
             .initial_layout(vk::ImageLayout::UNDEFINED);
 
@@ -460,31 +479,56 @@ impl super::Device {
         })
     }
 
+    /// Create a [`super::Texture`] backed by a D3D11 texture or D3D12 resource shared via an NT
+    /// handle.
+    ///
+    /// `handle_type` selects how `handle` is interpreted: `D3D11_TEXTURE` for an `ID3D11Texture2D`
+    /// shared handle, or `D3D12_RESOURCE` for an `ID3D12Resource` shared handle.
+    ///
     /// # Safety
     ///
-    /// - Vulkan (with VK_KHR_external_memory_win32)
-    /// - The `d3d11_shared_handle` must be valid and respecting `desc`
-    /// - `VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT` flag is used because we need to hold a reference to the handle
+    /// - The texture must be imported on the same physical device that owns the shared resource.
+    /// - `handle` must be a valid shared NT handle whose resource matches `desc` and `handle_type`.
     #[cfg(windows)]
-    pub unsafe fn texture_from_d3d11_shared_handle(
+    pub unsafe fn texture_from_shared_handle(
         &self,
-        d3d11_shared_handle: windows::Win32::Foundation::HANDLE,
+        handle: windows::Win32::Foundation::HANDLE,
+        handle_type: vk::ExternalMemoryHandleTypeFlags,
         desc: &crate::TextureDescriptor,
     ) -> Result<super::Texture, crate::DeviceError> {
-        if !self
+        let ext = self
             .shared
-            .features
-            .contains(wgt::Features::VULKAN_EXTERNAL_MEMORY_WIN32)
-        {
-            log::error!("Vulkan driver does not support VK_KHR_external_memory_win32");
-            return Err(crate::DeviceError::Unexpected);
+            .extension_fns
+            .external_memory_win32
+            .as_ref()
+            .ok_or_else(|| {
+                log::error!("Vulkan driver does not support VK_KHR_external_memory_win32");
+                crate::DeviceError::Unexpected
+            })?;
+
+        // A handle from outside Vulkan can only be imported as one of the memory types that
+        // `vkGetMemoryWin32HandlePropertiesKHR` reports. That call does not accept opaque handles.
+        let mut handle_memory_type_bits = u32::MAX;
+        if !handle_type.intersects(
+            vk::ExternalMemoryHandleTypeFlags::OPAQUE_WIN32
+                | vk::ExternalMemoryHandleTypeFlags::OPAQUE_WIN32_KMT,
+        ) {
+            let mut properties = vk::MemoryWin32HandlePropertiesKHR::default();
+            unsafe {
+                ext.get_memory_win32_handle_properties(handle_type, handle.0 as _, &mut properties)
+            }
+            .map_err(super::map_host_oom_err)?;
+            handle_memory_type_bits = properties.memory_type_bits;
         }
 
-        let mut external_memory_image_info = vk::ExternalMemoryImageCreateInfo::default()
-            .handle_types(vk::ExternalMemoryHandleTypeFlags::D3D11_TEXTURE);
+        let mut external_memory_image_info =
+            vk::ExternalMemoryImageCreateInfo::default().handle_types(handle_type);
 
         let image =
             self.create_image_without_memory(desc, Some(&mut external_memory_image_info))?;
+        let raw_image = scopeguard::guard(image.raw, |raw| unsafe {
+            self.shared.raw.destroy_image(raw, None)
+        });
 
         // Some external memory types require dedicated allocation
         // https://docs.vulkan.org/guide/latest/extensions/external.html#_importing_memory
@@ -492,20 +536,20 @@ impl super::Device {
             vk::MemoryDedicatedAllocateInfo::default().image(image.raw);
 
         let mut import_memory_info = vk::ImportMemoryWin32HandleInfoKHR::default()
-            .handle_type(vk::ExternalMemoryHandleTypeFlags::D3D11_TEXTURE)
-            .handle(d3d11_shared_handle.0 as _);
+            .handle_type(handle_type)
+            .handle(handle.0 as _);
         // TODO: We should use `push_next` instead, but currently ash does not provide this method for the `ImportMemoryWin32HandleInfoKHR` type.
         #[allow(clippy::unnecessary_mut_passed)]
         {
             import_memory_info.p_next = <*const _>::cast(&mut dedicated_allocate_info);
         }
 
-        let mem_type_index = self
-            .find_memory_type_index(
-                image.requirements.memory_type_bits,
-                vk::MemoryPropertyFlags::DEVICE_LOCAL,
-            )
-            .ok_or(crate::DeviceError::Unexpected)?;
+        let Some(mem_type_index) = self.find_memory_type_index(
+            image.requirements.memory_type_bits & handle_memory_type_bits,
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+        ) else {
+            return Err(crate::DeviceError::Unexpected);
+        };
 
         let memory_allocate_info = vk::MemoryAllocateInfo::default()
             .allocation_size(image.requirements.size)
@@ -513,13 +557,18 @@ impl super::Device {
             .push_next(&mut import_memory_info);
         let memory = unsafe { self.shared.raw.allocate_memory(&memory_allocate_info, None) }
             .map_err(super::map_host_device_oom_err)?;
+        let memory = scopeguard::guard(memory, |memory| unsafe {
+            self.shared.raw.free_memory(memory, None)
+        });
 
-        unsafe { self.shared.raw.bind_image_memory(image.raw, memory, 0) }
+        unsafe { self.shared.raw.bind_image_memory(*raw_image, *memory, 0) }
             .map_err(super::map_host_device_oom_err)?;
 
+        let memory = scopeguard::ScopeGuard::into_inner(memory);
+        let raw_image = scopeguard::ScopeGuard::into_inner(raw_image);
         Ok(unsafe {
             self.texture_from_raw(
-                image.raw,
+                raw_image,
                 desc,
                 None,
                 super::TextureMemory::Dedicated(memory),
@@ -531,8 +580,8 @@ impl super::Device {
     ///
     /// # Safety
     ///
-    /// - Requires `VULKAN_EXTERNAL_MEMORY_DMA_BUF` feature (implies VK_EXT_external_memory_dma_buf
-    ///   and VK_EXT_image_drm_format_modifier)
+    /// - Requires the VK_KHR_external_memory_fd, VK_EXT_external_memory_dma_buf, and
+    ///   VK_EXT_image_drm_format_modifier extensions
     /// - The `fd` must be a valid DMA-buf file descriptor matching `desc`
     /// - On success, Vulkan takes ownership of the file descriptor. On failure,
     ///   the file descriptor is closed.
@@ -548,10 +597,9 @@ impl super::Device {
     ) -> Result<super::Texture, crate::DeviceError> {
         use std::os::unix::io::IntoRawFd;
 
-        if !self
-            .shared
-            .features
-            .contains(wgt::Features::VULKAN_EXTERNAL_MEMORY_DMA_BUF)
+        let enabled_extensions = &self.shared.enabled_extensions;
+        if !enabled_extensions.contains(&ext::external_memory_dma_buf::NAME)
+            || !enabled_extensions.contains(&ext::image_drm_format_modifier::NAME)
         {
             log::error!(
                 "Vulkan driver does not support VK_EXT_external_memory_dma_buf \
@@ -729,7 +777,17 @@ impl super::Device {
                     entry_point: stage.entry_point.to_owned(),
                     shader_stage: naga_stage,
                 };
-                let needs_temp_options = !runtime_checks.bounds_checks
+                let polyfill_zero_init = matches!(
+                    naga_stage,
+                    naga::ShaderStage::Task | naga::ShaderStage::Mesh
+                ) && self
+                    .shared
+                    .workarounds
+                    .contains(super::Workarounds::POLYFILL_MESH_TASK_WORKGROUP_ZERO_INIT)
+                    && self.naga_options.zero_initialize_workgroup_memory
+                        == naga::back::spv::ZeroInitializeWorkgroupMemoryMode::Native;
+                let needs_temp_options = polyfill_zero_init
+                    || !runtime_checks.bounds_checks
                     || !runtime_checks.force_loop_bounding
                     || !runtime_checks.ray_query_initialization_tracking
                     || !binding_map.is_empty()
@@ -770,6 +828,9 @@ impl super::Device {
                     if !stage.zero_initialize_workgroup_memory {
                         temp_options.zero_initialize_workgroup_memory =
                             naga::back::spv::ZeroInitializeWorkgroupMemoryMode::None;
+                    } else if polyfill_zero_init {
+                        temp_options.zero_initialize_workgroup_memory =
+                            naga::back::spv::ZeroInitializeWorkgroupMemoryMode::Polyfill;
                     }
                     if !runtime_checks.task_shader_dispatch_tracking {
                         temp_options.task_dispatch_limits = None;
@@ -998,9 +1059,19 @@ impl crate::Device for super::Device {
         &self,
         desc: &crate::BufferDescriptor,
     ) -> Result<(super::Buffer, wgt::BufferAddress), crate::DeviceError> {
+        let mut usage = conv::map_buffer_usage(desc.usage);
+        if desc.usage.contains(wgt::BufferUses::INDIRECT)
+            && self
+                .shared
+                .features
+                .contains(wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES_INDIRECT)
+        {
+            // `vkCmdTraceRaysIndirectKHR` takes the address of the indirect buffer.
+            usage |= vk::BufferUsageFlags::SHADER_DEVICE_ADDRESS;
+        }
         let vk_info = vk::BufferCreateInfo::default()
             .size(desc.size)
-            .usage(conv::map_buffer_usage(desc.usage))
+            .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
 
         let raw = unsafe {
@@ -1039,19 +1110,31 @@ impl crate::Device for super::Device {
                 .max(self.shared.private_caps.scratch_buffer_alignment as u64);
         }
 
+        if desc
+            .usage
+            .contains(wgt::BufferUses::RAY_TRACING_PIPELINE_SHADER_DATA)
+        {
+            requirements.alignment = requirements
+                .alignment
+                .max(self.shared.private_caps.shader_binding_table_alignment as u64);
+        }
+
         let allocation = self
             .mem_allocator
-            .lock()
-            .allocate(&gpu_allocator::vulkan::AllocationCreateDesc {
-                name,
-                requirements: vk::MemoryRequirements {
-                    memory_type_bits: requirements.memory_type_bits & self.valid_ash_memory_types,
-                    ..requirements
+            .allocate(
+                super::MemoryPool::from_memory_flags(desc.memory_flags),
+                &gpu_allocator::vulkan::AllocationCreateDesc {
+                    name,
+                    requirements: vk::MemoryRequirements {
+                        memory_type_bits: requirements.memory_type_bits
+                            & self.valid_ash_memory_types,
+                        ..requirements
+                    },
+                    location,
+                    linear: true, // Buffers are always linear
+                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
                 },
-                location,
-                linear: true, // Buffers are always linear
-                allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-            })
+            )
             .inspect_err(|_| {
                 unsafe { self.shared.raw.destroy_buffer(raw, None) };
             })?;
@@ -1091,7 +1174,7 @@ impl crate::Device for super::Device {
                 self.counters.buffer_memory.sub(allocation.size() as isize);
                 match allocation {
                     super::BufferMemoryBacking::Managed(allocation) => {
-                        let result = self.mem_allocator.lock().free(allocation);
+                        let result = self.mem_allocator.free(allocation);
                         if let Err(err) = result {
                             log::warn!("Failed to free buffer allocation: {err}");
                         }
@@ -1204,18 +1287,20 @@ impl crate::Device for super::Device {
 
         let allocation = self
             .mem_allocator
-            .lock()
-            .allocate(&gpu_allocator::vulkan::AllocationCreateDesc {
-                name,
-                requirements: vk::MemoryRequirements {
-                    memory_type_bits: image.requirements.memory_type_bits
-                        & self.valid_ash_memory_types,
-                    ..image.requirements
+            .allocate(
+                super::MemoryPool::from_memory_flags(desc.memory_flags),
+                &gpu_allocator::vulkan::AllocationCreateDesc {
+                    name,
+                    requirements: vk::MemoryRequirements {
+                        memory_type_bits: image.requirements.memory_type_bits
+                            & self.valid_ash_memory_types,
+                        ..image.requirements
+                    },
+                    location: gpu_allocator::MemoryLocation::GpuOnly,
+                    linear: false,
+                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
                 },
-                location: gpu_allocator::MemoryLocation::GpuOnly,
-                linear: false,
-                allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-            })
+            )
             .inspect_err(|_| {
                 unsafe { self.shared.raw.destroy_image(image.raw, None) };
             })?;
@@ -1251,7 +1336,7 @@ impl crate::Device for super::Device {
         match texture.memory {
             super::TextureMemory::Allocation(allocation) => {
                 self.counters.texture_memory.sub(allocation.size() as isize);
-                let result = self.mem_allocator.lock().free(allocation);
+                let result = self.mem_allocator.free(allocation);
                 if let Err(err) = result {
                     log::warn!("Failed to free texture allocation: {err}");
                 }
@@ -1474,7 +1559,40 @@ impl crate::Device for super::Device {
 
             let count = entry.count.map_or(1, |c| c.get());
             match entry.ty {
-                wgt::BindingType::ExternalTexture => unimplemented!(),
+                wgt::BindingType::ExternalTexture => {
+                    assert!(
+                        count == 1 && entry.count.is_none() && flags.is_empty(),
+                        "ExternalTexture binding arrays are not supported"
+                    );
+                    vk_bindings.extend((next_binding..next_binding + 3).map(|binding| {
+                        vk::DescriptorSetLayoutBinding {
+                            binding,
+                            descriptor_type: vk::DescriptorType::SAMPLED_IMAGE,
+                            descriptor_count: 1,
+                            stage_flags: conv::map_shader_stage(entry.visibility),
+                            p_immutable_samplers: ptr::null(),
+                            _marker: Default::default(),
+                        }
+                    }));
+                    vk_bindings.push(vk::DescriptorSetLayoutBinding {
+                        binding: next_binding + 3,
+                        descriptor_type: vk::DescriptorType::UNIFORM_BUFFER,
+                        descriptor_count: 1,
+                        stage_flags: conv::map_shader_stage(entry.visibility),
+                        p_immutable_samplers: ptr::null(),
+                        _marker: Default::default(),
+                    });
+                    binding_flags.extend(core::iter::repeat_n(flags, 4));
+                    binding_map.push((
+                        entry.binding,
+                        super::BindingInfo {
+                            binding: next_binding,
+                            binding_array_size: None,
+                            external_texture: true,
+                        },
+                    ));
+                    next_binding += 4;
+                }
                 _ => {
                     vk_bindings.push(vk::DescriptorSetLayoutBinding {
                         binding: next_binding,
@@ -1490,6 +1608,7 @@ impl crate::Device for super::Device {
                         super::BindingInfo {
                             binding: next_binding,
                             binding_array_size: entry.count,
+                            external_texture: false,
                         },
                     ));
                     next_binding += 1;
@@ -1529,7 +1648,10 @@ impl crate::Device for super::Device {
                 wgt::BindingType::AccelerationStructure { .. } => {
                     desc_count.acceleration_structure += count;
                 }
-                wgt::BindingType::ExternalTexture => unimplemented!(),
+                wgt::BindingType::ExternalTexture => {
+                    desc_count.sampled_image += 3;
+                    desc_count.uniform_buffer += 1;
+                }
             }
         }
 
@@ -1663,6 +1785,7 @@ impl crate::Device for super::Device {
                         descriptor_set: group as u32,
                         binding: binding_info.binding,
                         binding_array_size: binding_info.binding_array_size.map(NonZeroU32::get),
+                        external_texture: binding_info.external_texture,
                     },
                 );
             }
@@ -1750,9 +1873,12 @@ impl crate::Device for super::Device {
         }
 
         let mut writes = Vec::with_capacity(desc.entries.len());
-        let mut buffer_infos = Vec::with_capacity(desc.buffers.len());
+        let mut buffer_infos =
+            Vec::with_capacity(desc.buffers.len() + desc.external_textures.len());
         let mut buffer_infos = ExtendStack::from_vec_capacity(&mut buffer_infos);
-        let mut image_infos = Vec::with_capacity(desc.samplers.len() + desc.textures.len());
+        let mut image_infos = Vec::with_capacity(
+            desc.samplers.len() + desc.textures.len() + 3 * desc.external_textures.len(),
+        );
         let mut image_infos = ExtendStack::from_vec_capacity(&mut image_infos);
         // TODO: This length could be reduced to just the number of top-level acceleration
         // structure bindings, where multiple consecutive TLAS bindings that are set via
@@ -1778,7 +1904,59 @@ impl crate::Device for super::Device {
         });
         let mut next_binding = 0;
         for (layout, entry) in layout_and_entry_iter {
-            let write = vk::WriteDescriptorSet::default().dst_set(set.raw());
+            let dst_set = set.raw();
+
+            fn add_image_descriptor_writes<'a>(
+                mut infos: ExtendStack<'a, vk::DescriptorImageInfo>,
+                writes: &mut Vec<vk::WriteDescriptorSet<'a>>,
+                dst_set: vk::DescriptorSet,
+                next_binding: &mut u32,
+                add_infos: &'a [crate::TextureBinding<super::TextureView>],
+                add_ty: vk::DescriptorType,
+            ) -> ExtendStack<'a, vk::DescriptorImageInfo> {
+                let local_image_infos;
+                (infos, local_image_infos) = infos.extend(add_infos.iter().map(|binding| {
+                    let layout = conv::derive_image_layout(binding.usage, binding.view.format);
+                    vk::DescriptorImageInfo::default()
+                        .image_view(binding.view.raw)
+                        .image_layout(layout)
+                }));
+                writes.push(
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(dst_set)
+                        .dst_binding(*next_binding)
+                        .descriptor_type(add_ty)
+                        .image_info(local_image_infos),
+                );
+                *next_binding += 1;
+                infos
+            }
+
+            fn add_buffer_descriptor_writes<'a>(
+                mut infos: ExtendStack<'a, vk::DescriptorBufferInfo>,
+                writes: &mut Vec<vk::WriteDescriptorSet<'a>>,
+                dst_set: vk::DescriptorSet,
+                next_binding: &mut u32,
+                add_infos: &'a [crate::BufferBinding<super::Buffer, wgt::BufferSize>],
+                add_ty: vk::DescriptorType,
+            ) -> ExtendStack<'a, vk::DescriptorBufferInfo> {
+                let local_buffer_infos;
+                (infos, local_buffer_infos) = infos.extend(add_infos.iter().map(|binding| {
+                    vk::DescriptorBufferInfo::default()
+                        .buffer(binding.buffer.raw)
+                        .offset(binding.offset)
+                        .range(binding.size.get())
+                }));
+                writes.push(
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(dst_set)
+                        .dst_binding(*next_binding)
+                        .descriptor_type(add_ty)
+                        .buffer_info(local_buffer_infos),
+                );
+                *next_binding += 1;
+                infos
+            }
 
             match layout.ty {
                 wgt::BindingType::Sampler(_) => {
@@ -1790,7 +1968,8 @@ impl crate::Device for super::Device {
                             |sampler| vk::DescriptorImageInfo::default().sampler(sampler.raw),
                         ));
                     writes.push(
-                        write
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(dst_set)
                             .dst_binding(next_binding)
                             .descriptor_type(conv::map_binding_type(layout.ty))
                             .image_info(local_image_infos),
@@ -1800,45 +1979,26 @@ impl crate::Device for super::Device {
                 wgt::BindingType::Texture { .. } | wgt::BindingType::StorageTexture { .. } => {
                     let start = entry.resource_index;
                     let end = start + entry.count;
-                    let local_image_infos;
-                    (image_infos, local_image_infos) =
-                        image_infos.extend(desc.textures[start as usize..end as usize].iter().map(
-                            |binding| {
-                                let layout =
-                                    conv::derive_image_layout(binding.usage, binding.view.format);
-                                vk::DescriptorImageInfo::default()
-                                    .image_view(binding.view.raw)
-                                    .image_layout(layout)
-                            },
-                        ));
-                    writes.push(
-                        write
-                            .dst_binding(next_binding)
-                            .descriptor_type(conv::map_binding_type(layout.ty))
-                            .image_info(local_image_infos),
+                    image_infos = add_image_descriptor_writes(
+                        image_infos,
+                        &mut writes,
+                        dst_set,
+                        &mut next_binding,
+                        &desc.textures[start as usize..end as usize],
+                        conv::map_binding_type(layout.ty),
                     );
-                    next_binding += 1;
                 }
                 wgt::BindingType::Buffer { .. } => {
                     let start = entry.resource_index;
                     let end = start + entry.count;
-                    let local_buffer_infos;
-                    (buffer_infos, local_buffer_infos) =
-                        buffer_infos.extend(desc.buffers[start as usize..end as usize].iter().map(
-                            |binding| {
-                                vk::DescriptorBufferInfo::default()
-                                    .buffer(binding.buffer.raw)
-                                    .offset(binding.offset)
-                                    .range(binding.size.get())
-                            },
-                        ));
-                    writes.push(
-                        write
-                            .dst_binding(next_binding)
-                            .descriptor_type(conv::map_binding_type(layout.ty))
-                            .buffer_info(local_buffer_infos),
+                    buffer_infos = add_buffer_descriptor_writes(
+                        buffer_infos,
+                        &mut writes,
+                        dst_set,
+                        &mut next_binding,
+                        &desc.buffers[start as usize..end as usize],
+                        conv::map_binding_type(layout.ty),
                     );
-                    next_binding += 1;
                 }
                 wgt::BindingType::AccelerationStructure { .. } => {
                     let start = entry.resource_index;
@@ -1864,7 +2024,8 @@ impl crate::Device for super::Device {
                     );
 
                     writes.push(
-                        write
+                        vk::WriteDescriptorSet::default()
+                            .dst_set(dst_set)
                             .dst_binding(next_binding)
                             .descriptor_type(conv::map_binding_type(layout.ty))
                             .descriptor_count(entry.count)
@@ -1872,7 +2033,31 @@ impl crate::Device for super::Device {
                     );
                     next_binding += 1;
                 }
-                wgt::BindingType::ExternalTexture => unimplemented!(),
+                wgt::BindingType::ExternalTexture => {
+                    assert!(
+                        entry.count == 1,
+                        "ExternalTexture binding arrays are not supported"
+                    );
+                    let index = entry.resource_index as usize;
+                    for plane in &desc.external_textures[index].planes {
+                        image_infos = add_image_descriptor_writes(
+                            image_infos,
+                            &mut writes,
+                            dst_set,
+                            &mut next_binding,
+                            core::slice::from_ref(plane),
+                            vk::DescriptorType::SAMPLED_IMAGE,
+                        );
+                    }
+                    buffer_infos = add_buffer_descriptor_writes(
+                        buffer_infos,
+                        &mut writes,
+                        dst_set,
+                        &mut next_binding,
+                        core::slice::from_ref(&desc.external_textures[index].params),
+                        vk::DescriptorType::UNIFORM_BUFFER,
+                    )
+                }
             }
         }
 
@@ -2577,12 +2762,9 @@ impl crate::Device for super::Device {
         self.counters.fences.add(1);
 
         Ok(if self.shared.private_caps.timeline_semaphores {
-            let mut sem_type_info =
-                vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
-            let vk_info = vk::SemaphoreCreateInfo::default().push_next(&mut sem_type_info);
-            let raw = unsafe { self.shared.raw.create_semaphore(&vk_info, None) }
-                .map_err(super::map_host_device_oom_err)?;
-
+            let raw = self
+                .shared
+                .new_timeline_semaphore("wgpu-hal device fence")?;
             super::Fence::TimelineSemaphore(raw)
         } else {
             super::Fence::FencePool(RwLock::new(super::FencePool {
@@ -2885,16 +3067,24 @@ impl crate::Device for super::Device {
                 .label
                 .unwrap_or("Unlabeled acceleration structure buffer");
 
+            let pool = if desc.allow_compaction {
+                super::MemoryPool::Transient
+            } else {
+                super::MemoryPool::General
+            };
             let allocation = self
                 .mem_allocator
-                .lock()
-                .allocate(&gpu_allocator::vulkan::AllocationCreateDesc {
-                    name,
-                    requirements,
-                    location: gpu_allocator::MemoryLocation::GpuOnly,
-                    linear: true, // Buffers are always linear
-                    allocation_scheme: gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
-                })
+                .allocate(
+                    pool,
+                    &gpu_allocator::vulkan::AllocationCreateDesc {
+                        name,
+                        requirements,
+                        location: gpu_allocator::MemoryLocation::GpuOnly,
+                        linear: true, // Buffers are always linear
+                        allocation_scheme:
+                            gpu_allocator::vulkan::AllocationScheme::GpuAllocatorManaged,
+                    },
+                )
                 .inspect_err(|_| {
                     self.shared.raw.destroy_buffer(raw_buffer, None);
                 })?;
@@ -2978,10 +3168,7 @@ impl crate::Device for super::Device {
             self.shared
                 .raw
                 .destroy_buffer(acceleration_structure.buffer, None);
-            let result = self
-                .mem_allocator
-                .lock()
-                .free(acceleration_structure.allocation);
+            let result = self.mem_allocator.free(acceleration_structure.allocation);
             if let Err(err) = result {
                 log::warn!("Failed to free buffer acceleration structure: {err}");
             }
@@ -3000,36 +3187,7 @@ impl crate::Device for super::Device {
     }
 
     fn generate_allocator_report(&self) -> Option<wgt::AllocatorReport> {
-        let gpu_allocator::AllocatorReport {
-            allocations,
-            blocks,
-            total_allocated_bytes,
-            total_capacity_bytes,
-        } = self.mem_allocator.lock().generate_report();
-
-        let allocations = allocations
-            .into_iter()
-            .map(|alloc| wgt::AllocationReport {
-                name: alloc.name,
-                offset: alloc.offset,
-                size: alloc.size,
-            })
-            .collect();
-
-        let blocks = blocks
-            .into_iter()
-            .map(|block| wgt::MemoryBlockReport {
-                size: block.size,
-                allocations: block.allocations.clone(),
-            })
-            .collect();
-
-        Some(wgt::AllocatorReport {
-            allocations,
-            blocks,
-            total_allocated_bytes,
-            total_reserved_bytes: total_capacity_bytes,
-        })
+        Some(self.mem_allocator.generate_report())
     }
 
     fn tlas_instance_to_bytes(&self, instance: TlasInstance, to_extend: &mut Vec<u8>) {
@@ -3040,7 +3198,8 @@ impl crate::Device for super::Device {
                 | (u32::from(instance.mask) << 24),
             shader_binding_table_record_offset_and_flags: (instance
                 .pipeline_intersection_data_offset
-                & MAX_U24),
+                & MAX_U24)
+                | (conv::map_acceleration_structure_instance_flags(&instance.flags).as_raw() << 24),
             acceleration_structure_reference: instance.blas_address,
         };
         to_extend.extend_from_slice(bytemuck::bytes_of(&temp))
@@ -3096,6 +3255,51 @@ impl super::DeviceShared {
         }
     }
 
+    /// Creates a timeline semaphore with an initial value of 0.
+    pub(super) fn new_timeline_semaphore(
+        &self,
+        name: &str,
+    ) -> Result<vk::Semaphore, crate::DeviceError> {
+        let mut type_info =
+            vk::SemaphoreTypeCreateInfo::default().semaphore_type(vk::SemaphoreType::TIMELINE);
+        let info = vk::SemaphoreCreateInfo::default().push_next(&mut type_info);
+        let semaphore = unsafe { self.raw.create_semaphore(&info, None) }
+            .map_err(super::map_host_device_oom_err)?;
+        unsafe { self.set_object_name(semaphore, name) };
+        Ok(semaphore)
+    }
+
+    /// Imports a shared D3D11/D3D12 fence (an `ID3D11Fence`/`ID3D12Fence` NT handle) into an
+    /// existing timeline `semaphore`, so the same monotonic counter is visible to both APIs.
+    ///
+    /// # Safety
+    ///
+    /// - `handle` must be a valid shared NT handle to an `ID3D11Fence`/`ID3D12Fence`.
+    /// - `semaphore` must be a timeline semaphore with no pending operations.
+    #[cfg(windows)]
+    pub(super) unsafe fn import_timeline_semaphore_d3d12_fence(
+        &self,
+        semaphore: vk::Semaphore,
+        handle: windows::Win32::Foundation::HANDLE,
+    ) -> Result<(), crate::DeviceError> {
+        let ext = self
+            .extension_fns
+            .external_semaphore_win32
+            .as_ref()
+            .ok_or_else(|| {
+                log::error!("Vulkan driver does not support VK_KHR_external_semaphore_win32");
+                crate::DeviceError::Unexpected
+            })?;
+
+        let import_info = vk::ImportSemaphoreWin32HandleInfoKHR::default()
+            .semaphore(semaphore)
+            .handle_type(vk::ExternalSemaphoreHandleTypeFlags::D3D12_FENCE)
+            .handle(handle.0 as _);
+
+        unsafe { ext.import_semaphore_win32_handle(&import_info) }
+            .map_err(super::map_host_device_oom_err)?;
+        Ok(())
+    }
     pub(super) fn wait_for_fence(
         &self,
         fence: &super::Fence,

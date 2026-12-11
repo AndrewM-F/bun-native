@@ -85,13 +85,13 @@ opt-level = "s"
 [profile.release.package.zvariant]
 opt-level = "s"
 
-[patch."https://github.com/gfx-rs/wgpu"]
+[patch.crates-io]
 wgpu-hal = { path = "native/vendor/wgpu-hal" }
 
 [patch."https://github.com/zed-industries/xim-rs.git"]
 zed-xim = { path = "native/vendor/xim" }
 
-[patch."https://github.com/zed-industries/zed"]
-gpui_macos = { path = "native/vendor/gpui_macos" }
-gpui_linux = { path = "native/vendor/gpui_linux" }
-gpui_wgpu = { path = "native/vendor/gpui_wgpu" }
+[patch."https://github.com/zed-industries/gpui"]
+gpui_platform_macos = { path = "native/vendor/gpui_macos" }
+gpui_platform_linux = { path = "native/vendor/gpui_linux" }
+gpui_renderer_wgpu = { path = "native/vendor/gpui_wgpu" }

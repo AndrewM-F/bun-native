@@ -1,6 +1,6 @@
 //! Recovers macOS frames that a wheel burst leaves undrawn (#586).
 //!
-//! On macOS 14+ the pinned GPUI paces frames with a `CAMetalDisplayLink` that
+//! On macOS 14+ the pinned GPUI paces frames with a `CADisplayLink` that
 //! pauses while idle and is resumed only when the window first becomes dirty.
 //! After a wheel burst at a scroll end the link can stay silent while the
 //! window is dirty, so the scrolled content is never painted. A wheel event

@@ -1,189 +1,137 @@
-# Standalone manifest for Bun Native's patched copy of zed's `gpui_macos` at
-# ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d. `bun-native/Cargo.toml.upstream` and
-# `bun-native/workspace.toml.upstream` preserve the original manifests; this
-# file expands their inherited metadata and dependencies. Sibling zed crates keep
-# the original Git URL and exact revision. See bun-native/README.md.
 [package]
-name = "gpui_macos"
-version = "0.1.0"
-edition = "2024"
-publish = false
+name = "gpui_platform_macos"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 license = "Apache-2.0"
+description = "The macOS platform backend for GPUI"
+repository.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
 
 [lib]
-path = "src/gpui_macos.rs"
+path = "src/gpui_platform_macos.rs"
 doctest = false
-
-[lints.rust]
-unexpected_cfgs = { level = "allow" }
 
 [features]
 default = ["gpui/default"]
-bench-support = ["gpui/bench-support", "gpui_apple/bench-support"]
-test-support = ["gpui/test-support", "gpui_apple/test-support"]
-runtime_shaders = ["gpui_apple/runtime_shaders"]
-font-kit = ["gpui_apple/font-kit"]
+bench-support = ["gpui/bench-support", "gpui_platform_apple/bench-support"]
+test-support = ["gpui/test-support", "gpui_platform_apple/test-support"]
+runtime_shaders = ["gpui_platform_apple/runtime_shaders"]
+font-kit = ["gpui_platform_apple/font-kit"]
 screen-capture = ["gpui/screen-capture", "dep:objc2-core-media", "dep:objc2-screen-capture-kit"]
 
 [dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", default-features = false }
+gpui.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-accesskit = { version = "0.24.0", features = ["enumn"] }
-accesskit_macos = { version = "0.26.0" }
-anyhow = { version = "1.0.86" }
-block2 = { version = "0.6" }
-collections = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
-core-foundation = { version = "0.10" }
-core-foundation-sys = { version = "0.8.6" }
-core-graphics = { version = "0.24" }
-ctor = { version = "1.0.12" }
-dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2", "objc2"] }
-foreign-types = { version = "0.5" }
-futures = { version = "0.3.34" }
-gpui_apple = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
-gpui_util = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
-image = { version = "0.25.1", default-features = false, features = [
-  "bmp",
-  "dds",
-  "exr",
-  "ff",
-  "gif",
-  "hdr",
-  "ico",
-  "jpeg",
-  "png",
-  "pnm",
-  "qoi",
-  "rayon",
-  "tga",
-  "tiff",
-  "webp",
-] }
-itertools = { version = "0.14.0" }
-log = { version = "0.4", default-features = false, features = ["std"] }
-objc2 = { version = "0.6" }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-  "NSAlert",
-  "NSAppearance",
-  "NSApplication",
-  "NSButton",
-  "NSCell",
-  "NSColor",
-  "NSControl",
-  "NSCursor",
-  "NSDocumentController",
-  "NSDragging",
-  "NSDraggingItem",
-  "NSEvent",
-  "NSGraphics",
-  "NSImage",
-  "NSMenu",
-  "NSMenuItem",
-  "NSOpenPanel",
-  "NSPanel",
-  "NSPasteboard",
-  "NSResponder",
-  "NSRunningApplication",
-  "NSSavePanel",
-  "NSScreen",
-  "NSScroller",
-  "NSTrackingArea",
-  "NSView",
-  "NSVisualEffectView",
-  "NSWindow",
-  "NSWorkspace",
-  "block2",
-  "objc2-core-foundation",
-  "objc2-uniform-type-identifiers",
-] }
-objc2-core-graphics = { version = "=0.3.2", default-features = false, features = [
-  "CGDirectDisplay",
-  "CGColor",
-  "objc2",
-] }
-objc2-core-media = { version = "=0.3.2", default-features = false, features = [
-  "CMSampleBuffer",
-  "objc2-core-video",
-], optional = true }
-objc2-core-video = { version = "=0.3.2", default-features = false, features = [
-  "CVBuffer",
-  "CVImageBuffer",
-  "CVHostTime",
-] }
-objc2-foundation = { version = "=0.3.2", default-features = false, features = [
-  "NSArray",
-  "NSAttributedString",
-  "NSBundle",
-  "NSCoder",
-  "NSData",
-  "NSDate",
-  "NSDictionary",
-  "NSEnumerator",
-  "NSError",
-  "NSGeometry",
-  "NSNull",
-  "NSObjCRuntime",
-  "NSObject",
-  "NSProcessInfo",
-  "NSRange",
-  "NSRunLoop",
-  "NSSet",
-  "NSString",
-  "NSURL",
-  "NSValue",
-  "objc2-core-foundation",
-  "std",
-] }
-objc2-quartz-core = { version = "=0.3.2", default-features = false, features = [
-  "std",
-  "CALayer",
-  "CAMetalDisplayLink",
-  "CAMetalLayer",
-  "objc2-metal",
-] }
-objc2-screen-capture-kit = { version = "=0.3.2", default-features = false, features = [
-  "block2",
-  "dispatch2",
-  "objc2-core-graphics",
-  "objc2-core-media",
-  "SCShareableContent",
-  "SCStream",
-  "std",
-], optional = true }
-objc2-uniform-type-identifiers = { version = "0.3", default-features = false, features = [
-  "std",
-  "UTCoreTypes",
-  "UTType",
-] }
-objc2-user-notifications = { version = "0.3", default-features = false, features = [
-  "std",
-  "block2",
-  "UNNotification",
-  "UNNotificationAction",
-  "UNNotificationCategory",
-  "UNNotificationContent",
-  "UNNotificationRequest",
-  "UNNotificationResponse",
-  "UNNotificationTrigger",
-  "UNUserNotificationCenter",
-] }
-parking_lot = { version = "0.12.1" }
-raw-window-handle = { version = "0.6" }
-scheduler = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
-semver = { version = "1.0", features = ["serde"] }
-smallvec = { version = "1.6", features = ["union", "const_new"] }
-strum = { version = "0.28", features = ["derive"] }
-uuid = { version = "1.1", features = ["serde"] }
+accesskit.workspace = true
+accesskit_macos.workspace = true
+anyhow.workspace = true
+block2.workspace = true
+core-foundation.workspace = true
+core-foundation-sys.workspace = true
+core-graphics.workspace = true
+ctor.workspace = true
+dispatch2 = { workspace = true, features = ["block2", "objc2"] }
+foreign-types.workspace = true
+futures.workspace = true
+gpui_platform_apple.workspace = true
+gpui_util.workspace = true
+image.workspace = true
+itertools.workspace = true
+log.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["objc2-quartz-core", "objc2-uniform-type-identifiers"] }
+objc2-core-graphics = { workspace = true, features = ["CGColor", "objc2"] }
+objc2-core-media = { workspace = true, optional = true }
+objc2-core-video = { workspace = true, features = ["CVHostTime"] }
+objc2-foundation.workspace = true
+objc2-screen-capture-kit = { workspace = true, optional = true }
+objc2-uniform-type-identifiers.workspace = true
+objc2-user-notifications.workspace = true
+parking_lot.workspace = true
+raw-window-handle.workspace = true
+gpui_scheduler.workspace = true
+semver.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
+strum.workspace = true
+uuid.workspace = true
 
+# The macOS test-only window implementation depends on test-only APIs from both
+# GPUI and the extracted renderer. A dependency does not inherit this crate's
+# `cfg(test)`, so dev-dependencies enable those APIs only for test builds.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", default-features = false, features = [
-  "test-support",
-] }
-gpui_apple = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", features = [
-  "test-support",
-] }
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform_apple = { workspace = true, features = ["test-support"] }
 
-# Its own workspace boundary: Bun Native patches this crate in by path.
+[package.metadata.docs.rs]
+targets = ["aarch64-apple-darwin"]
+
 [workspace]
-resolver = "3"
+resolver = "2"
+
+[workspace.package]
+"version" = "0.3.0"
+"publish" = false
+"edition" = "2024"
+"repository" = "https://github.com/zed-industries/gpui"
+
+[workspace.dependencies]
+"gpui" = { "version" = "=0.3.0", "default-features" = false, "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"gpui_platform_apple" = { "version" = "=0.3.0", "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"gpui_scheduler" = { "version" = "=0.3.0", "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"gpui_util" = { "version" = "=0.3.0", "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"accesskit" = { "version" = "0.25.2", "features" = ["enumn"] }
+"accesskit_macos" = "0.27.3"
+"anyhow" = "1.0.86"
+"block2" = "0.6"
+"core-foundation" = "0.10"
+"core-foundation-sys" = "0.8.6"
+"core-graphics" = "0.24"
+"ctor" = "1.0.12"
+"dispatch2" = { "version" = "0.3", "default-features" = false, "features" = ["std"] }
+"foreign-types" = "0.5"
+"futures" = "0.3.34"
+"image" = { "version" = "0.25.1", "default-features" = false, "features" = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
+"itertools" = "0.14.0"
+"log" = { "version" = "0.4", "default-features" = false, "features" = ["std"] }
+"objc2" = "0.6"
+"objc2-app-kit" = { "version" = "0.3.2", "default-features" = false, "features" = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
+"objc2-core-graphics" = { "version" = "=0.3.2", "default-features" = false, "features" = ["CGDirectDisplay"] }
+"objc2-core-media" = { "version" = "=0.3.2", "default-features" = false, "features" = ["CMSampleBuffer", "objc2-core-video"] }
+"objc2-core-video" = { "version" = "=0.3.2", "default-features" = false, "features" = ["CVBuffer", "CVImageBuffer"] }
+"objc2-foundation" = { "version" = "=0.3.2", "default-features" = false, "features" = ["NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSNull", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSRunLoop", "NSSet", "NSString", "NSURL", "NSValue", "objc2-core-foundation", "std"] }
+"objc2-screen-capture-kit" = { "version" = "=0.3.2", "default-features" = false, "features" = ["block2", "dispatch2", "objc2-core-graphics", "objc2-core-media", "SCShareableContent", "SCStream", "std"] }
+"objc2-uniform-type-identifiers" = { "version" = "0.3", "default-features" = false, "features" = ["std", "UTCoreTypes", "UTType"] }
+"objc2-user-notifications" = { "version" = "0.3", "default-features" = false, "features" = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+"parking_lot" = "0.12.1"
+"raw-window-handle" = "0.6"
+"semver" = { "version" = "1.0", "features" = ["serde"] }
+"serde_json" = { "version" = "1.0.144", "features" = ["preserve_order", "raw_value"] }
+"smallvec" = { "version" = "1.6", "features" = ["union", "const_new"] }
+"strum" = { "version" = "0.28", "features" = ["derive"] }
+"uuid" = { "version" = "1.1", "features" = ["serde"] }
+
+[workspace.lints.cargo]
+"unused_dependencies" = "allow"
+
+[workspace.lints.rust]
+"unexpected_cfgs" = { "level" = "allow" }
+
+[workspace.lints.clippy]
+"dbg_macro" = "deny"
+"todo" = "deny"
+"declare_interior_mutable_const" = "deny"
+"redundant_clone" = "deny"
+"disallowed_methods" = "deny"
+"style" = { "level" = "allow", "priority" = -1 }
+"type_complexity" = "allow"
+"let_underscore_future" = "allow"
+"single_range_in_vec_init" = "allow"
+"too_many_arguments" = "allow"
+"large_enum_variant" = "allow"
+"nonminimal_bool" = "allow"

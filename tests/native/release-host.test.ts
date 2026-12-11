@@ -119,10 +119,13 @@ function expectBoundary(report: BoundaryReport, display: boolean, offline: boole
     'terminated-frame-over-the-byte-limit-is-terminal',
   ])
     expect(names).toContain(name)
-  if (display) expect(names).toContain('opens-and-closes-a-real-window')
-  else
+  if (display) {
+    expect(names).toContain('opens-and-closes-a-real-window')
+    expect(names).toContain('pipelined-open-close-and-shutdown')
+  } else
     expect(report.skipped).toEqual([
       { name: 'opens-and-closes-a-real-window', reason: 'no display' },
+      { name: 'pipelined-open-close-and-shutdown', reason: 'no display' },
     ])
   expect(report.results.every((result) => result.exit === 0)).toBe(true)
 }

@@ -518,20 +518,23 @@ fn main() {
                 })
             },
         );
-        let window = match window {
-            Ok(window) => window,
-            Err(error) => {
-                eprintln!("workload-baseline: open_window failed: {error}");
-                std::process::exit(1);
-            }
-        };
-        let window_opened = ms(origin);
-        let view = window.entity(cx).expect("window root");
-        let rows = options.rows;
-        view.update(cx, |view, cx| view.mount(rows, cx));
-        let view_mounted = ms(origin);
         let failed = failed.clone();
         cx.spawn(async move |cx| {
+            let window = match window.await {
+                Ok(window) => window,
+                Err(error) => {
+                    eprintln!("workload-baseline: open_window failed: {error}");
+                    std::process::exit(1);
+                }
+            };
+            let window_opened = ms(origin);
+            let rows = options.rows;
+            let view = cx.update(|cx| {
+                let view = window.entity(cx).expect("window root");
+                view.update(cx, |view, cx| view.mount(rows, cx));
+                view
+            });
+            let view_mounted = ms(origin);
             let driver = Driver { view, painted };
             let started = Instant::now();
             let first_paint = match driver.painted(1, cx, started + std::time::Duration::from_secs(30)).await {

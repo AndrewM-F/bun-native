@@ -21,7 +21,10 @@ if (!executable || !isAbsolute(executable))
   throw new Error('BUN_NATIVE_HOST must name the absolute prebuilt native host')
 const CASE_DEADLINE_MS = 10_000
 const display = Boolean(process.env['DISPLAY'] || process.env['WAYLAND_DISPLAY'])
-const DISPLAY_CASES = new Set(['opens-and-closes-a-real-window'])
+const DISPLAY_CASES = new Set([
+  'opens-and-closes-a-real-window',
+  'pipelined-open-close-and-shutdown',
+])
 
 function spawnHost(tracePath?: string) {
   return Bun.spawn([executable!], {
@@ -191,6 +194,47 @@ const cases: Record<string, (host: RawHost) => Promise<Record<string, unknown>>>
     assert(closed.type === 'closed' && closed.window_id === 1)
     assert.deepEqual(await host.expect('ack'), { type: 'ack', id: 3 })
     return { exit: await host.shutdown(4) }
+  },
+  async 'pipelined-open-close-and-shutdown'(host) {
+    // Queue all frames before reading any response: a pending native open must
+    // complete before the duplicate ID, close and shutdown are processed.
+    await host.send({ id: 1, type: 'hello', protocol: PROTOCOL_VERSION })
+    await host.send({
+      id: 2,
+      type: 'open',
+      window_id: 1,
+      root_id: 1,
+      title: 'Pipelined open',
+      width: 320,
+      height: 240,
+    })
+    await host.send({
+      id: 3,
+      type: 'open',
+      window_id: 1,
+      root_id: 2,
+      title: 'Duplicate open',
+      width: 320,
+      height: 240,
+    })
+    await host.send({ id: 4, type: 'close', window_id: 1 })
+    await host.send({ id: 5, type: 'shutdown' })
+    const ready = await host.expect('ready')
+    assert(ready.type === 'ready' && ready.protocol === PROTOCOL_VERSION)
+    assert.deepEqual(await host.expect('ack'), { type: 'ack', id: 1 })
+    assert.deepEqual(await host.expect('opened'), {
+      type: 'opened',
+      id: 2,
+      window_id: 1,
+      root_id: 1,
+      tree_revision: 0,
+    })
+    await host.expectError(3, 'invalid_handle')
+    const closed = await host.expect('closed')
+    assert(closed.type === 'closed' && closed.window_id === 1)
+    assert.deepEqual(await host.expect('ack'), { type: 'ack', id: 4 })
+    assert.deepEqual(await host.expect('ack'), { type: 'ack', id: 5 })
+    return { exit: await host.closedOutput() }
   },
   async 'version-mismatch-is-recoverable'(host) {
     for (const [id, protocol] of [

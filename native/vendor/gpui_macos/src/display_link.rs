@@ -1,8 +1,8 @@
 //! Frame pacing for macOS windows.
 //!
-//! On macOS 14 and later a window is paced by a `CAMetalDisplayLink` on its
-//! layer ([`gpui_apple::display_link::MetalFrameSource`]). Earlier systems use
-//! the shared `CVDisplayLink` registry described below ([`WindowFrameSource`]).
+//! On macOS 14 and later a window is paced by its view's `CADisplayLink`
+//! ([`gpui_platform_apple::display_link::DisplayLink`]). Earlier systems use the shared
+//! `CVDisplayLink` registry described below ([`WindowFrameSource`]).
 //!
 //! CVDisplayLink has no safe teardown: `CVDisplayLinkStop` merely flags the
 //! link's io thread to exit "soon" and returns immediately, and there is no
@@ -61,11 +61,9 @@ use dispatch2::{
     _dispatch_source_type_data_add, DispatchObject, DispatchQueue, DispatchRetained, DispatchSource,
 };
 use gpui::{FrameRequestSource, PlatformFrameSignal};
-use gpui_apple::display_link::MetalFrameSource;
+use gpui_scheduler::Instant;
 use gpui_util::ResultExt;
-use scheduler::Instant;
 use std::{
-    cell::{Cell, RefCell},
     collections::{BTreeMap, btree_map},
     ffi::c_void,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -248,7 +246,7 @@ fn subscribe(
     };
 
     if let Some(mut link) = link_to_start {
-        if let Err(error) = unsafe { link.start() } {
+        if let Err(error) = link.start() {
             let mut registry = lock_registry();
             if let Some(entry) = registry.displays.get_mut(&display_id) {
                 entry.running = false;
@@ -290,80 +288,25 @@ fn unsubscribe(display_id: CGDirectDisplayID, subscriber_id: SubscriberId) {
     if let Some(mut link) = link_to_stop {
         // A final output callback can still fire after this returns; it finds
         // no subscribers for this display and does nothing.
-        unsafe { link.stop().log_err() };
-    }
-}
-
-/// Bun Native patch: set once a process must not pace windows with
-/// `CAMetalDisplayLink` (see [`disable_metal_display_link`]).
-static METAL_DISPLAY_LINK_DISABLED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-/// Bun Native patch: pace every window opened after this call with the shared
-/// `CVDisplayLink` registry and draw into `nextDrawable`, the path this crate
-/// already takes where `CAMetalDisplayLink` is unavailable (before macOS 14).
-/// Windows already open keep their frame source.
-pub fn disable_metal_display_link() {
-    METAL_DISPLAY_LINK_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// Whether a window opened now is paced by a `CAMetalDisplayLink`.
-pub(crate) fn metal_display_link_enabled() -> bool {
-    MetalFrameSource::is_available()
-        && !METAL_DISPLAY_LINK_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-/// A window's `CAMetalDisplayLink`, shared with GPUI's frame waker so that a
-/// wake reaches the current link without taking the window's lock.
-///
-/// The link pauses after any update in which GPUI neither drew, presented,
-/// nor asked for another frame, so an idle window acquires no drawables. GPUI
-/// decides when frames are needed (including presenting after high-rate
-/// input); this only stops the link between those decisions.
-#[derive(Default)]
-pub struct MetalFrames {
-    source: RefCell<Option<MetalFrameSource>>,
-    /// Whether GPUI asked for a frame since the current update began.
-    woken: Cell<bool>,
-}
-
-impl MetalFrames {
-    pub fn replace(&self, source: Option<MetalFrameSource>) {
-        *self.source.borrow_mut() = source;
-    }
-
-    pub fn is_attached(&self) -> bool {
-        self.source.borrow().is_some()
-    }
-
-    pub fn wake(&self) {
-        self.woken.set(true);
-        // A source being replaced starts unpaused, so skipping it is safe.
-        if let Ok(source) = self.source.try_borrow()
-            && let Some(source) = source.as_ref()
-        {
-            source.set_paused(false);
-        }
-    }
-
-    pub fn begin_frame(&self) {
-        self.woken.set(false);
-    }
-
-    /// Ends an update, pausing the link if GPUI neither used its drawable nor
-    /// asked for another frame while it ran. Returns whether it paused.
-    pub fn end_frame(&self, used_drawable: bool) -> bool {
-        let pause = !used_drawable && !self.woken.get();
-        if pause && let Some(source) = self.source.borrow().as_ref() {
-            source.set_paused(true);
-        }
-        pause
+        link.stop().log_err();
     }
 }
 
 /// A per-window source of frame requests, paced by the display the window is
 /// on. The wrapped dispatch source coalesces vsync ticks from the display's
 /// io thread and invokes `callback(data)` on the main queue.
+/// Select the existing CVDisplayLink fallback before any windows are opened.
+static VIEW_DISPLAY_LINK_DISABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn disable_view_display_link() {
+    VIEW_DISPLAY_LINK_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn view_display_link_disabled() -> bool {
+    VIEW_DISPLAY_LINK_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub struct WindowFrameSource {
     frame_requests: DispatchRetained<DispatchSource>,
     registration: Option<(CGDirectDisplayID, SubscriberId)>,
@@ -394,8 +337,6 @@ impl WindowFrameSource {
     }
 
     pub fn start(&mut self, display_id: CGDirectDisplayID) -> Result<()> {
-        // Bun Native patch: already subscribed on this display, so the shared
-        // link keeps running instead of being stopped and restarted at once.
         if matches!(self.registration, Some((current, _)) if current == display_id) {
             return Ok(());
         }
@@ -404,6 +345,14 @@ impl WindowFrameSource {
             subscribe(display_id, self.frame_requests.clone(), self.signal.clone())?;
         self.registration = Some((display_id, subscriber_id));
         Ok(())
+    }
+
+    pub fn debug_state(&self) -> serde_json::Value {
+        serde_json::json!({
+            "kind": "CVDisplayLink",
+            "attached": self.registration.is_some(),
+            "display_id": self.registration.map(|(display_id, _)| display_id),
+        })
     }
 
     pub fn take_signal(&self) -> Option<(Instant, FrameRequestSource)> {
@@ -560,6 +509,12 @@ mod sys {
 
     impl DisplayLink {
         /// Apple docs: [CVDisplayLinkCreateWithCGDisplay](https://developer.apple.com/documentation/corevideo/1456981-cvdisplaylinkcreatewithcgdisplay?language=objc)
+        ///
+        /// # Safety
+        ///
+        /// `callback` runs on a Core Video thread with `user_info` every time the link
+        /// fires once started, so `user_info` must stay valid for `callback` to use from
+        /// that thread until the link is stopped and released.
         pub unsafe fn new(
             display_id: CGDirectDisplayID,
             callback: CVDisplayLinkOutputCallback,
@@ -590,7 +545,9 @@ mod sys {
 
     impl DisplayLinkRef {
         /// Apple docs: [CVDisplayLinkStart](https://developer.apple.com/documentation/corevideo/1457193-cvdisplaylinkstart?language=objc)
-        pub unsafe fn start(&mut self) -> Result<()> {
+        pub fn start(&mut self) -> Result<()> {
+            // SAFETY: `self` is a live display link, and `DisplayLink::new` requires its
+            // callback's `user_info` to stay valid while the link runs.
             unsafe {
                 let code = CVDisplayLinkStart(self);
                 anyhow::ensure!(code == 0, "could not start display link, code: {}", code);
@@ -599,7 +556,8 @@ mod sys {
         }
 
         /// Apple docs: [CVDisplayLinkStop](https://developer.apple.com/documentation/corevideo/1457281-cvdisplaylinkstop?language=objc)
-        pub unsafe fn stop(&mut self) -> Result<()> {
+        pub fn stop(&mut self) -> Result<()> {
+            // SAFETY: `self` is a live display link.
             unsafe {
                 let code = CVDisplayLinkStop(self);
                 anyhow::ensure!(code == 0, "could not stop display link, code: {}", code);
@@ -612,56 +570,6 @@ mod sys {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use objc2::AnyThread;
-    use objc2_quartz_core::CAMetalDisplayLink;
-
-    #[test]
-    fn metal_frames_pause_only_when_gpui_neither_draws_nor_asks_again() {
-        let frames = MetalFrames::default();
-
-        frames.begin_frame();
-        assert!(
-            !frames.end_frame(true),
-            "a frame that drew keeps the link running"
-        );
-
-        frames.begin_frame();
-        frames.wake();
-        assert!(
-            !frames.end_frame(false),
-            "a wake during the update, like a throttled frame's retry, keeps it running"
-        );
-
-        frames.wake();
-        frames.begin_frame();
-        assert!(
-            frames.end_frame(false),
-            "a wake before the update was served by it"
-        );
-
-        frames.begin_frame();
-        assert!(frames.end_frame(false), "an idle update pauses the link");
-    }
-
-    #[test]
-    fn a_renderer_draws_normally_after_its_display_link_is_invalidated() {
-        if !MetalFrameSource::is_available() {
-            return;
-        }
-        let mut renderer =
-            crate::renderer::MetalRenderer::new(Default::default(), false, false).unwrap();
-        renderer.update_drawable_size(gpui::size(gpui::DevicePixels(64), gpui::DevicePixels(64)));
-        let layer = renderer.layer().expect("window renderer has a layer");
-        // The link is never added to a run loop: attaching it to the layer is
-        // the state under test.
-        let link = CAMetalDisplayLink::initWithMetalLayer(CAMetalDisplayLink::alloc(), layer);
-        renderer.set_display_link_attached(true);
-        renderer.draw(&gpui::Scene::default());
-
-        link.invalidate();
-        renderer.set_display_link_attached(false);
-        renderer.draw(&gpui::Scene::default());
-    }
 
     #[test]
     fn host_timestamp_preserves_request_age_at_different_clock_rates() {

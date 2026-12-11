@@ -20,17 +20,8 @@ class VendoredGpuiProvenance(unittest.TestCase):
 
     def test_committed_packages_match_exact_upstream_plus_reviewed_patches(self):
         expected = {
-            "gpui_linux": [
-                "credentials-feature.patch",
-                "accesskit-delta.patch",
-                "wayland-display-lifetime.patch",
-            ],
-            "gpui_macos": [
-                "metal-display-link-switch.patch",
-                "cvdisplaylink-keep-subscribed.patch",
-                "drag-entry-diagnostics.patch",
-            ],
-            "gpui_wgpu": ["shared-pipelines.patch", "parallel-pipelines.patch"],
+            name: ["migration.patch"]
+            for name in ("gpui_linux", "gpui_macos", "gpui_wgpu")
         }
         self.assertEqual(tuple(expected), VENDOR.PACKAGES)
         for name, patches in expected.items():
@@ -66,7 +57,7 @@ class VendoredGpuiProvenance(unittest.TestCase):
                 VENDOR.verify(package)
         with tempfile.TemporaryDirectory() as directory:
             package = self.copy(directory)
-            patch = package / "bun-native/credentials-feature.patch"
+            patch = package / "bun-native/migration.patch"
             patch.write_text(patch.read_text() + "\n")
             with self.assertRaisesRegex(ValueError, "reviewed patch changed"):
                 VENDOR.verify(package)
@@ -74,7 +65,7 @@ class VendoredGpuiProvenance(unittest.TestCase):
             package = self.copy(directory)
             receipt_path = package / "bun-native/upstream.json"
             receipt = json.loads(receipt_path.read_text())
-            del receipt["patches"]["credentials-feature.patch"]
+            del receipt["patches"]["migration.patch"]
             receipt_path.write_text(json.dumps(receipt))
             with self.assertRaisesRegex(ValueError, "patched and added files"):
                 VENDOR.verify(package)

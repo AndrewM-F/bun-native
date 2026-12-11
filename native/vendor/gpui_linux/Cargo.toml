@@ -1,149 +1,194 @@
-# Standalone manifest for Bun Native's patched copy of zed's `gpui_linux` at
-# ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d. `bun-native/Cargo.toml.upstream` and
-# `bun-native/workspace.toml.upstream` preserve the original manifests; this
-# file expands their inherited metadata and dependencies. Sibling zed crates keep
-# the original Git URL and exact revision. The one change is the optional
-# `credentials` feature, which alone pulls in the oo7 keyring. See
-# bun-native/README.md.
 [package]
-name = "gpui_linux"
-version = "0.1.0"
-edition = "2024"
-publish = false
+name = "gpui_platform_linux"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 license = "Apache-2.0"
+description = "The Linux platform backend for GPUI, supporting Wayland and X11"
+repository.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
 
 [lib]
-path = "src/gpui_linux.rs"
+path = "src/gpui_platform_linux.rs"
 doctest = false
-
-[lints.rust]
-unexpected_cfgs = { level = "allow" }
 
 [features]
 default = ["wayland", "x11"]
-test-support = ["gpui/test-support"]
-# Bun Native patch: GPUI's credentials API through the Secret Service
-# keyring. Upstream always links oo7.
 credentials = ["dep:oo7"]
+test-support = ["gpui/test-support"]
 wayland = [
-  "dep:accesskit_unix",
-  "gpui_wgpu",
-  "ashpd/wayland",
+    "dep:accesskit_unix",
+    "gpui_renderer_wgpu",
+    "ashpd/wayland",
 
-  "calloop-wayland-source",
-  "wayland-backend",
-  "wayland-client",
-  "wayland-cursor",
-  "wayland-protocols",
-  "wayland-protocols-plasma",
-  "wayland-protocols-wlr",
-  "filedescriptor",
-  "xkbcommon/wayland",
-  "open",
-  "gpui/wayland",
-  "uuid/v5",
+    "calloop-wayland-source",
+    "wayland-backend",
+    "wayland-client",
+    "wayland-cursor",
+    "wayland-protocols",
+    "wayland-protocols-plasma",
+    "wayland-protocols-wlr",
+    "filedescriptor",
+    "xkbcommon/wayland",
+    "open",
+    "gpui/wayland",
+    "uuid/v5",
 ]
 x11 = [
-  "dep:accesskit_unix",
-  "gpui_wgpu",
-  "ashpd",
+    "dep:accesskit_unix",
+    "gpui_renderer_wgpu",
+    "ashpd",
 
-  "as-raw-xcb-connection",
-  "x11rb",
-  "xkbcommon/x11",
-  "xim",
-  "filedescriptor",
-  "open",
-  "scap?/x11",
+    "as-raw-xcb-connection",
+    "x11rb",
+    "xkbcommon/x11",
+    "xim",
+    "open",
+    "scap?/x11",
 ]
-screen-capture = ["gpui/screen-capture", "scap"]
+screen-capture = [
+    "gpui/screen-capture",
+    "scap",
+]
+
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-accesskit = { version = "0.24.0", features = ["enumn"] }
-accesskit_unix = { version = "0.22", optional = true }
-anyhow = { version = "1.0.86" }
-bytemuck = { version = "1" }
-collections = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
-futures = { version = "0.3.34" }
-gpui = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", default-features = false }
-gpui_util = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
-gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", optional = true, features = [
-  "font-kit",
-] }
-http_client = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
-libc = { version = "0.2" }
-log = { version = "0.4", default-features = false, features = ["std"] }
-parking_lot = { version = "0.12.1" }
-smallvec = { version = "1.6", features = ["union", "const_new"] }
-smol = { version = "2.0" }
-strum = { version = "0.28", features = ["derive"] }
-url = { version = "2.2" }
-uuid = { version = "1.1", features = ["serde"] }
+accesskit.workspace = true
+accesskit_unix = { workspace = true, optional = true }
+anyhow.workspace = true
+async-process.workspace = true
+bytemuck.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui_util.workspace = true
+gpui_renderer_wgpu = { workspace = true, optional = true, features = ["font-kit"] }
+http_client.workspace = true
+libc.workspace = true
+log.workspace = true
+parking_lot.workspace = true
+smallvec.workspace = true
+strum.workspace = true
+url.workspace = true
+uuid.workspace = true
 
-# Always used upstream; optional here (the `credentials` feature).
-oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", version = "0.6", default-features = false, features = [
-  "async-std",
-  "native_crypto",
-], optional = true }
+# Always used
+oo7 = { workspace = true, optional = true, features = [
+    "async-std",
+    "native_crypto",
+] }
 calloop = "0.14.3"
-notify-rust = { version = "4" }
-raw-window-handle = { version = "0.6" }
+notify-rust.workspace = true
+raw-window-handle.workspace = true
 
 # Used in both windowing options
-ashpd = { version = "0.13", default-features = false, features = [
-  "async-io",
-  "inhibit",
-  "open_uri",
-  "file_chooser",
-  "settings",
-], optional = true }
-filedescriptor = { version = "0.8.2", optional = true }
+ashpd = { workspace = true, optional = true }
 open = { version = "5.2.0", optional = true }
-xkbcommon = { version = "0.8", default-features = false, optional = true }
+xkbcommon = { workspace = true, optional = true }
 
 # Screen capture
-scap = { git = "https://github.com/zed-industries/scap", rev = "b5c86ec58dd4b6b7732bf6ac8be03d6b1f190a82", default-features = false, package = "zed-scap", version = "0.0.8-zed", optional = true }
+scap = { workspace = true, optional = true }
 
 # Wayland
 calloop-wayland-source = { version = "0.4.1", optional = true }
+filedescriptor = { version = "0.8.2", optional = true }
 wayland-backend = { version = "0.3.15", features = [
-  "client_system",
-  "dlopen",
-  "log",
+    "client_system",
+    "dlopen",
+    "log",
 ], optional = true }
 wayland-client = { version = "0.31.11", optional = true }
 wayland-cursor = { version = "0.31.11", optional = true }
 wayland-protocols = { version = "0.32.9", features = [
-  "client",
-  "staging",
-  "unstable",
+    "client",
+    "staging",
+    "unstable",
 ], optional = true }
-wayland-protocols-plasma = { version = "0.3.9", features = ["client"], optional = true }
-wayland-protocols-wlr = { version = "0.3.9", features = ["client"], optional = true }
+wayland-protocols-plasma = { version = "0.3.9", features = [
+    "client",
+], optional = true }
+wayland-protocols-wlr = { version = "0.3.9", features = [
+    "client",
+], optional = true }
 
 # X11
 as-raw-xcb-connection = { version = "1", optional = true }
-x11rb = { version = "0.14", features = [
-  "allow-unsafe-code",
-  "xkb",
-  "randr",
-  "xinput",
-  "cursor",
-  "resource_manager",
-  "sync",
-  "dri3",
+x11rb = { version = "0.14.0", features = [
+    "allow-unsafe-code",
+    "xkb",
+    "randr",
+    "xinput",
+    "cursor",
+    "resource_manager",
+    "sync",
+    "dri3",
 ], optional = true }
 # WARNING: If you change this, you must also publish a new version of zed-xim to crates.io
 xim = { git = "https://github.com/zed-industries/xim-rs.git", rev = "16f35a2c881b815a2b6cdfd6687988e84f8447d8", features = [
-  "x11rb-xcb",
-  "x11rb-client",
+    "x11rb-xcb",
+    "x11rb-client",
 ], package = "zed-xim", version = "0.4.0-zed", optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dev-dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", default-features = false, features = [
-  "test-support",
-] }
+async-io.workspace = true
+gpui = { workspace = true, features = ["test-support"] }
 
-# Its own workspace boundary: Bun Native patches this crate in by path.
+[package.metadata.cargo-shear]
+ignored = ["scap"]
+
 [workspace]
-resolver = "3"
+resolver = "2"
+
+[workspace.package]
+"version" = "0.3.0"
+"publish" = false
+"edition" = "2024"
+"repository" = "https://github.com/zed-industries/gpui"
+
+[workspace.dependencies]
+"gpui" = { "version" = "=0.3.0", "default-features" = false, "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"gpui_renderer_wgpu" = { "version" = "=0.3.0", "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"gpui_util" = { "version" = "=0.3.0", "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"http_client" = { "package" = "gpui_http_client", "version" = "=0.3.0", "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"scap" = { "git" = "https://github.com/zed-industries/scap", "rev" = "b5c86ec58dd4b6b7732bf6ac8be03d6b1f190a82", "default-features" = false, "package" = "zed-scap", "version" = "0.0.8-zed" }
+"accesskit" = { "version" = "0.25.2", "features" = ["enumn"] }
+"accesskit_unix" = "0.24"
+"anyhow" = "1.0.86"
+"ashpd" = { "version" = "0.14", "default-features" = false, "features" = ["async-io", "inhibit", "open_uri", "file_chooser", "settings"] }
+"async-io" = "2.6"
+"async-process" = "2.6"
+"bytemuck" = "1"
+"futures" = "0.3.34"
+"libc" = "0.2"
+"log" = { "version" = "0.4", "default-features" = false, "features" = ["std"] }
+"notify-rust" = "4"
+"oo7" = { "version" = "0.7.3", "default-features" = false }
+"parking_lot" = "0.12.1"
+"raw-window-handle" = "0.6"
+"smallvec" = { "version" = "1.6", "features" = ["union", "const_new"] }
+"strum" = { "version" = "0.28", "features" = ["derive"] }
+"url" = "2.2"
+"uuid" = { "version" = "1.1", "features" = ["serde"] }
+"xkbcommon" = { "version" = "0.9", "default-features" = false }
+
+[workspace.lints.cargo]
+"unused_dependencies" = "allow"
+
+[workspace.lints.rust]
+"unexpected_cfgs" = { "level" = "allow" }
+
+[workspace.lints.clippy]
+"dbg_macro" = "deny"
+"todo" = "deny"
+"declare_interior_mutable_const" = "deny"
+"redundant_clone" = "deny"
+"disallowed_methods" = "deny"
+"style" = { "level" = "allow", "priority" = -1 }
+"type_complexity" = "allow"
+"let_underscore_future" = "allow"
+"single_range_in_vec_init" = "allow"
+"too_many_arguments" = "allow"
+"large_enum_variant" = "allow"
+"nonminimal_bool" = "allow"

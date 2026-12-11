@@ -1,6 +1,7 @@
 use alloc::vec::Vec;
 
 use ash::vk;
+use wgt::AccelerationStructureInstanceFlags;
 
 impl super::PrivateCapabilities {
     pub fn map_texture_format(&self, format: wgt::TextureFormat) -> vk::Format {
@@ -184,6 +185,7 @@ pub fn map_vk_color_space(color_space: vk::ColorSpaceKHR) -> Option<wgt::Surface
     use wgt::SurfaceColorSpace as Scs;
     Some(match color_space {
         vk::ColorSpaceKHR::SRGB_NONLINEAR => Scs::Srgb,
+        vk::ColorSpaceKHR::PASS_THROUGH_EXT => Scs::PassThrough,
         vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT => Scs::ExtendedSrgbLinear,
         vk::ColorSpaceKHR::EXTENDED_SRGB_NONLINEAR_EXT => Scs::ExtendedSrgb,
         vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT => Scs::DisplayP3,
@@ -198,6 +200,7 @@ pub fn map_surface_color_space(color_space: wgt::SurfaceColorSpace) -> vk::Color
     match color_space {
         Scs::Auto => unreachable!("wgpu-core resolves `Auto` before configuring the surface"),
         Scs::Srgb => vk::ColorSpaceKHR::SRGB_NONLINEAR,
+        Scs::PassThrough => vk::ColorSpaceKHR::PASS_THROUGH_EXT,
         Scs::ExtendedSrgbLinear => vk::ColorSpaceKHR::EXTENDED_SRGB_LINEAR_EXT,
         Scs::ExtendedSrgb => vk::ColorSpaceKHR::EXTENDED_SRGB_NONLINEAR_EXT,
         Scs::DisplayP3 => vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
@@ -265,6 +268,24 @@ pub fn derive_image_layout(usage: wgt::TextureUses, format: wgt::TextureFormat) 
     }
 }
 
+pub fn map_damage_rects(damage_rects: &[wgt::Rect<u32>]) -> Vec<vk::RectLayerKHR> {
+    damage_rects
+        .iter()
+        .map(|rect| {
+            vk::RectLayerKHR::default()
+                .offset(vk::Offset2D {
+                    x: rect.x as i32,
+                    y: rect.y as i32,
+                })
+                .extent(vk::Extent2D {
+                    width: rect.w,
+                    height: rect.h,
+                })
+                .layer(0)
+        })
+        .collect()
+}
+
 pub fn map_queue_family(family: crate::QueueFamily) -> u32 {
     match family {
         crate::QueueFamily::Explicit(index) => index,
@@ -272,6 +293,17 @@ pub fn map_queue_family(family: crate::QueueFamily) -> u32 {
         crate::QueueFamily::Foreign => vk::QUEUE_FAMILY_FOREIGN_EXT,
     }
 }
+
+/// Image usages of which an image must have at least one to be viewable, per
+/// `VUID-VkImageViewCreateInfo-image-04441`.
+pub const VIEWABLE_IMAGE_USAGES: vk::ImageUsageFlags = vk::ImageUsageFlags::from_raw(
+    vk::ImageUsageFlags::SAMPLED.as_raw()
+        | vk::ImageUsageFlags::STORAGE.as_raw()
+        | vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::INPUT_ATTACHMENT.as_raw()
+        | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT.as_raw(),
+);
 
 pub fn map_texture_usage(usage: wgt::TextureUses) -> vk::ImageUsageFlags {
     let mut flags = vk::ImageUsageFlags::empty();
@@ -313,10 +345,11 @@ pub fn map_texture_usage_to_barrier(
     usage: wgt::TextureUses,
     queue_flags: vk::QueueFlags,
     support_store_op_none: bool,
+    features: wgt::Features,
 ) -> (vk::PipelineStageFlags, vk::AccessFlags) {
     let mut stages = vk::PipelineStageFlags::empty();
     let mut access = vk::AccessFlags::empty();
-    let shader_stages = shader_stages(queue_flags);
+    let shader_stages = shader_stages(queue_flags, features);
 
     if usage.contains(wgt::TextureUses::COPY_SRC) {
         stages |= vk::PipelineStageFlags::TRANSFER;
@@ -633,10 +666,11 @@ pub fn map_buffer_usage(usage: wgt::BufferUses) -> vk::BufferUsageFlags {
 pub fn map_buffer_usage_to_barrier(
     usage: wgt::BufferUses,
     queue_flags: vk::QueueFlags,
+    features: wgt::Features,
 ) -> (vk::PipelineStageFlags, vk::AccessFlags) {
     let mut stages = vk::PipelineStageFlags::empty();
     let mut access = vk::AccessFlags::empty();
-    let shader_stages = shader_stages(queue_flags);
+    let shader_stages = shader_stages(queue_flags, features);
 
     if usage.contains(wgt::BufferUses::MAP_READ) {
         stages |= vk::PipelineStageFlags::HOST;
@@ -692,11 +726,15 @@ pub fn map_buffer_usage_to_barrier(
         stages |= vk::PipelineStageFlags::TRANSFER;
         access |= vk::AccessFlags::TRANSFER_WRITE;
     }
+    if usage.contains(wgt::BufferUses::RAY_TRACING_PIPELINE_SHADER_DATA) {
+        stages |= vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR;
+        access |= vk::AccessFlags::SHADER_READ;
+    }
 
     (stages, access)
 }
 
-fn shader_stages(queue_flags: vk::QueueFlags) -> vk::PipelineStageFlags {
+fn shader_stages(queue_flags: vk::QueueFlags, features: wgt::Features) -> vk::PipelineStageFlags {
     let mut stages = vk::PipelineStageFlags::empty();
 
     if queue_flags.contains(vk::QueueFlags::GRAPHICS) {
@@ -704,6 +742,11 @@ fn shader_stages(queue_flags: vk::QueueFlags) -> vk::PipelineStageFlags {
     }
     if queue_flags.contains(vk::QueueFlags::COMPUTE) {
         stages |= vk::PipelineStageFlags::COMPUTE_SHADER;
+        // `cmd_trace_rays` counts as compute according to the vulkan spec.
+        // https://docs.vulkan.org/refpages/latest/refpages/source/vkCmdTraceRaysKHR.html#VUID-vkCmdTraceRaysKHR-commandBuffer-cmdpool
+        if features.contains(wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES) {
+            stages |= vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR;
+        }
     }
 
     stages
@@ -876,7 +919,7 @@ pub fn map_binding_type(ty: wgt::BindingType) -> vk::DescriptorType {
         wgt::BindingType::AccelerationStructure { .. } => {
             vk::DescriptorType::ACCELERATION_STRUCTURE_KHR
         }
-        wgt::BindingType::ExternalTexture => unimplemented!(),
+        wgt::BindingType::ExternalTexture => unreachable!("map_binding_type for ExternalTexture"),
     }
 }
 
@@ -1104,7 +1147,7 @@ pub fn map_acceleration_structure_usage_to_barrier(
     if usage.contains(crate::AccelerationStructureUses::SHADER_INPUT)
         && features.contains(wgt::Features::EXPERIMENTAL_RAY_QUERY)
     {
-        stages |= shader_stages(queue_flags);
+        stages |= shader_stages(queue_flags, features);
         access |= vk::AccessFlags::ACCELERATION_STRUCTURE_READ_KHR;
     }
     if usage.contains(crate::AccelerationStructureUses::SHADER_INPUT)
@@ -1147,6 +1190,26 @@ pub fn map_texture_component_swizzle(
     }
 }
 
+pub fn map_acceleration_structure_instance_flags(
+    flags: &AccelerationStructureInstanceFlags,
+) -> vk::GeometryInstanceFlagsKHR {
+    let mut conv_flags = vk::GeometryInstanceFlagsKHR::default();
+
+    if flags.contains(AccelerationStructureInstanceFlags::FRONT_FACE_CCW) {
+        conv_flags |= vk::GeometryInstanceFlagsKHR::TRIANGLE_FLIP_FACING;
+    }
+
+    if flags.contains(AccelerationStructureInstanceFlags::FORCE_OPAQUE) {
+        conv_flags |= vk::GeometryInstanceFlagsKHR::FORCE_OPAQUE;
+    }
+
+    if flags.contains(AccelerationStructureInstanceFlags::FORCE_NO_OPAQUE) {
+        conv_flags |= vk::GeometryInstanceFlagsKHR::FORCE_NO_OPAQUE;
+    }
+
+    conv_flags
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1163,6 +1226,7 @@ mod tests {
             vk::ColorSpaceKHR::DISPLAY_P3_NONLINEAR_EXT,
             vk::ColorSpaceKHR::HDR10_ST2084_EXT,
             vk::ColorSpaceKHR::HDR10_HLG_EXT,
+            vk::ColorSpaceKHR::PASS_THROUGH_EXT,
         ] {
             let mapped = map_vk_color_space(vk_color_space).unwrap();
             assert_eq!(map_surface_color_space(mapped), vk_color_space);
@@ -1174,7 +1238,6 @@ mod tests {
         for vk_color_space in [
             vk::ColorSpaceKHR::BT2020_LINEAR_EXT,
             vk::ColorSpaceKHR::DOLBYVISION_EXT,
-            vk::ColorSpaceKHR::PASS_THROUGH_EXT,
             vk::ColorSpaceKHR::ADOBERGB_NONLINEAR_EXT,
         ] {
             assert!(map_vk_color_space(vk_color_space).is_none());
@@ -1201,19 +1264,24 @@ mod tests {
     fn buffer_shader_stages_follow_queue_flags() {
         let usage = wgt::BufferUses::UNIFORM;
 
-        let (stages, access) = map_buffer_usage_to_barrier(usage, vk::QueueFlags::GRAPHICS);
+        let (stages, access) =
+            map_buffer_usage_to_barrier(usage, vk::QueueFlags::GRAPHICS, wgt::Features::empty());
         assert_eq!(
             stages,
             vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER
         );
         assert_eq!(access, vk::AccessFlags::UNIFORM_READ);
 
-        let (stages, access) = map_buffer_usage_to_barrier(usage, vk::QueueFlags::COMPUTE);
+        let (stages, access) =
+            map_buffer_usage_to_barrier(usage, vk::QueueFlags::COMPUTE, wgt::Features::empty());
         assert_eq!(stages, vk::PipelineStageFlags::COMPUTE_SHADER);
         assert_eq!(access, vk::AccessFlags::UNIFORM_READ);
 
-        let (stages, access) =
-            map_buffer_usage_to_barrier(usage, vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE);
+        let (stages, access) = map_buffer_usage_to_barrier(
+            usage,
+            vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE,
+            wgt::Features::empty(),
+        );
         assert_eq!(
             stages,
             vk::PipelineStageFlags::VERTEX_SHADER
@@ -1228,6 +1296,7 @@ mod tests {
         let (stages, access) = map_buffer_usage_to_barrier(
             wgt::BufferUses::COPY_SRC | wgt::BufferUses::VERTEX,
             vk::QueueFlags::empty(),
+            wgt::Features::empty(),
         );
 
         assert_eq!(
@@ -1244,14 +1313,24 @@ mod tests {
     fn texture_shader_stages_follow_queue_flags() {
         let usage = wgt::TextureUses::RESOURCE;
 
-        let (stages, access) = map_texture_usage_to_barrier(usage, vk::QueueFlags::GRAPHICS, false);
+        let (stages, access) = map_texture_usage_to_barrier(
+            usage,
+            vk::QueueFlags::GRAPHICS,
+            false,
+            wgt::Features::empty(),
+        );
         assert_eq!(
             stages,
             vk::PipelineStageFlags::VERTEX_SHADER | vk::PipelineStageFlags::FRAGMENT_SHADER
         );
         assert_eq!(access, vk::AccessFlags::SHADER_READ);
 
-        let (stages, access) = map_texture_usage_to_barrier(usage, vk::QueueFlags::COMPUTE, false);
+        let (stages, access) = map_texture_usage_to_barrier(
+            usage,
+            vk::QueueFlags::COMPUTE,
+            false,
+            wgt::Features::empty(),
+        );
         assert_eq!(stages, vk::PipelineStageFlags::COMPUTE_SHADER);
         assert_eq!(access, vk::AccessFlags::SHADER_READ);
 
@@ -1259,6 +1338,7 @@ mod tests {
             usage,
             vk::QueueFlags::GRAPHICS | vk::QueueFlags::COMPUTE,
             false,
+            wgt::Features::empty(),
         );
         assert_eq!(
             stages,
@@ -1275,6 +1355,7 @@ mod tests {
             wgt::TextureUses::COPY_SRC | wgt::TextureUses::COLOR_TARGET,
             vk::QueueFlags::empty(),
             false,
+            wgt::Features::empty(),
         );
 
         assert_eq!(
@@ -1305,6 +1386,17 @@ mod tests {
         let (stages, access) =
             map_acceleration_structure_usage_to_barrier(usage, features, vk::QueueFlags::COMPUTE);
         assert_eq!(stages, vk::PipelineStageFlags::COMPUTE_SHADER);
+        assert_eq!(access, vk::AccessFlags::ACCELERATION_STRUCTURE_READ_KHR);
+
+        let (stages, access) = map_acceleration_structure_usage_to_barrier(
+            usage,
+            features | wgt::Features::EXPERIMENTAL_RAY_TRACING_PIPELINES,
+            vk::QueueFlags::COMPUTE,
+        );
+        assert_eq!(
+            stages,
+            vk::PipelineStageFlags::COMPUTE_SHADER | vk::PipelineStageFlags::RAY_TRACING_SHADER_KHR
+        );
         assert_eq!(access, vk::AccessFlags::ACCELERATION_STRUCTURE_READ_KHR);
 
         let (stages, access) = map_acceleration_structure_usage_to_barrier(

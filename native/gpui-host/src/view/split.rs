@@ -367,14 +367,6 @@ struct MeasureSplit {
     role: MeasureRole,
 }
 
-impl IntoElement for MeasureSplit {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for MeasureSplit {
     type RequestLayoutState = ();
     type PrepaintState = ();

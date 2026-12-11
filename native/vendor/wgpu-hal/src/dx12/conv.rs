@@ -1,12 +1,17 @@
+use wgt::AccelerationStructureInstanceFlags;
 use windows::Win32::Graphics::{Direct3D, Direct3D12, Dxgi};
+
+pub fn buffer_usage_needs_uav(usage: wgt::BufferUses) -> bool {
+    usage.contains(wgt::BufferUses::STORAGE_READ_WRITE)
+        || usage.contains(wgt::BufferUses::ACCELERATION_STRUCTURE_QUERY)
+        || usage.contains(wgt::BufferUses::ACCELERATION_STRUCTURE_SCRATCH)
+}
 
 pub fn map_buffer_usage_to_resource_flags(
     usage: wgt::BufferUses,
 ) -> Direct3D12::D3D12_RESOURCE_FLAGS {
     let mut flags = Direct3D12::D3D12_RESOURCE_FLAG_NONE;
-    if usage.contains(wgt::BufferUses::STORAGE_READ_WRITE)
-        || usage.contains(wgt::BufferUses::ACCELERATION_STRUCTURE_QUERY)
-    {
+    if buffer_usage_needs_uav(usage) {
         flags |= Direct3D12::D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     }
     flags
@@ -168,7 +173,7 @@ pub fn map_buffer_usage_to_state(usage: wgt::BufferUses) -> Direct3D12::D3D12_RE
     if usage.intersects(Bu::VERTEX | Bu::UNIFORM) {
         state |= Direct3D12::D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER;
     }
-    if usage.intersects(Bu::STORAGE_READ_WRITE) {
+    if buffer_usage_needs_uav(usage) {
         state |= Direct3D12::D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     } else if usage.intersects(Bu::STORAGE_READ_ONLY) {
         state |= Direct3D12::D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
@@ -436,6 +441,26 @@ pub(crate) fn map_acceleration_structure_geometry_flags(
         d3d_flags |= Direct3D12::D3D12_RAYTRACING_GEOMETRY_FLAG_NO_DUPLICATE_ANYHIT_INVOCATION;
     }
     d3d_flags
+}
+
+pub(crate) fn map_acceleration_structure_instance_flags(
+    flags: &AccelerationStructureInstanceFlags,
+) -> Direct3D12::D3D12_RAYTRACING_INSTANCE_FLAGS {
+    let mut conv_flags = Direct3D12::D3D12_RAYTRACING_INSTANCE_FLAGS::default();
+
+    if flags.contains(AccelerationStructureInstanceFlags::FRONT_FACE_CCW) {
+        conv_flags |= Direct3D12::D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_FRONT_COUNTERCLOCKWISE;
+    }
+
+    if flags.contains(AccelerationStructureInstanceFlags::FORCE_OPAQUE) {
+        conv_flags |= Direct3D12::D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE;
+    }
+
+    if flags.contains(AccelerationStructureInstanceFlags::FORCE_NO_OPAQUE) {
+        conv_flags |= Direct3D12::D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
+    }
+
+    conv_flags
 }
 
 pub(crate) fn map_acceleration_structure_copy_mode(

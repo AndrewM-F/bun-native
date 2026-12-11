@@ -1,7 +1,7 @@
 # Materialized from the exact upstream manifests; see bun-native/README.md.
 [package]
 name = "wgpu-hal"
-version = "30.0.0"
+version = "31.0.1"
 edition = "2021"
 description = "Hardware abstraction layer for wgpu, the cross-platform, safe, pure-rust graphics API"
 homepage = "https://wgpu.rs/"
@@ -23,10 +23,10 @@ rust-version = "1.87"
 features = ["metal", "vulkan", "gles", "renderdoc"]
 rustdoc-args = ["--cfg", "docsrs"]
 targets = [
-  "x86_64-unknown-linux-gnu",
-  "x86_64-apple-darwin",
-  "x86_64-pc-windows-msvc",
-  "wasm32-unknown-unknown",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
 ]
 
 [package.metadata.cargo-machete]
@@ -36,9 +36,9 @@ ignored = ["cfg_aliases"]
 [lints.rust]
 missing_debug_implementations = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = [
-  'cfg(feature, values("cargo-clippy"))', # objc's `msg_send` macro injects this in our code https://github.com/SSheldon/rust-objc/issues/125
-  'cfg(web_sys_unstable_apis)', # web-sys uses this
-  'cfg(windows_angle)',
+    'cfg(feature, values("cargo-clippy"))', # objc's `msg_send` macro injects this in our code https://github.com/SSheldon/rust-objc/issues/125
+    'cfg(web_sys_unstable_apis)', # web-sys uses this
+    'cfg(windows_angle)',
 ] }
 
 [lib]
@@ -72,99 +72,106 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 
 ## Enables the Metal backend when targeting Apple platforms.
 metal = [
-  # Metal is only available on Apple platforms, therefore request MSL output also only if we target an Apple platform.
-  "naga/msl-out",
-  "wgpu-sync/std", # Required for send/sync
-  "dep:arrayvec",
-  "dep:block2",
-  "dep:bytemuck",
-  "dep:libloading",
-  "dep:objc2",
-  "dep:objc2-core-foundation",
-  "dep:objc2-core-graphics",
-  "dep:objc2-foundation",
-  "dep:objc2-metal",
-  "dep:objc2-quartz-core",
-  "dep:profiling",
-  "dep:smallvec",
-  "dep:raw-window-metal",
+    # Metal is only available on Apple platforms, therefore request MSL output also only if we target an Apple platform.
+    "naga/msl-out",
+    "wgpu-sync/std", # Required for send/sync
+    "dep:arrayvec",
+    "dep:block2",
+    "dep:bytemuck",
+    "dep:libloading",
+    "dep:objc2",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
+    "dep:objc2-foundation",
+    "dep:objc2-metal",
+    "dep:objc2-quartz-core",
+    "dep:profiling",
+    "dep:smallvec",
+    "dep:raw-window-metal",
 ]
 vulkan = [
-  "naga/spv-out",
-  "wgpu-sync/std", # Required for send/sync
-  "dep:android_system_properties",
-  "dep:arrayvec",
-  "dep:ash",
-  "dep:bytemuck",
-  "dep:libc",
-  "dep:libloading",
-  "dep:ordered-float",
-  "dep:profiling",
-  "dep:raw-window-metal",
-  "dep:smallvec",
-  "dep:windows",
-  "dep:windows-core",
-  "gpu-allocator/vulkan",
-  "windows/Win32",
-  "windows/Win32_Devices_Display",
-  "windows/Win32_Foundation",
-  "windows/Win32_Graphics_Dxgi",
-  "windows/Win32_Graphics_Dxgi_Common",
-  "windows/Win32_Graphics_Gdi",
+    "naga/spv-out",
+    "wgpu-sync/std", # Required for send/sync
+    "dep:android_system_properties",
+    "dep:arrayvec",
+    "dep:ash",
+    "dep:bytemuck",
+    "dep:libc",
+    "dep:libloading",
+    "dep:ordered-float",
+    "dep:profiling",
+    "dep:raw-window-metal",
+    "dep:scopeguard",
+    "dep:smallvec",
+    "dep:windows",
+    "dep:windows-core",
+    "gpu-allocator/vulkan",
+    "windows/Win32",
+    "windows/Win32_Devices_Display",
+    "windows/Win32_Foundation",
+    "windows/Win32_Graphics_Dxgi",
+    "windows/Win32_Graphics_Dxgi_Common",
+    "windows/Win32_Graphics_Gdi",
+    "windows/Win32_Graphics_Direct3D",
+    "windows/Win32_Graphics_Direct3D12",
+    "windows/Win32_Graphics_DirectComposition",
+    "windows/Win32_Security",
+    "windows/Win32_System_Threading",
+    "windows/Win32_UI_WindowsAndMessaging",
 ]
 gles = [
-  "dep:arrayvec",
-  "dep:bytemuck",
-  "dep:glow",
-  "dep:glutin_wgl_sys",
-  "dep:js-sys",
-  "dep:khronos-egl",
-  "dep:libloading",
-  "dep:ndk-sys",
-  "dep:objc2",
-  "dep:profiling",
-  "dep:wasm-bindgen",
-  "dep:wayland-sys",
-  "dep:web-sys",
-  "dep:windows-result",
-  "naga/glsl-out",
-  "wgpu-sync/std", # Required for send/sync
-  "wgpu-types/web",
-  "windows-result/std", # Need to enable this for the `Error` impl on `windows_result::Error` to work.
-  "windows/Win32_Graphics_Gdi",
-  "windows/Win32_Graphics_OpenGL",
-  "windows/Win32_System_LibraryLoader",
-  "windows/Win32_UI_WindowsAndMessaging",
+    "dep:arrayvec",
+    "dep:bytemuck",
+    "dep:glow",
+    "dep:glutin_wgl_sys",
+    "dep:js-sys",
+    "dep:khronos-egl",
+    "dep:libloading",
+    "dep:ndk-sys",
+    "dep:objc2",
+    "dep:profiling",
+    "dep:wasm-bindgen",
+    "dep:wayland-sys",
+    "dep:web-sys",
+    "dep:windows-result",
+    "naga/glsl-out",
+    "wgpu-sync/std", # Required for send/sync
+    "wgpu-types/web",
+    "windows-result/std", # Need to enable this for the `Error` impl on `windows_result::Error` to work.
+    "windows/Win32_Graphics_Gdi",
+    "windows/Win32_Graphics_OpenGL",
+    "windows/Win32_System_LibraryLoader",
+    "windows/Win32_UI_WindowsAndMessaging",
 ]
 ## Enables the DX12 backend when targeting Windows.
 dx12 = [
-  "dep:arrayvec",
-  "dep:bit-set",
-  "dep:bytemuck",
-  "dep:gpu-allocator",
-  "dep:libloading",
-  "dep:ordered-float",
-  "dep:profiling",
-  "dep:range-alloc",
-  "dep:windows-core",
-  "gpu-allocator/d3d12",
-  "naga/hlsl-out",
-  "wgpu-sync/std", # Required for send/sync
-  "windows/Win32_Devices_DeviceAndDriverInstallation",
-  "windows/Win32_Devices_Display",
-  "windows/Win32_Graphics_Direct3D_Dxc",
-  "windows/Win32_Graphics_Direct3D_Fxc",
-  "windows/Win32_Graphics_Direct3D",
-  "windows/Win32_Graphics_Direct3D12",
-  "windows/Win32_Graphics_DirectComposition",
-  "windows/Win32_Graphics_Dxgi_Common",
-  "windows/Win32_Graphics_Gdi",
-  "windows/Win32_Security",
-  "windows/Win32_System_Diagnostics_Debug",
-  "windows/Win32_System_Kernel",
-  "windows/Win32_System_Performance",
-  "windows/Win32_System_Threading",
-  "windows/Win32_UI_WindowsAndMessaging",
+    "dep:arrayvec",
+    "dep:bit-set",
+    "dep:bytemuck",
+    "dep:gpu-allocator",
+    "dep:libloading",
+    "dep:ordered-float",
+    "dep:profiling",
+    "dep:range-alloc",
+    "dep:windows-core",
+    "gpu-allocator/d3d12",
+    "naga/hlsl-out",
+    "wgpu-sync/std", # Required for send/sync
+    "windows/Win32_Devices_DeviceAndDriverInstallation",
+    "windows/Win32_Devices_Display",
+    "windows/Win32_Graphics_Direct3D_Dxc",
+    "windows/Win32_Graphics_Direct3D_Fxc",
+    "windows/Win32_Graphics_Direct3D",
+    "windows/Win32_Graphics_Direct3D12",
+    "windows/Win32_Graphics_DirectComposition",
+    "windows/Win32_Graphics_Dxgi_Common",
+    "windows/Win32_Graphics_Gdi",
+    "windows/Win32_Security",
+    "windows/Win32_System_Diagnostics_Debug",
+    "windows/Win32_System_Kernel",
+    "windows/Win32_System_Performance",
+    "windows/Win32_System_Threading",
+    "windows/Win32_UI_WindowsAndMessaging",
 ]
 
 ###########################
@@ -173,7 +180,9 @@ dx12 = [
 
 static-dxc = ["dep:mach-dxcompiler-rs"]
 renderdoc = ["dep:libloading", "dep:renderdoc-sys"]
-fragile-send-sync-non-atomic-wasm = ["wgpu-types/fragile-send-sync-non-atomic-wasm"]
+fragile-send-sync-non-atomic-wasm = [
+    "wgpu-types/fragile-send-sync-non-atomic-wasm",
+]
 portable-atomic = ["wgpu-sync/portable-atomic"]
 
 ###################################
@@ -191,7 +200,7 @@ device_lost_panic = []
 internal_error_panic = []
 # Tracks validation errors in a `VALIDATION_CANARY` static.
 validation_canary = [
-  "wgpu-sync/std", # Required for send/sync
+    "wgpu-sync/std", # Required for send/sync
 ]
 
 [[example]]
@@ -206,11 +215,11 @@ required-features = ["gles"]
 #####################
 
 [dependencies]
-naga = { version = "30.0.0", git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-wgpu-naga-bridge = { version = "30.0.0", git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-naga-types = { version = "30.0.0", git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-wgpu-sync = { version = "30.0.0", default-features = false, git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-wgpu-types = { version = "30.0.0", default-features = false, git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
+naga = { version = "31.0.0" }
+wgpu-naga-bridge = { version = "31.0.0" }
+naga-types = { version = "31.0.0" }
+wgpu-sync = { version = "31.0.0", default-features = false }
+wgpu-types = { version = "31.0.0", default-features = false }
 
 # Dependencies in the lib and empty backend
 bitflags = { version = "2.9" }
@@ -221,17 +230,11 @@ thiserror = { version = "2.0.12", default-features = false }
 
 # Target agnostic dependencies used only in backends.
 arrayvec = { version = "0.7.1", default-features = false, optional = true }
-bytemuck = { version = "1.22", features = [
-  "extern_crate_alloc",
-  "min_const_generics",
-  "derive",
-], optional = true }
-hashbrown = { version = "0.17", default-features = false, features = [
-  "default-hasher",
-  "inline-more",
-] }
+bytemuck = { version = "1.22", features = ["extern_crate_alloc", "min_const_generics", "derive"], optional = true }
+hashbrown = { version = "0.17", default-features = false, features = ["default-hasher", "inline-more"] }
 ordered-float = { version = ">=3, <6.0", default-features = false, optional = true }
 profiling = { version = "1.0.1", default-features = false, optional = true }
+scopeguard = { version = "1.2", default-features = false, optional = true }
 static_assertions = { version = "1.1" }
 
 # Backend: GLES
@@ -243,9 +246,7 @@ glow = { version = "0.18", optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # Backend: Vulkan and Dx12
-gpu-allocator = { version = "0.28", default-features = false, features = [
-  "hashbrown",
-], optional = true }
+gpu-allocator = { version = "0.28", default-features = false, features = ["hashbrown"], optional = true }
 # Backend: Vulkan
 ash = { version = "0.38", optional = true }
 smallvec = { version = "1.14", optional = true, features = ["union"] }
@@ -262,7 +263,11 @@ renderdoc-sys = { version = "1", optional = true }
 # Backend: Vulkan
 libc = { version = "0.2.183", default-features = false, optional = true }
 # backend: GLES
-wayland-sys = { version = "0.31.3", features = ["client", "dlopen", "egl"], optional = true }
+wayland-sys = { version = "0.31.3", features = [
+    "client",
+    "dlopen",
+    "egl",
+], optional = true }
 
 ## Support creating textures from DRM display/window handles.
 [target.'cfg(all(unix, not(target_vendor = "apple"), not(target_family = "wasm")))'.dependencies]
@@ -298,71 +303,13 @@ mach-dxcompiler-rs = { version = ">=0.1.0,<=0.1.4", default-features = false, op
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # Backend: Metal
 block2 = { version = "0.6.2", optional = true }
-bytemuck = { version = "1.22", features = [
-  "extern_crate_alloc",
-  "min_const_generics",
-], optional = true }
+bytemuck = { version = "1.22", features = ["extern_crate_alloc", "min_const_generics"], optional = true }
 objc2 = { version = "0.6.3", optional = true }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
-  "std",
-  "CFCGTypes",
-], optional = true }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
-  "std",
-  "CGColorSpace",
-], optional = true }
-objc2-foundation = { version = "0.3.2", default-features = false, features = [
-  "std",
-  "NSError",
-  "NSProcessInfo",
-  "NSRange",
-  "NSString",
-], optional = true }
-objc2-metal = { version = "0.3.2", default-features = false, features = [
-  "std",
-  "block2",
-  "MTLAllocation",
-  "MTLBlitCommandEncoder",
-  "MTLBlitPass",
-  "MTLBuffer",
-  "MTLCaptureManager",
-  "MTLCaptureScope",
-  "MTLCommandBuffer",
-  "MTLCommandEncoder",
-  "MTLCommandQueue",
-  "MTLComputeCommandEncoder",
-  "MTLComputePass",
-  "MTLComputePipeline",
-  "MTLCounters",
-  "MTLDepthStencil",
-  "MTLDevice",
-  "MTLDrawable",
-  "MTLEvent",
-  "MTLLibrary",
-  "MTLPipeline",
-  "MTLPixelFormat",
-  "MTLRenderCommandEncoder",
-  "MTLRenderPass",
-  "MTLRenderPipeline",
-  "MTLResource",
-  "MTLSampler",
-  "MTLStageInputOutputDescriptor",
-  "MTLTexture",
-  "MTLTypes",
-  "MTLVertexDescriptor",
-  "MTLAccelerationStructure",
-  "MTLAccelerationStructureTypes",
-  "MTLAccelerationStructureCommandEncoder",
-  "MTLResidencySet",
-], optional = true }
-objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
-  "std",
-  "objc2-core-foundation",
-  "objc2-core-graphics",
-  "CALayer",
-  "CAMetalLayer",
-  "objc2-metal",
-], optional = true }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"], optional = true }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColorSpace"], optional = true }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSError", "NSProcessInfo", "NSRange", "NSString"], optional = true }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "block2", "MTLAllocation", "MTLBlitCommandEncoder", "MTLBlitPass", "MTLBuffer", "MTLCaptureManager", "MTLCaptureScope", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLArgumentEncoder", "MTLComputeCommandEncoder", "MTLComputePass", "MTLComputePipeline", "MTLCounters", "MTLDepthStencil", "MTLDevice", "MTLDrawable", "MTLEvent", "MTLIndirectCommandBuffer", "MTLIndirectCommandEncoder", "MTLLibrary", "MTLPipeline", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResource", "MTLSampler", "MTLStageInputOutputDescriptor", "MTLTexture", "MTLTypes", "MTLVertexDescriptor", "MTLAccelerationStructure", "MTLAccelerationStructureTypes", "MTLAccelerationStructureCommandEncoder", "MTLResidencySet", "MTLLogState"], optional = true }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CAMetalLayer", "objc2-metal"], optional = true }
 
 # backend: Metal + Vulkan
 raw-window-metal = { version = "1.0", optional = true }
@@ -382,14 +329,7 @@ ndk-sys = { version = "0.6", optional = true }
 [target.'cfg(all(target_family = "wasm", not(target_os = "emscripten")))'.dependencies]
 # Backend: GLES
 wasm-bindgen = { version = "0.2.127", default-features = false, optional = true }
-web-sys = { version = "0.3.104", default-features = false, optional = true, features = [
-  "default",
-  "Window",
-  "HtmlCanvasElement",
-  "WebGl2RenderingContext",
-  "OffscreenCanvas",
-  "VideoFrame",
-] }
+web-sys = { version = "0.3.104", default-features = false, optional = true, features = ["default", "Window", "HtmlCanvasElement", "WebGl2RenderingContext", "OffscreenCanvas", "VideoFrame"] }
 js-sys = { version = "0.3.104", default-features = true, optional = true }
 
 ############################
@@ -404,24 +344,16 @@ libloading = { version = "0.8", optional = true }
 
 ### Platform: Windows + MacOS + Linux for "raw-gles" example ###
 [target.'cfg(not(any(target_family = "wasm", target_os = "ios", target_os = "visionos", target_env = "ohos")))'.dev-dependencies]
-glutin-winit = { version = "0.5", default-features = false, features = [
-  "egl",
-  "wgl",
-  "wayland",
-  "x11",
-] }
+glutin-winit = { version = "0.5", default-features = false, features = ["egl", "wgl", "wayland", "x11"] }
 glutin = { version = "0.32", default-features = false, features = ["egl", "wgl", "wayland", "x11"] }
 
 [build-dependencies]
 cfg_aliases = { version = "0.2.2" }
 
 [dev-dependencies]
-env_logger = { version = "0.11", default-features = false }
-glam = { version = "0.33.7" } # for ray-traced-triangle example
-naga = { version = "30.0.0", features = [
-  "wgsl-in",
-  "termcolor",
-], git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+glam = { version = "0.34.0" } # for ray-traced-triangle example
+naga = { version = "31.0.0", features = ["wgsl-in", "termcolor"] }
 winit = { version = "0.30.8", features = ["android-native-activity"] } # for "halmark" example
 
 # Isolate the vendored dependency from the Bun Native workspace.
