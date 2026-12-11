@@ -777,6 +777,10 @@ impl Tree {
                     );
                 }
             }
+            // Every remaining attachment has been validated or was deleted.
+            if seen.len() + 1 == self.nodes.len() && !seen.contains(&self.root_id) {
+                break;
+            }
         }
         if detached {
             return Err(error(
