@@ -1,5 +1,7 @@
+import copy
 import importlib.util
 import json
+import math
 import os
 import tempfile
 import time
@@ -175,6 +177,76 @@ class CrashEvidenceTests(unittest.TestCase):
         self.assertIsNone(
             crash.read_candidate(self.report, 123, self.host, self.now - 1)
         )
+
+
+class ReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.start = 1_800_000_000.123456
+        self.uuid = "12345678-1234-1234-1234-123456789abc"
+        self.body = {
+            "procStart": datetime.fromtimestamp(self.start, UTC).isoformat(),
+            "captureTime": datetime.fromtimestamp(self.start + 2, UTC).isoformat(),
+            "usedImages": [{"uuid": self.uuid, "arch": "arm64"}],
+        }
+        self.receipt = {
+            "status": "verified",
+            "pid": 123,
+            "parent": 99,
+            "exactPathVerified": True,
+            "canonicalPathSha256": "pathhash",
+            "binarySha256": "binaryhash",
+            "startSec": 1800000000,
+            "startUsec": 123456,
+            "capturedAt": self.start + 1,
+            "machUuid": self.uuid,
+            "architecture": "arm64",
+        }
+
+    def matches(self):
+        return crash.receipt_matches(
+            self.body, self.receipt, 123, 99, "pathhash", "binaryhash"
+        )
+
+    def test_positive(self):
+        self.assertTrue(self.matches())
+
+    def test_missing_receipt(self):
+        self.receipt = None
+        self.assertFalse(self.matches())
+
+    def test_reused_pid(self):
+        self.receipt["startSec"] -= 1
+        self.assertFalse(self.matches())
+
+    def test_uuid_mismatch(self):
+        self.body["usedImages"][0]["uuid"] = "abcdefab-1234-1234-1234-123456789abc"
+        self.assertFalse(self.matches())
+
+    def test_ambiguous_timestamp(self):
+        self.body["procStart"] = "2027-01-15T08:00:00+00:00"
+        self.assertFalse(self.matches())
+
+    def test_late_receipt(self):
+        self.receipt["capturedAt"] = self.start + 3
+        self.assertFalse(self.matches())
+
+    def test_nonfinite_receipt(self):
+        self.receipt["capturedAt"] = math.nan
+        self.assertFalse(self.matches())
+
+    def test_identity_mismatch(self):
+        for key, value in [
+            ("pid", 124),
+            ("parent", 98),
+            ("binarySha256", "other"),
+            ("canonicalPathSha256", "other"),
+            ("exactPathVerified", False),
+        ]:
+            with self.subTest(key=key):
+                saved = copy.deepcopy(self.receipt)
+                self.receipt[key] = value
+                self.assertFalse(self.matches())
+                self.receipt = saved
 
 
 if __name__ == "__main__":

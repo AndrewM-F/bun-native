@@ -81,7 +81,8 @@ jobs:
       - name: Test report sanitization and real owned SIGTRAP capture
         run: |
           python3 -m unittest tests.quality.test_macos_drag_crash_evidence -v
-          python3 scripts/quality/macos-drag-crash-control.py --output "$RUNNER_TEMP/macos-drag-crash-control.json"
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation scripts/quality/macos-live-identity.m -o "$RUNNER_TEMP/macos-live-identity"
+          python3 scripts/quality/macos-drag-crash-control.py --identity-helper "$RUNNER_TEMP/macos-live-identity" --output "$RUNNER_TEMP/macos-drag-crash-control.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -1409,6 +1410,12 @@ jobs:
         timeout-minutes: 12
         run: |
           $failures = @()
+          $observeCrash = $IsMacOS -and '${{ github.event_name == 'workflow_dispatch' && inputs.macos-drag-crash == 'observe' }}' -eq 'true'
+          if ($observeCrash) {
+            $identityHelper = Join-Path $env:RUNNER_TEMP 'macos-live-identity'
+            xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation scripts/quality/macos-live-identity.m -o $identityHelper
+            if ($LASTEXITCODE -ne 0) { throw 'Live crash identity helper did not compile' }
+          }
           foreach ($entry in @('drag-drop', 'solid-drag-drop', 'react-drag-drop')) {
             $package = Join-Path $env:NATIVE_EVIDENCE "$entry-package"
             bun scripts/quality/compile-aot-entries.ts --entry $entry --outdir $package
@@ -1440,6 +1447,13 @@ jobs:
               $launchStartedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
               $process = Start-Process @launch
               $null = $process.Handle # Keeps the exit code readable after exit.
+              $watcher = $null
+              if ($observeCrash -and $entry -eq 'drag-drop') {
+                $watcher = Start-Process -FilePath python3 -NoNewWindow -PassThru -ArgumentList @(
+                  'scripts/quality/macos-drag-crash-watch.py', '--evidence', $evidence,
+                  '--fixture-pid', $process.Id, '--host', $env:BUN_NATIVE_HOST, '--identity-helper', $identityHelper
+                ) -RedirectStandardOutput (Join-Path $evidence 'receipt-stdout.log') -RedirectStandardError (Join-Path $evidence 'receipt-stderr.log')
+              }
               $fixtureFailed = $false
               if (!$process.WaitForExit(180000)) {
                 $process.Kill($true)
@@ -1449,9 +1463,13 @@ jobs:
                 $fixtureFailed = $true
                 $failures += "$entry $mode exited $($process.ExitCode)"
               }
+              if ($watcher -and !$watcher.WaitForExit(15000)) {
+                $watcher.Kill($true)
+                $watcher.WaitForExit()
+              }
               # Opt-in only. The helper keeps sanitized, PID/path/time-matched
               # crash metadata and never changes the original fixture failure.
-              if ($fixtureFailed -and $entry -eq 'drag-drop' -and '${{ github.event_name == 'workflow_dispatch' && inputs.macos-drag-crash == 'observe' }}' -eq 'true') {
+              if ($fixtureFailed -and $entry -eq 'drag-drop' -and $observeCrash) {
                 python3 scripts/quality/macos-drag-crash-evidence.py --evidence $evidence --fixture-pid $process.Id --host $env:BUN_NATIVE_HOST --started-ms $launchStartedMs
                 if ($LASTEXITCODE -ne 0) { Write-Warning 'Owned crash evidence helper was unavailable' }
               }

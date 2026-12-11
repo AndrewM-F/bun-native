@@ -3,7 +3,9 @@
 import argparse
 import hashlib
 import json
+import math
 import os
+import re
 import stat
 import time
 from datetime import datetime
@@ -120,7 +122,80 @@ def sanitized(body):
     }
 
 
-def read_candidate(path, expected_pid, expected_host, since, reasons=None):
+def receipt_matches(body, receipt, expected_pid, fixture_pid, path_hash, binary_hash):
+    """Require a live exact-path receipt plus the report's PID/start and main UUID."""
+    if not isinstance(receipt, dict) or receipt.get("status") != "verified":
+        return False
+    if (
+        receipt.get("pid") != expected_pid
+        or receipt.get("parent") != fixture_pid
+        or receipt.get("exactPathVerified") is not True
+    ):
+        return False
+    if (
+        receipt.get("canonicalPathSha256") != path_hash
+        or receipt.get("binarySha256") != binary_hash
+    ):
+        return False
+    sec, usec, observed = (
+        receipt.get("startSec"),
+        receipt.get("startUsec"),
+        receipt.get("capturedAt"),
+    )
+    if (
+        type(sec) is not int
+        or type(usec) is not int
+        or not 0 <= usec < 1_000_000
+        or sec < 0
+        or type(observed) not in (int, float)
+        or not math.isfinite(observed)
+    ):
+        return False
+    # Second-resolution timestamps cannot distinguish a reused PID.
+    for field, precision in (("procStart", 6), ("captureTime", 3)):
+        value = body.get(field)
+        if not isinstance(value, str) or not re.search(
+            r"\.\d{" + str(precision) + r",}(?:\s|[+-]|Z)", value
+        ):
+            return False
+    start, capture = (
+        parse_time(body.get("procStart")),
+        parse_time(body.get("captureTime")),
+    )
+    if (
+        start is None
+        or capture is None
+        or abs(start - (sec + usec / 1_000_000)) > 0.000002
+        or observed < sec + usec / 1_000_000
+        or observed > capture - 0.001
+    ):
+        return False
+    images = body.get("usedImages")
+    if not isinstance(images, list) or not images or not isinstance(images[0], dict):
+        return False
+    main = images[0]
+    uuid, arch = receipt.get("machUuid"), receipt.get("architecture")
+    return (
+        isinstance(uuid, str)
+        and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid)
+        is not None
+        and arch in ("arm64", "x86_64")
+        and isinstance(main.get("uuid"), str)
+        and main["uuid"].lower() == uuid.lower()
+        and main.get("arch") == arch
+    )
+
+
+def read_candidate(
+    path,
+    expected_pid,
+    expected_host,
+    since,
+    reasons=None,
+    receipt=None,
+    fixture_pid=None,
+    binary_hash=None,
+):
     def reject(reason):
         if reasons is not None:
             reasons[reason] = reasons.get(reason, 0) + 1
@@ -150,7 +225,19 @@ def read_candidate(path, expected_pid, expected_host, since, reasons=None):
         if len(process_path) > 4096:
             return reject("path_oversized")
         report_path = Path(process_path)
+        receipt_bound = False
         if report_path.resolve() != expected_host.resolve():
+            path_hash = hashlib.sha256(
+                str(expected_host.resolve()).encode()
+            ).hexdigest()
+            receipt_bound = (
+                any(c in process_path for c in "*?")
+                and isinstance(binary_hash, str)
+                and receipt_matches(
+                    body, receipt, expected_pid, fixture_pid, path_hash, binary_hash
+                )
+            )
+        if report_path.resolve() != expected_host.resolve() and not receipt_bound:
             # PID already matched. Retain only aggregate path-shape facts, never
             # the rejected report's path, components or other contents.
             if reasons is not None:
@@ -185,6 +272,9 @@ def read_candidate(path, expected_pid, expected_host, since, reasons=None):
             "procStart": body["procStart"],
             "captureTime": body["captureTime"],
             "reportSha256": hashlib.sha256(raw).hexdigest(),
+            "identityMethod": "live-receipt-and-main-uuid"
+            if receipt_bound
+            else "report-exact-path",
             **sanitized(body),
         }
     except OSError:
@@ -220,6 +310,26 @@ def main():
             raise ValueError("invalid host PID")
         reports = Path.home() / "Library/Logs/DiagnosticReports"
         expected_host = args.host.resolve(strict=True)
+        receipt_path = args.evidence / "owned-host-live-receipt.json"
+        receipt = None
+        binary_hash = None
+        try:
+            fd = os.open(receipt_path, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 8192:
+                    raise ValueError("invalid receipt")
+                raw_receipt = stream.read(8193)
+            if len(raw_receipt) > 8192:
+                raise ValueError("oversized receipt")
+            receipt = json.loads(raw_receipt)
+            digest = hashlib.sha256()
+            with expected_host.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            binary_hash = digest.hexdigest()
+        except FileNotFoundError:
+            pass
         since = args.started_ms / 1000
         deadline = time.monotonic() + 15
         matches = []
@@ -241,7 +351,16 @@ def main():
                 if time.monotonic() >= deadline:
                     scan_complete = False
                     break
-                match = read_candidate(path, pid, expected_host, since, reasons)
+                match = read_candidate(
+                    path,
+                    pid,
+                    expected_host,
+                    since,
+                    reasons,
+                    receipt,
+                    args.fixture_pid,
+                    binary_hash,
+                )
                 if match:
                     matches.append(match)
             if matches or not scan_complete:
