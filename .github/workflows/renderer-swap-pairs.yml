@@ -48,7 +48,7 @@ jobs:
           git merge-base --is-ancestor "$BASELINE_REVISION" "$GITHUB_SHA"
           echo "base=$BASELINE_REVISION" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            git diff --name-only "$BASELINE_REVISION" "$GITHUB_SHA" > "$RUNNER_TEMP/renderer-scope.txt"
+            git diff --no-renames --name-only "$BASELINE_REVISION" "$GITHUB_SHA" > "$RUNNER_TEMP/renderer-scope.txt"
             run=$(python3 benchmarks/renderer/swap-scope.py < "$RUNNER_TEMP/renderer-scope.txt")
           else
             run=true
