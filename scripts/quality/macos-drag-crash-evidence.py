@@ -7,10 +7,12 @@ import os
 import stat
 import time
 from datetime import datetime
+from itertools import islice
 from pathlib import Path
 
 MAX_REPORT = 8 * 1024 * 1024
 MAX_LOG = 4 * 1024 * 1024
+MAX_CANDIDATES = 64
 
 
 def host_pid(journal: Path):
@@ -34,6 +36,11 @@ def host_pid(journal: Path):
     if len(transport) != 1 or (native and native != transport):
         raise ValueError("ambiguous or inconsistent host identity")
     return next(iter(transport))
+
+
+def bounded_candidates(paths):
+    entries = list(islice(paths, MAX_CANDIDATES + 1))
+    return entries[:MAX_CANDIDATES], len(entries) > MAX_CANDIDATES
 
 
 def parse_time(value):
@@ -131,7 +138,7 @@ def read_candidate(path, expected_pid, expected_host, since):
         if (
             body.get("pid") != expected_pid
             or not isinstance(process_path, str)
-            or Path(process_path).resolve() != expected_host
+            or Path(process_path).resolve() != expected_host.resolve()
             or started is None
             or crash is None
             or started < since - 2
@@ -180,24 +187,37 @@ def main():
         since = args.started_ms / 1000
         deadline = time.monotonic() + 15
         matches = []
+        limited = False
+        scan_complete = True
         while time.monotonic() < deadline:
-            matches = [
-                match
-                for path in reports.glob(f"{expected_host.name}-*.ips")
-                if (match := read_candidate(path, pid, expected_host, since))
-            ]
-            if matches:
+            candidates, limited = bounded_candidates(
+                reports.glob(f"{expected_host.name}-*.ips")
+            )
+            if limited:
+                break
+            matches = []
+            for path in candidates:
+                if time.monotonic() >= deadline:
+                    scan_complete = False
+                    break
+                match = read_candidate(path, pid, expected_host, since)
+                if match:
+                    matches.append(match)
+            if matches or not scan_complete:
                 break
             time.sleep(0.25)
-        result = (
-            {"status": "captured", **matches[0]}
-            if len(matches) == 1
-            else {
+        if limited:
+            result = {"status": "scan_limit", "pid": pid, "limit": MAX_CANDIDATES}
+        elif not scan_complete:
+            result = {"status": "scan_timeout", "pid": pid}
+        elif len(matches) == 1:
+            result = {"status": "captured", **matches[0]}
+        else:
+            result = {
                 "status": "missing" if not matches else "ambiguous",
                 "pid": pid,
                 "matches": len(matches),
             }
-        )
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
         result = {"status": "unavailable", "errorType": type(error).__name__}
     (args.evidence / "owned-host-crash.json").write_text(

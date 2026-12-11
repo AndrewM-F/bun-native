@@ -88,6 +88,23 @@ class CrashEvidenceTests(unittest.TestCase):
         self.assertEqual(result["frames"][0]["symbol"], "window_open")
         self.assertEqual(result["exception"]["signal"], "SIGTRAP")
 
+    def test_expected_host_is_normalized_through_symlinked_parent(self):
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        self.assertIsNotNone(
+            crash.read_candidate(self.report, 123, alias / self.host.name, self.now - 1)
+        )
+
+    def test_candidate_scan_limit_is_explicit(self):
+        entries, limited = crash.bounded_candidates(
+            iter(range(crash.MAX_CANDIDATES + 1))
+        )
+        self.assertTrue(limited)
+        self.assertEqual(len(entries), crash.MAX_CANDIDATES)
+        entries, limited = crash.bounded_candidates(iter(range(3)))
+        self.assertFalse(limited)
+        self.assertEqual(entries, [0, 1, 2])
+
     def test_mismatched_pid_path_or_time_are_rejected(self):
         self.assertIsNone(
             crash.read_candidate(self.report, 124, self.host, self.now - 1)
