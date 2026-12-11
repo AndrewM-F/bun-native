@@ -51,9 +51,10 @@ Windows AOT is excluded because the pinned source-built Windows toolchain does
 not yet establish the same JIT-removed configuration.
 
 For pull requests, the paired workflow compares against the PR's base commit
-and skips when no measured renderer source changed. Manual dispatches retain
-the historical pinned baseline; either comparison rejects unrelated source
-changes so the measurements remain attributable to the candidate.
+and skips when no measured renderer source changed. Manual dispatches default
+to the historical pinned baseline and can select another full ancestor commit
+SHA; either comparison rejects unrelated source changes so the measurements
+remain attributable to the candidate.
 
 ## Recorded comparison
 

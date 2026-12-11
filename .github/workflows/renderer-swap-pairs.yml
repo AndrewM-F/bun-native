@@ -2,6 +2,11 @@ name: Renderer swap native pairs
 
 on:
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full ancestor commit SHA for the paired baseline
+        type: string
+        default: df31d170925cb51a1c78ba9acda53e1d6a686cd0
   pull_request:
     branches: [main]
     types: [opened, reopened, ready_for_review, synchronize]
@@ -36,9 +41,11 @@ jobs:
           persist-credentials: false
       - id: scope
         env:
-          BASELINE_REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'df31d170925cb51a1c78ba9acda53e1d6a686cd0' }}
+          BASELINE_REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.baseline }}
         run: |
           set -euo pipefail
+          [[ "$BASELINE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASELINE_REVISION" "$GITHUB_SHA"
           echo "base=$BASELINE_REVISION" >> "$GITHUB_OUTPUT"
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             git diff --name-only "$BASELINE_REVISION" "$GITHUB_SHA" > "$RUNNER_TEMP/renderer-scope.txt"
