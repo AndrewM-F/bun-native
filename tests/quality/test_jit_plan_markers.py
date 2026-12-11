@@ -27,6 +27,26 @@ bool JITPlan::checkLivenessAndVisitChildren(AbstractSlotVisitor& visitor)
 
 
 class JitPlanMarkersTests(unittest.TestCase):
+    def test_must_handle_marker_preserves_original_append(self):
+        source = b"""#include "DFGPlan.h"\n        if (value)\n            visitor.appendUnbarriered(value.value());\n"""
+        result = marker.instrument_must_handle(
+            source, hashlib.sha256(source).hexdigest()
+        )
+        self.assertLess(
+            result.index(b"value->isCell()"),
+            result.index(b"BNCollectorTraceRecord(24,"),
+        )
+        self.assertLess(
+            result.index(b"BNCollectorTraceRecord(24,"),
+            result.index(b"visitor.appendUnbarriered(value.value());"),
+        )
+        with self.assertRaises(ValueError):
+            marker.instrument_must_handle(source)
+        with self.assertRaises(ValueError):
+            marker.instrument_must_handle(
+                source * 2, hashlib.sha256(source * 2).hexdigest()
+            )
+
     def test_conditional_markers_precede_append_after_live_check(self):
         result = marker.instrument(SOURCE, hashlib.sha256(SOURCE).hexdigest())
         self.assertLess(
