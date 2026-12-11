@@ -50,6 +50,11 @@ and Windows in development mode, plus inspected AOT clients on Linux and macOS.
 Windows AOT is excluded because the pinned source-built Windows toolchain does
 not yet establish the same JIT-removed configuration.
 
+For pull requests, the paired workflow compares against the PR's base commit
+and skips when no measured renderer source changed. Manual dispatches retain
+the historical pinned baseline; either comparison rejects unrelated source
+changes so the measurements remain attributable to the candidate.
+
 ## Recorded comparison
 
 Linux x64 container, Bun `1.4.4-canary.1+da867c60b`, five processes each,
