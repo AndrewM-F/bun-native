@@ -2,6 +2,11 @@ name: Renderer swap native pairs
 
 on:
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full ancestor commit SHA for the paired baseline
+        type: string
+        default: df31d170925cb51a1c78ba9acda53e1d6a686cd0
   pull_request:
     branches: [main]
     types: [opened, reopened, ready_for_review, synchronize]
@@ -11,6 +16,7 @@ on:
       - benchmarks/renderer/swap-native.ts
       - benchmarks/renderer/swap-native-pairs.py
       - benchmarks/renderer/swap-renderer-pairs.py
+      - benchmarks/renderer/swap-scope.py
       - packages/renderer/src/native-tree.ts
 
 permissions:
@@ -21,14 +27,45 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  scope:
+    name: Select comparison baseline
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    runs-on: ubuntu-24.04
+    outputs:
+      base: ${{ steps.scope.outputs.base }}
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: scope
+        env:
+          BASELINE_REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.baseline }}
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASELINE_REVISION" "$GITHUB_SHA"
+          echo "base=$BASELINE_REVISION" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only "$BASELINE_REVISION" "$GITHUB_SHA" > "$RUNNER_TEMP/renderer-scope.txt"
+            run=$(python3 benchmarks/renderer/swap-scope.py < "$RUNNER_TEMP/renderer-scope.txt")
+          else
+            run=true
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [[ "$run" == false ]]; then echo 'No measured renderer source changed; comparison skipped.'; fi
   pairs:
     name: Renderer swap native pairs (Linux)
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    needs: scope
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     defaults:
       run:
         shell: bash
+    env:
+      BASELINE_REVISION: ${{ needs.scope.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,20 +78,20 @@ jobs:
       - name: Checkout pinned baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: df31d170925cb51a1c78ba9acda53e1d6a686cd0
+          ref: ${{ needs.scope.outputs.base }}
           path: .baseline
           persist-credentials: false
       - name: Verify sources and share the fixture
         run: |
           set -euo pipefail
-          base=df31d170925cb51a1c78ba9acda53e1d6a686cd0
+          base="$BASELINE_REVISION"
           test "$(git -C .baseline rev-parse HEAD)" = "$base"
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git diff --name-only "$base" "$GITHUB_SHA" > "$RUNNER_TEMP/renderer-swap-changed.txt"
           python3 - <<'PY2'
           import os
           from pathlib import Path
-          allowed = {'.github/workflows/renderer-swap-pairs.yml', 'benchmarks/renderer/README.md', 'benchmarks/renderer/commit.ts', 'benchmarks/renderer/swap-native.ts', 'benchmarks/renderer/swap-native-pairs.py', 'benchmarks/renderer/swap-renderer-pairs.py', 'packages/renderer/src/native-tree.ts', 'scripts/quality/native_harness/native_paint_observer.py', 'tests/quality/test_native_paint_observer.py', 'tests/renderers/incremental-commit.test.ts', 'tests/quality/test_renderer_swap_pairs.py', 'tests/quality/ci-event-coverage.test.ts'}
+          allowed = {'.github/workflows/renderer-swap-pairs.yml', 'benchmarks/renderer/README.md', 'benchmarks/renderer/commit.ts', 'benchmarks/renderer/swap-native.ts', 'benchmarks/renderer/swap-native-pairs.py', 'benchmarks/renderer/swap-renderer-pairs.py', 'benchmarks/renderer/swap-scope.py', 'packages/renderer/src/native-tree.ts', 'scripts/quality/native_harness/native_paint_observer.py', 'tests/quality/test_native_paint_observer.py', 'tests/renderers/incremental-commit.test.ts', 'tests/quality/test_renderer_swap_pairs.py', 'tests/quality/test_renderer_swap_scope.py', 'tests/quality/ci-event-coverage.test.ts'}
           changed = set((Path(os.environ['RUNNER_TEMP']) / 'renderer-swap-changed.txt').read_text().splitlines())
           if not changed or changed - allowed:
               raise SystemExit(f'Unexpected source changes: {sorted(changed - allowed)}')
@@ -93,7 +130,7 @@ jobs:
               --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
               --base-aot "$RUNNER_TEMP/renderer-swap-base/app" --candidate-aot "$RUNNER_TEMP/renderer-swap-candidate/app" \
               --bun "$(command -v bun)" --bun-revision "$(bun -e 'console.log(Bun.revision)')" \
-              --base-commit df31d170925cb51a1c78ba9acda53e1d6a686cd0 --candidate-commit "$GITHUB_SHA" \
+              --base-commit "$BASELINE_REVISION" --candidate-commit "$GITHUB_SHA" \
               --output "$RUNNER_TEMP/renderer-swap-pairs"
       - name: Retain observations and source identities
         if: ${{ always() }}
@@ -112,7 +149,8 @@ jobs:
 
   renderer-only:
     name: Renderer swap controls (${{ matrix.os }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    needs: scope
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.scope.outputs.run == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -122,6 +160,8 @@ jobs:
     defaults:
       run:
         shell: pwsh
+    env:
+      BASELINE_REVISION: ${{ needs.scope.outputs.base }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,15 +176,15 @@ jobs:
       - name: Checkout pinned baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: df31d170925cb51a1c78ba9acda53e1d6a686cd0
+          ref: ${{ needs.scope.outputs.base }}
           path: .baseline
           persist-credentials: false
       - name: Verify sources and share the fixture
         run: |
           $ErrorActionPreference = 'Stop'
-          $base = 'df31d170925cb51a1c78ba9acda53e1d6a686cd0'
+          $base = $env:BASELINE_REVISION
           if ((git -C .baseline rev-parse HEAD) -ne $base -or (git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Wrong source identity' }
-          $allowed = @('.github/workflows/renderer-swap-pairs.yml', 'benchmarks/renderer/README.md', 'benchmarks/renderer/commit.ts', 'benchmarks/renderer/swap-native.ts', 'benchmarks/renderer/swap-native-pairs.py', 'benchmarks/renderer/swap-renderer-pairs.py', 'packages/renderer/src/native-tree.ts', 'scripts/quality/native_harness/native_paint_observer.py', 'tests/quality/test_native_paint_observer.py', 'tests/renderers/incremental-commit.test.ts', 'tests/quality/test_renderer_swap_pairs.py', 'tests/quality/ci-event-coverage.test.ts')
+          $allowed = @('.github/workflows/renderer-swap-pairs.yml', 'benchmarks/renderer/README.md', 'benchmarks/renderer/commit.ts', 'benchmarks/renderer/swap-native.ts', 'benchmarks/renderer/swap-native-pairs.py', 'benchmarks/renderer/swap-renderer-pairs.py', 'benchmarks/renderer/swap-scope.py', 'packages/renderer/src/native-tree.ts', 'scripts/quality/native_harness/native_paint_observer.py', 'tests/quality/test_native_paint_observer.py', 'tests/renderers/incremental-commit.test.ts', 'tests/quality/test_renderer_swap_pairs.py', 'tests/quality/test_renderer_swap_scope.py', 'tests/quality/ci-event-coverage.test.ts')
           $changed = @(git diff --name-only $base $env:GITHUB_SHA)
           if ($changed.Count -eq 0 -or @($changed | Where-Object { $_ -notin $allowed }).Count -ne 0) { throw "Unexpected source changes: $changed" }
           $changed | Set-Content (Join-Path $env:RUNNER_TEMP 'renderer-only-changed.txt')
@@ -169,7 +209,7 @@ jobs:
       - name: Collect renderer pairs
         run: |
           $ErrorActionPreference = 'Stop'
-          $arguments = @('--base-source', (Join-Path $env:GITHUB_WORKSPACE '.baseline'), '--candidate-source', $env:GITHUB_WORKSPACE, '--bun', (Get-Command bun).Source, '--bun-revision', (bun -e 'console.log(Bun.revision)'), '--base-commit', 'df31d170925cb51a1c78ba9acda53e1d6a686cd0', '--candidate-commit', $env:GITHUB_SHA, '--output', (Join-Path $env:RUNNER_TEMP 'renderer-only-pairs'))
+          $arguments = @('--base-source', (Join-Path $env:GITHUB_WORKSPACE '.baseline'), '--candidate-source', $env:GITHUB_WORKSPACE, '--bun', (Get-Command bun).Source, '--bun-revision', (bun -e 'console.log(Bun.revision)'), '--base-commit', $env:BASELINE_REVISION, '--candidate-commit', $env:GITHUB_SHA, '--output', (Join-Path $env:RUNNER_TEMP 'renderer-only-pairs'))
           if ($env:RUNNER_OS -ne 'Windows') { $arguments += @('--base-aot', (Join-Path $env:RUNNER_TEMP 'renderer-only-base/app'), '--candidate-aot', (Join-Path $env:RUNNER_TEMP 'renderer-only-candidate/app')) }
           python benchmarks/renderer/swap-renderer-pairs.py @arguments
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
