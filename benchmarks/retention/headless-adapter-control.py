@@ -70,7 +70,7 @@ def inspect_collector_traces(
     if fast_edges:
         allowed_kinds.add(21)
     if jit_plan_markers:
-        allowed_kinds.update({22, 23})
+        allowed_kinds.update({22, 23, 24})
     files = sorted(directory.glob("bn-gc-*.bin"))
     if not files:
         raise ValueError("Instrumented process emitted no collector traces")
@@ -105,6 +105,7 @@ def inspect_collector_traces(
         owner_counts = Counter()
         plan_counts = Counter()
         file_has_fast_parent = False
+        conditional_values = set()
         with path.open("rb") as stream:
             stream.seek(40)
             while block := stream.read(24 * 4096):
@@ -117,7 +118,10 @@ def inspect_collector_traces(
                         not target
                         or kind not in allowed_kinds
                         or reserved
-                        or (kind in (14, 15, 16, 17, 18, 19, 20, 22, 23) and not source)
+                        or (
+                            kind in (14, 15, 16, 17, 18, 19, 20, 22, 23, 24)
+                            and not source
+                        )
                     ):
                         raise ValueError("Malformed collector trace record")
                     event_kinds.add(kind)
@@ -126,6 +130,8 @@ def inspect_collector_traces(
                             target, set()
                         ).add(source)
                         (owner_counts if kind == 22 else plan_counts)[target] += 1
+                    if jit_plan_markers and kind == 24:
+                        conditional_values.add((source, target))
                     if fast_edges and kind == 21 and source:
                         has_fast_parent = True
                         file_has_fast_parent = True
@@ -159,6 +165,10 @@ def inspect_collector_traces(
         }
         if jit_plan_markers:
             entry["fastParentObserved"] = file_has_fast_parent
+            entry["conditionalJitValues"] = [
+                {"plan": hex(plan), "value": hex(value)}
+                for plan, value in sorted(conditional_values)
+            ]
             entry["conditionalJitPlans"] = [
                 {
                     "codeBlock": hex(block),

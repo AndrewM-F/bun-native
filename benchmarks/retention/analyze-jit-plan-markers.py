@@ -7,7 +7,7 @@ from pathlib import Path
 
 HEADER = struct.Struct("<8sIIQQQ")
 RECORD = struct.Struct("<QQII")
-ALLOWED_KINDS = frozenset(range(1, 18)) | {21, 22, 23}
+ALLOWED_KINDS = frozenset(range(1, 18)) | {21, 22, 23, 24}
 
 
 def analyze(data: bytes, require_marker: bool = False) -> dict:
@@ -21,11 +21,17 @@ def analyze(data: bytes, require_marker: bool = False) -> dict:
     blocks = {}
     owner_counts = Counter()
     plan_counts = Counter()
+    values = set()
     for source, target, kind, reserved in RECORD.iter_unpack(
         memoryview(data)[HEADER.size :]
     ):
         if reserved or not target or kind not in ALLOWED_KINDS:
             raise ValueError("invalid fast-edge trace record")
+        if kind == 24:
+            if not source:
+                raise ValueError("invalid conditional value marker")
+            values.add((source, target))
+            continue
         if kind not in (22, 23):
             continue
         if not source or not target:
@@ -40,6 +46,9 @@ def analyze(data: bytes, require_marker: bool = False) -> dict:
     return {
         "epoch": epoch,
         "kind": "conditional plan visitation; not a root or survivor path",
+        "conditionalValues": [
+            {"plan": hex(plan), "value": hex(value)} for plan, value in sorted(values)
+        ],
         "blocks": [
             {
                 "codeBlock": hex(block),

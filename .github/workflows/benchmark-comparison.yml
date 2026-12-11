@@ -3740,8 +3740,8 @@ jobs:
           $marker = '${{ inputs.retention-diagnostic }}' -eq 'canary-native-jit-plan-markers'
           $fast = $marker -or '${{ inputs.retention-diagnostic }}' -in @('canary-native-fast-preview', 'canary-native-solid-fast')
           $callers = $fast -or '${{ inputs.retention-diagnostic }}' -in @('canary-native-callers-preview', 'canary-native-solid-callers', 'canary-native-solid-caller-calibration')
-          $expectedRun = if ($marker) { '47519147173' } elseif ($fast) { '47304426845' } elseif ($callers) { '47303028170' } else { '47287556442' }
-          $expectedHead = if ($marker) { 'd2ca663ca9a6d04370fa43d8f95470060b665439' } elseif ($fast) { '526d82039af7a43bdc3963e5d9deeaeba46e749d' } elseif ($callers) { 'cb1268f33eddb82af262344facd55375c35d1b96' } else { 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' }
+          $expectedRun = if ($marker) { '48831964237' } elseif ($fast) { '47304426845' } elseif ($callers) { '47303028170' } else { '47287556442' }
+          $expectedHead = if ($marker) { 'f962c872cddeb8997acde735d56b291bf6534530' } elseif ($fast) { '526d82039af7a43bdc3963e5d9deeaeba46e749d' } elseif ($callers) { 'cb1268f33eddb82af262344facd55375c35d1b96' } else { 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' }
           $artifact = if ($marker) { 'windows-canary-jit-marker-runtime' } elseif ($fast) { 'windows-canary-fast-trace-runtime' } elseif ($callers) { 'windows-canary-callers-trace-runtime' } else { 'windows-canary-origin-trace-runtime' }
           if ($env:RUNTIME_BUILD_RUN -ne $expectedRun) { throw 'Unexpected trace build run' }
           $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
@@ -3760,6 +3760,7 @@ jobs:
             if ($markerManifest.Count -ne 1) { throw 'Missing conditional plan marker manifest' }
             $markerDetails = Get-Content -Raw $markerManifest[0].FullName | ConvertFrom-Json -AsHashtable
             if ($markerDetails.originalSha256 -cne 'e05d0f02cbbdfe50f36d2aa87702119a15257d2817ac22daabffbd53bfd690b0' -or $markerDetails.adjustedSha256 -cne '4b9c4e8c69a7c24ddda76fdb11c980ae3ded50f427b257780de819c67767cd94') { throw 'Unexpected conditional plan instrumentation' }
+            if ($markerDetails.dfgOriginalSha256 -cne '2f3010037f36fe90c02731d815c0ed400d25f5a40be16d393789a02cdf8b9267' -or $markerDetails.dfgAdjustedSha256 -cne '6ce5854b7570ca75c3bf165c7c4bed3a566bcf54721e166fbc2482129ca1dfff') { throw 'Unexpected conditional value instrumentation' }
           }
           $details = Get-Content -Raw $manifest[0].FullName | ConvertFrom-Json -AsHashtable
           $expected = Get-Content -Raw $hashes[0].FullName | ConvertFrom-Json -AsHashtable

@@ -282,6 +282,10 @@ def inspect_native_trace(
         entry.get("conditionalJitPlans") for entry in traces
     ):
         raise ValueError("Positive JIT plan marker was not observed")
+    if require_jit_marker and not any(
+        entry.get("conditionalJitValues") for entry in traces
+    ):
+        raise ValueError("Positive JIT value marker was not observed")
     labels = [
         "mounted view after 20 warmup updates",
         "view disposed; timing arrays retained",

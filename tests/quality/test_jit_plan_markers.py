@@ -77,6 +77,15 @@ class JitPlanMarkersTests(unittest.TestCase):
             [{"codeBlock": "0x30", "owners": ["0x10"], "plans": ["0x20"]}],
         )
         self.assertIn("not a root", result["kind"])
+        with_value = (
+            h.pack(b"BNGCTRC1", 1, r.size, 7, 4, 4)
+            + valid[h.size :]
+            + r.pack(0x20, 0x40, 24, 0)
+        )
+        self.assertEqual(
+            analyzer.analyze(with_value, True)["conditionalValues"],
+            [{"plan": "0x20", "value": "0x40"}],
+        )
         invalid = [
             valid[:-1],
             h.pack(b"BNGCTRC1", 1, r.size, 7, 4, 3) + valid[h.size :],
@@ -112,6 +121,7 @@ class CollectorIntegrationTests(unittest.TestCase):
             (1, 2, 14),
             (7, 42, 16),
             (1, 2, 21),
+            (22, 101, 24),
             (11, 99, 22),
             (22, 99, 23),
         ]
@@ -150,7 +160,7 @@ class CollectorIntegrationTests(unittest.TestCase):
             )
             graph = load("analyze-collector-trace").trace_paths(
                 path,
-                [99],
+                [99, 101],
                 scan_slots=True,
                 scan_origins=True,
                 clear_bounds=True,
@@ -161,7 +171,11 @@ class CollectorIntegrationTests(unittest.TestCase):
                 jit_plan_markers=True,
             )
             self.assertEqual(graph["conditionalJitPlans"][0]["codeBlock"], "0x63")
+            self.assertEqual(
+                graph["conditionalJitValues"], [{"plan": "0x16", "value": "0x65"}]
+            )
             self.assertIsNone(graph["paths"][0]["path"])
+            self.assertIsNone(graph["paths"][1]["path"])
             write(records[:-1])
             with self.assertRaises(ValueError):
                 control.inspect_collector_traces(
@@ -229,10 +243,21 @@ class CheckpointBindingTests(unittest.TestCase):
                 analyzer.HEADER.pack(b"BNGCTRC1", 1, 24, 3, len(marked), len(marked))
                 + data
             )
+            with self.assertRaisesRegex(ValueError, "Positive JIT value marker"):
+                pairs.inspect_native_trace(root, **options)
+            marked += [(22, 101, 24)]
+            data = b"".join(struct.pack("<QQII", *item, 0) for item in marked)
+            (root / names[2]).write_bytes(
+                analyzer.HEADER.pack(b"BNGCTRC1", 1, 24, 3, len(marked), len(marked))
+                + data
+            )
             result = pairs.inspect_native_trace(root, **options)
             self.assertEqual(result[2]["epoch"], 3)
             self.assertFalse(result[2]["fastParentObserved"])
             self.assertEqual(result[2]["conditionalJitPlans"][0]["codeBlock"], "0x63")
+            self.assertEqual(
+                result[2]["conditionalJitValues"], [{"plan": "0x16", "value": "0x65"}]
+            )
             self.assertFalse(result[3]["conditionalJitPlans"])
 
 

@@ -96,13 +96,15 @@ def trace_paths(
         else {1, 2, 3}
     )
     if jit_plan_markers:
-        allowed_kinds |= {22, 23}
+        allowed_kinds |= {22, 23, 24}
         spec = importlib.util.spec_from_file_location(
             "jit_plan_markers", Path(__file__).with_name("analyze-jit-plan-markers.py")
         )
         marker_analysis = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(marker_analysis)
-        conditional_plans = marker_analysis.analyze(data)["blocks"]
+        marker_details = marker_analysis.analyze(data)
+        conditional_plans = marker_details["blocks"]
+        conditional_values = marker_details["conditionalValues"]
     else:
         conditional_plans = []
     for source, target, kind, reserved in struct.iter_unpack(
@@ -296,7 +298,14 @@ def trace_paths(
         "records": written,
         "weakRefEvents": weak_events,
         "nullParentCallerEvents": caller_events,
-        **({"conditionalJitPlans": conditional_plans} if jit_plan_markers else {}),
+        **(
+            {
+                "conditionalJitPlans": conditional_plans,
+                "conditionalJitValues": conditional_values,
+            }
+            if jit_plan_markers
+            else {}
+        ),
         "parentStacks": [
             {
                 "id": hex(identifier),
