@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.37.27](https://github.com/AndrewM-F/bun-native/compare/v0.37.26...v0.37.27) (2026-12-11)
+
+
+### Tests
+
+* **harness:** cover cancellation during wait lock acquisition ([#932](https://github.com/AndrewM-F/bun-native/issues/932)) ([642bcdf](https://github.com/AndrewM-F/bun-native/commit/642bcdff95b1723616dac6b5b6494ae9212ec0b5))
+* **perf:** add source-matched native mount harness ([#931](https://github.com/AndrewM-F/bun-native/issues/931)) ([60d5e42](https://github.com/AndrewM-F/bun-native/commit/60d5e42b39e8526fee2f53c0dfbbd6744106b34f))
+
 ## [0.37.26](https://github.com/AndrewM-F/bun-native/compare/v0.37.25...v0.37.26) (2026-12-11)
 
 
