@@ -122,21 +122,30 @@ def sanitized(body):
     }
 
 
-def receipt_matches(body, receipt, expected_pid, fixture_pid, path_hash, binary_hash):
+def receipt_matches(
+    body, receipt, expected_pid, fixture_pid, path_hash, binary_hash, reasons=None
+):
     """Require a live exact-path receipt plus the report's PID/start and main UUID."""
-    if not isinstance(receipt, dict) or receipt.get("status") != "verified":
+
+    def reject(reason):
+        if reasons is not None:
+            key = "receipt_" + reason
+            reasons[key] = reasons.get(key, 0) + 1
         return False
+
+    if not isinstance(receipt, dict) or receipt.get("status") != "verified":
+        return reject("missing")
     if (
         receipt.get("pid") != expected_pid
         or receipt.get("parent") != fixture_pid
         or receipt.get("exactPathVerified") is not True
     ):
-        return False
+        return reject("identity")
     if (
         receipt.get("canonicalPathSha256") != path_hash
         or receipt.get("binarySha256") != binary_hash
     ):
-        return False
+        return reject("hash")
     sec, usec, observed = (
         receipt.get("startSec"),
         receipt.get("startUsec"),
@@ -150,14 +159,16 @@ def receipt_matches(body, receipt, expected_pid, fixture_pid, path_hash, binary_
         or type(observed) not in (int, float)
         or not math.isfinite(observed)
     ):
-        return False
+        return reject("invalid_time")
     # Second-resolution timestamps cannot distinguish a reused PID.
     for field, precision in (("procStart", 6), ("captureTime", 3)):
         value = body.get(field)
         if not isinstance(value, str) or not re.search(
             r"\.\d{" + str(precision) + r",}(?:\s|[+-]|Z)", value
         ):
-            return False
+            return reject(
+                "start_precision" if field == "procStart" else "capture_precision"
+            )
     start, capture = (
         parse_time(body.get("procStart")),
         parse_time(body.get("captureTime")),
@@ -169,13 +180,13 @@ def receipt_matches(body, receipt, expected_pid, fixture_pid, path_hash, binary_
         or observed < sec + usec / 1_000_000
         or observed > capture - 0.001
     ):
-        return False
+        return reject("time_mismatch")
     images = body.get("usedImages")
     if not isinstance(images, list) or not images or not isinstance(images[0], dict):
-        return False
+        return reject("main_image_missing")
     main = images[0]
     uuid, arch = receipt.get("machUuid"), receipt.get("architecture")
-    return (
+    matched = (
         isinstance(uuid, str)
         and re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", uuid)
         is not None
@@ -184,6 +195,8 @@ def receipt_matches(body, receipt, expected_pid, fixture_pid, path_hash, binary_
         and main["uuid"].lower() == uuid.lower()
         and main.get("arch") == arch
     )
+
+    return True if matched else reject("main_image_mismatch")
 
 
 def read_candidate(
@@ -234,7 +247,13 @@ def read_candidate(
                 any(c in process_path for c in "*?")
                 and isinstance(binary_hash, str)
                 and receipt_matches(
-                    body, receipt, expected_pid, fixture_pid, path_hash, binary_hash
+                    body,
+                    receipt,
+                    expected_pid,
+                    fixture_pid,
+                    path_hash,
+                    binary_hash,
+                    reasons,
                 )
             )
         if report_path.resolve() != expected_host.resolve() and not receipt_bound:

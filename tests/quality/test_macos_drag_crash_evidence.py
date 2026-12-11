@@ -218,6 +218,16 @@ class ReceiptTests(unittest.TestCase):
         self.receipt["startSec"] -= 1
         self.assertFalse(self.matches())
 
+    def test_rejection_counts_do_not_retain_report_values(self):
+        self.body["procStart"] = "2027-01-15T08:00:00+00:00"
+        reasons = {}
+        self.assertFalse(
+            crash.receipt_matches(
+                self.body, self.receipt, 123, 99, "pathhash", "binaryhash", reasons
+            )
+        )
+        self.assertEqual(reasons, {"receipt_start_precision": 1})
+
     def test_uuid_mismatch(self):
         self.body["usedImages"][0]["uuid"] = "abcdefab-1234-1234-1234-123456789abc"
         self.assertFalse(self.matches())
