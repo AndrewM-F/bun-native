@@ -27,6 +27,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      baseline-lock-control:
+        description: Compare historical and current SIGTERM wait-lock behavior
+        type: boolean
+        default: false
       running-update:
         description: Exercise updates while a previous Windows executable is running
         type: boolean
@@ -60,6 +64,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  baseline-signal-lock-control:
+    name: Linux SIGTERM wait-lock control
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.baseline-lock-control
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Fetch the exact historical source
+        run: git fetch --no-tags --depth=1 origin fe9c52186c761b4d5bae1fc241c5f56fb7c032ab
+      - name: Verify the real wait-lock boundary and original deadline
+        run: |
+          python -m unittest tests.quality.test_native_baseline.ProvenanceTests.test_sigterm_after_wait_lock_acquisition_does_not_strand_child -v
+          python scripts/quality/baseline-signal-lock-control.py --output "$RUNNER_TEMP/baseline-signal-lock.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: baseline-signal-lock-${{ github.sha }}
+          path: ${{ runner.temp }}/baseline-signal-lock.json
+          if-no-files-found: warn
+          retention-days: 30
   macos-launcher-signals:
     name: macOS POSIX launcher lifecycle
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.running-update
@@ -186,7 +215,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
