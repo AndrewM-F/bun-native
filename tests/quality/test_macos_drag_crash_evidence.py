@@ -125,6 +125,25 @@ class CrashEvidenceTests(unittest.TestCase):
             crash.read_candidate(self.report, 123, self.host, self.now - 1)
         )
 
+    def test_rejection_diagnostics_are_aggregate_only(self):
+        counts = {}
+        self.assertIsNone(
+            crash.read_candidate(self.report, 124, self.host, self.now - 1, counts)
+        )
+        self.assertEqual(counts, {"pid_mismatch": 1})
+        self.assertNotIn(str(self.root), json.dumps(counts))
+        self.assertIsNone(
+            crash.read_candidate(
+                self.report, 123, self.root / "wrong", self.now - 1, counts
+            )
+        )
+        self.assertEqual(counts["path_mismatch"], 1)
+        self.report.write_text("{}\n{")
+        self.assertIsNone(
+            crash.read_candidate(self.report, 123, self.host, self.now - 1, counts)
+        )
+        self.assertEqual(counts["malformed_report"], 1)
+
     def test_malformed_and_truncated_reports_are_rejected(self):
         self.report.write_text("{}\n{")
         self.assertIsNone(

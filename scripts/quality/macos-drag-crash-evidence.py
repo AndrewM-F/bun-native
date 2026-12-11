@@ -112,40 +112,42 @@ def sanitized(body):
     }
 
 
-def read_candidate(path, expected_pid, expected_host, since):
+def read_candidate(path, expected_pid, expected_host, since, reasons=None):
+    def reject(reason):
+        if reasons is not None:
+            reasons[reason] = reasons.get(reason, 0) + 1
+
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(stream.fileno())
-            if (
-                not stat.S_ISREG(info.st_mode)
-                or info.st_size > MAX_REPORT
-                or info.st_mtime < since - 2
-            ):
-                return None
+            if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_REPORT:
+                return reject("invalid_file_or_size")
+            if info.st_mtime < since - 2:
+                return reject("old_file")
             raw = stream.read(MAX_REPORT + 1)
         if len(raw) > MAX_REPORT:
-            return None
+            return reject("invalid_file_or_size")
         _, sep, payload = raw.partition(b"\n")
         if not sep:
-            return None
+            return reject("invalid_envelope")
         body = json.loads(payload)
         if not isinstance(body, dict):
-            return None
-        started = parse_time(body.get("procStart"))
-        crash = parse_time(body.get("captureTime"))
+            return reject("invalid_body")
+        if body.get("pid") != expected_pid:
+            return reject("pid_mismatch")
         process_path = body.get("procPath")
         if (
-            body.get("pid") != expected_pid
-            or not isinstance(process_path, str)
+            not isinstance(process_path, str)
             or Path(process_path).resolve() != expected_host.resolve()
-            or started is None
-            or crash is None
-            or started < since - 2
-            or started > crash
-            or crash > time.time() + 5
         ):
-            return None
+            return reject("path_mismatch")
+        started = parse_time(body.get("procStart"))
+        crash = parse_time(body.get("captureTime"))
+        if started is None or crash is None:
+            return reject("invalid_timestamp")
+        if started < since - 2 or started > crash or crash > time.time() + 5:
+            return reject("timestamp_mismatch")
         return {
             "pid": expected_pid,
             "procStart": body["procStart"],
@@ -153,8 +155,10 @@ def read_candidate(path, expected_pid, expected_host, since):
             "reportSha256": hashlib.sha256(raw).hexdigest(),
             **sanitized(body),
         }
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
-        return None
+    except OSError:
+        return reject("file_unavailable")
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return reject("malformed_report")
 
 
 def main():
@@ -189,10 +193,15 @@ def main():
         matches = []
         limited = False
         scan_complete = True
+        reasons = {}
+        maximum_candidates = 0
+        scans = 0
         while time.monotonic() < deadline:
             candidates, limited = bounded_candidates(
                 reports.glob(f"{expected_host.name}-*.ips")
             )
+            maximum_candidates = max(maximum_candidates, len(candidates))
+            scans += 1
             if limited:
                 break
             matches = []
@@ -200,7 +209,7 @@ def main():
                 if time.monotonic() >= deadline:
                     scan_complete = False
                     break
-                match = read_candidate(path, pid, expected_host, since)
+                match = read_candidate(path, pid, expected_host, since, reasons)
                 if match:
                     matches.append(match)
             if matches or not scan_complete:
@@ -218,6 +227,15 @@ def main():
                 "pid": pid,
                 "matches": len(matches),
             }
+        all_reports, all_limited = bounded_candidates(reports.glob("*.ips"))
+        result["scan"] = {
+            "directoryExists": reports.is_dir(),
+            "allReportsCountBounded": len(all_reports),
+            "allReportsTruncated": all_limited,
+            "maximumCandidates": maximum_candidates,
+            "scans": scans,
+            "rejections": reasons,
+        }
     except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
         result = {"status": "unavailable", "errorType": type(error).__name__}
     (args.evidence / "owned-host-crash.json").write_text(
