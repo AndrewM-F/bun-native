@@ -48,21 +48,28 @@ fn main() {
     }
     #[cfg(target_os = "macos")]
     frame_pacing::configure();
-    let application = gpui_platform::application();
     if let Some(trace) = &mut host_startup {
         trace.point(2);
+    }
+    let platform = gpui_platform::current_platform(false);
+    if let Some(trace) = &mut host_startup {
+        trace.point(3);
+    }
+    let application = gpui::Application::with_platform(platform);
+    if let Some(trace) = &mut host_startup {
+        trace.point(4);
     }
     application
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             if let Some(trace) = &mut host_startup {
-                trace.point(3);
+                trace.point(5);
             }
             input::bind_keys(cx);
             view::bind_keys(cx);
             let mut session = Session::new(events, evidence, policy, cx);
             if let Some(trace) = &mut host_startup {
-                trace.point(4);
+                trace.point(6);
             }
             cx.spawn(async move |cx| {
                 let executor = cx.background_executor().clone();
@@ -81,7 +88,7 @@ fn main() {
                         commands_in_turn = 0;
                     }
                     if let Some(trace) = &mut host_startup {
-                        trace.point(5);
+                        trace.point(7);
                     }
                     cx.update(|cx| match incoming {
                         Incoming::Command(command) => session.dispatch(command, cx),
@@ -96,7 +103,7 @@ fn main() {
                         Incoming::Disconnected => session.disconnect(cx),
                     });
                     if let Some(mut trace) = host_startup.take() {
-                        trace.point(6);
+                        trace.point(8);
                         trace.write();
                     }
                     if session.finishing() {
