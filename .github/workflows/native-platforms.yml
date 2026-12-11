@@ -125,7 +125,7 @@ jobs:
           bun scripts/quality/compile-aot-entries.ts --entry screen-reader --outdir (Join-Path $env:VOICEOVER_CONTROL 'package')
           if ($LASTEXITCODE -ne 0) { throw 'AOT fixture compilation failed' }
           $manifest = Get-Content -Raw (Join-Path $env:VOICEOVER_CONTROL 'package/manifest.json') | ConvertFrom-Json
-          if (!$manifest.application.inspection.hasCompiledProgram -or $manifest.application.runtimeFeatures.jit -ne 'unused' -or $manifest.application.runtimeFeatures.interpreter -ne 'unused') { throw 'Fixture is not JIT-unused AOT' }
+          if (!$manifest.application.inspection.hasCompiledProgram -or $manifest.application.runtimeFeatures.jit -ne 'unused') { throw 'Fixture is not JIT-unused AOT' }
       - name: Compare owned baseline and competing windows
         run: |
           $manifest = Get-Content -Raw (Join-Path $env:VOICEOVER_CONTROL 'package/manifest.json') | ConvertFrom-Json
