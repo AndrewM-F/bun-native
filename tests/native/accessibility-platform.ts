@@ -264,9 +264,16 @@ try {
       batch.create({
         kind: 'split',
         ratio: 0.5,
-        min_size: 50,
+        min_size: 10,
         accessible_label: 'Inset',
-        style: { width: 400, height: 50, flex_shrink: 0, padding: 4, border_width: 2 },
+        style: {
+          width: 400,
+          height: 80,
+          direction: 'column',
+          flex_shrink: 0,
+          padding: 4,
+          border_width: 2,
+        },
       })
     )
     add(inset, batch.create({ kind: 'box' }))
@@ -409,9 +416,9 @@ try {
     ? initial
     : await poll('inset split', (tree) => find(tree, 'separator', 'Inset') !== undefined)
   const insetDivider = find(insetTree, 'separator', 'Inset')!
-  const insetPanes = 400 - DIVIDER - 2 * (4 + 2)
-  near(insetDivider.minimum, (50 / insetPanes) * 100, 'inset divider minimum')
-  near(insetDivider.maximum, (1 - 50 / insetPanes) * 100, 'inset divider maximum')
+  const insetPanes = 80 - DIVIDER - 2 * (4 + 2)
+  near(insetDivider.minimum, (10 / insetPanes) * 100, 'inset divider minimum')
+  near(insetDivider.maximum, (1 - 10 / insetPanes) * 100, 'inset divider maximum')
   assert(!initial.some((node) => node.role === 'dialog'), 'no dialog before it opens')
   if (mac) {
     record('initialFocusedElement', await focusedField('initial focused element', TITLE, 'typed'))
