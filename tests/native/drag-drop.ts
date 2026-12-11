@@ -418,6 +418,22 @@ async function qualification() {
           }).slice(0, 2_000)
         )
         console.error('AppKit host stack sample after the failed entry:\n' + stackSample())
+        // Keep the original timeout while checking whether a new boundary
+        // crossing prompts AppKit to deliver the same drag session.
+        const diagnosticMark = log.length
+        const movements: unknown[] = []
+        try {
+          movements.push(await xdnd.send('move 540 300'))
+          movements.push(await xdnd.send('move 130 150'))
+          const deadline = performance.now() + 3_000
+          while (log.length === diagnosticMark && performance.now() < deadline) await Bun.sleep(25)
+        } catch (movementError) {
+          movements.push({ error: String(movementError) })
+        }
+        console.error(
+          'AppKit post-failure movement diagnostic:',
+          JSON.stringify({ movements, events: log.slice(diagnosticMark) }).slice(0, 4_000)
+        )
       }
       throw error
     }
