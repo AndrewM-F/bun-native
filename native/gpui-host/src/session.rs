@@ -627,7 +627,6 @@ impl Session {
                 view
             },
         );
-        self.evidence.startup("open_window_returned", id, window_id);
         Some(PendingOpen {
             context: OpenContext {
                 id,
@@ -652,6 +651,7 @@ impl Session {
             state,
             ..
         } = pending;
+        self.evidence.startup("open_window_returned", id, window_id);
         match result {
             Ok(handle) => {
                 // The deferred open can finish after the OS has already closed
