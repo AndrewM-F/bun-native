@@ -48,9 +48,17 @@ def parse_time(value):
         return None
     try:
         parsed = datetime.fromisoformat(value)
-        return parsed.timestamp() if parsed.tzinfo else None
     except ValueError:
-        return None
+        # DiagnosticReports uses a space before the numeric UTC offset.
+        for pattern in ("%Y-%m-%d %H:%M:%S.%f %z", "%Y-%m-%d %H:%M:%S %z"):
+            try:
+                parsed = datetime.strptime(value, pattern)
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    return parsed.timestamp() if parsed.tzinfo else None
 
 
 def bounded_string(value):

@@ -105,6 +105,18 @@ class CrashEvidenceTests(unittest.TestCase):
         self.assertFalse(limited)
         self.assertEqual(entries, [0, 1, 2])
 
+    def test_macos_timestamp_with_spaced_utc_offset_matches(self):
+        stamp = datetime.fromtimestamp(self.now, UTC).strftime(
+            "%Y-%m-%d %H:%M:%S.%f %z"
+        )
+        self.body["procStart"] = stamp
+        self.body["captureTime"] = stamp
+        self.write_report()
+        self.assertIsNotNone(
+            crash.read_candidate(self.report, 123, self.host, self.now - 1)
+        )
+        self.assertIsNone(crash.parse_time("2026-12-11 22:57:09.1234"))
+
     def test_mismatched_pid_path_or_time_are_rejected(self):
         self.assertIsNone(
             crash.read_candidate(self.report, 124, self.host, self.now - 1)
