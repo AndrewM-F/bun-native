@@ -3812,6 +3812,10 @@ jobs:
               $mode = if ($variant -eq 'omit-first') { 'omit-first' } else { 'original' }
               python $transform $mode (Join-Path $root 'workload-original.ts') $workload
               if ($LASTEXITCODE -ne 0) { throw 'Workload transform failed' }
+              if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-jit-plan-markers') {
+                python diagnostic/benchmarks/retention/instrument-jit-probe-addresses.py $mode $workload
+                if ($LASTEXITCODE -ne 0) { throw 'Probe address diagnostic transform failed' }
+              }
               if ($variant -eq 'pin-listener') {
                 $pinMode = if ($isSolid) { 'pin-solid-root' } else { 'pin-listener' }
                 python $pin $pinMode (Join-Path $root 'fixture-original.tsx') $fixture
@@ -3847,6 +3851,12 @@ jobs:
           if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-jit-plan-markers') { $validateArgs += '--jit-plan-markers' } elseif ('${{ inputs.retention-diagnostic }}' -in @('canary-native-fast-preview', 'canary-native-solid-fast')) { $validateArgs += '--fast-edges' }
           python $validator @validateArgs
           if ($LASTEXITCODE -ne 0) { throw 'Pinned collector trace was invalid' }
+          if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-jit-plan-markers') {
+            python diagnostic/benchmarks/retention/validate-jit-probe-addresses.py $report $env:BN_COLLECTOR_TRACE_DIR
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned probe address evidence was invalid' }
+            $pinKey = [string]$expectedProbe
+            if ($result.retentionObservation.firstReachable -notcontains $expectedProbe -or $result.retentionObservation.firstAddresses[$pinKey] -cne $result.retentionObservation.stillAddresses[$pinKey]) { throw 'Pinned probe address did not remain stable across observations' }
+          }
           Remove-Item Env:BN_COLLECTOR_TRACE_DIR
           $global:LASTEXITCODE = 0
       - name: Compare original and omission fixtures

@@ -662,6 +662,20 @@ def main():
                     jit_plan_markers=os.environ.get("BN_COLLECTOR_JIT_PLAN_MARKERS")
                     == "1",
                 )
+            if os.environ.get("BN_COLLECTOR_JIT_PLAN_MARKERS") == "1":
+                if not isinstance(retention, dict):
+                    raise ValueError("Missing diagnostic retention observation")
+                spec = importlib.util.spec_from_file_location(
+                    "jit_probe_addresses",
+                    Path(__file__).with_name("validate-jit-probe-addresses.py"),
+                )
+                if not spec or not spec.loader:
+                    raise ValueError("Probe address validator unavailable")
+                address_validator = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(address_validator)
+                address_validator.validate(
+                    retention, trace_dir if tracing and name == "candidate" else None
+                )
             record.update(
                 exit=result.returncode,
                 status=data.get("status"),
