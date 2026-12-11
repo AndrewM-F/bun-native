@@ -1,0 +1,210 @@
+"""Retain bounded, PID-bound macOS crash metadata on hosted CI only."""
+
+import argparse
+import hashlib
+import json
+import os
+import stat
+import time
+from datetime import datetime
+from pathlib import Path
+
+MAX_REPORT = 8 * 1024 * 1024
+MAX_LOG = 4 * 1024 * 1024
+
+
+def host_pid(journal: Path):
+    fd = os.open(journal, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_LOG:
+            raise ValueError("invalid startup journal")
+        raw = stream.read(MAX_LOG + 1)
+    if len(raw) > MAX_LOG:
+        raise ValueError("oversized startup journal")
+    transport, native = set(), set()
+    for line in raw.splitlines():
+        record = json.loads(line)
+        if not isinstance(record, dict):
+            raise TypeError("invalid startup record")
+        if record.get("source") == "transport" and type(record.get("host_pid")) is int:
+            transport.add(record["host_pid"])
+        if record.get("source") == "native" and type(record.get("pid")) is int:
+            native.add(record["pid"])
+    if len(transport) != 1 or (native and native != transport):
+        raise ValueError("ambiguous or inconsistent host identity")
+    return next(iter(transport))
+
+
+def parse_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed.timestamp() if parsed.tzinfo else None
+    except ValueError:
+        return None
+
+
+def bounded_string(value):
+    return value[:256] if isinstance(value, str) else None
+
+
+def safe_fields(record, strings, integers):
+    return {
+        **{
+            key: bounded_string(record[key])
+            for key in strings
+            if isinstance(record.get(key), str)
+        },
+        **{key: record[key] for key in integers if type(record.get(key)) is int},
+    }
+
+
+def sanitized(body):
+    exception = body.get("exception") if isinstance(body.get("exception"), dict) else {}
+    termination = (
+        body.get("termination") if isinstance(body.get("termination"), dict) else {}
+    )
+    index = body.get("faultingThread")
+    threads = body.get("threads") if isinstance(body.get("threads"), list) else []
+    thread = (
+        threads[index]
+        if isinstance(index, int)
+        and 0 <= index < len(threads)
+        and isinstance(threads[index], dict)
+        else {}
+    )
+    frames = thread.get("frames") if isinstance(thread.get("frames"), list) else []
+    images = body.get("usedImages") if isinstance(body.get("usedImages"), list) else []
+    return {
+        "exception": safe_fields(exception, ("type", "signal", "codes"), ()),
+        "termination": safe_fields(termination, ("namespace",), ("code",)),
+        "faultingThread": index if type(index) is int else None,
+        "frames": [
+            safe_fields(
+                frame, ("symbol",), ("imageIndex", "imageOffset", "symbolLocation")
+            )
+            for frame in frames[:128]
+            if isinstance(frame, dict)
+        ],
+        "images": [
+            {
+                **safe_fields(image, ("uuid", "arch"), ("base", "size")),
+                **(
+                    {"name": Path(image["name"]).name[:256]}
+                    if isinstance(image.get("name"), str)
+                    else {}
+                ),
+            }
+            for image in images[:512]
+            if isinstance(image, dict)
+        ],
+        "framesTruncated": len(frames) > 128,
+        "imagesTruncated": len(images) > 512,
+    }
+
+
+def read_candidate(path, expected_pid, expected_host, since):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_size > MAX_REPORT
+                or info.st_mtime < since - 2
+            ):
+                return None
+            raw = stream.read(MAX_REPORT + 1)
+        if len(raw) > MAX_REPORT:
+            return None
+        _, sep, payload = raw.partition(b"\n")
+        if not sep:
+            return None
+        body = json.loads(payload)
+        if not isinstance(body, dict):
+            return None
+        started = parse_time(body.get("procStart"))
+        crash = parse_time(body.get("captureTime"))
+        process_path = body.get("procPath")
+        if (
+            body.get("pid") != expected_pid
+            or not isinstance(process_path, str)
+            or Path(process_path).resolve() != expected_host
+            or started is None
+            or crash is None
+            or started < since - 2
+            or started > crash
+            or crash > time.time() + 5
+        ):
+            return None
+        return {
+            "pid": expected_pid,
+            "procStart": body["procStart"],
+            "captureTime": body["captureTime"],
+            "reportSha256": hashlib.sha256(raw).hexdigest(),
+            **sanitized(body),
+        }
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return None
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--evidence", type=Path, required=True)
+    parser.add_argument("--fixture-pid", type=int, required=True)
+    parser.add_argument("--host", type=Path, required=True)
+    parser.add_argument("--started-ms", type=int, required=True)
+    args = parser.parse_args()
+    if (
+        os.environ.get("CI") != "true"
+        or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted"
+    ):
+        raise RuntimeError("Crash capture is restricted to GitHub-hosted runners")
+    if (
+        args.fixture_pid <= 0
+        or not args.host.is_absolute()
+        or not args.evidence.is_absolute()
+    ):
+        raise ValueError("Expected owned fixture PID and absolute paths")
+    result = {"status": "unavailable"}
+    try:
+        pid = host_pid(
+            args.evidence / f"drag-appkit-{args.fixture_pid}-qualification.jsonl"
+        )
+        if pid <= 0:
+            raise ValueError("invalid host PID")
+        reports = Path.home() / "Library/Logs/DiagnosticReports"
+        expected_host = args.host.resolve(strict=True)
+        since = args.started_ms / 1000
+        deadline = time.monotonic() + 15
+        matches = []
+        while time.monotonic() < deadline:
+            matches = [
+                match
+                for path in reports.glob(f"{expected_host.name}-*.ips")
+                if (match := read_candidate(path, pid, expected_host, since))
+            ]
+            if matches:
+                break
+            time.sleep(0.25)
+        result = (
+            {"status": "captured", **matches[0]}
+            if len(matches) == 1
+            else {
+                "status": "missing" if not matches else "ambiguous",
+                "pid": pid,
+                "matches": len(matches),
+            }
+        )
+    except (OSError, TypeError, ValueError, json.JSONDecodeError) as error:
+        result = {"status": "unavailable", "errorType": type(error).__name__}
+    (args.evidence / "owned-host-crash.json").write_text(
+        json.dumps(result, indent=2) + "\n"
+    )
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

@@ -27,6 +27,11 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      macos-drag-crash:
+        description: Owned crash-report capture control or opt-in drag observation
+        type: choice
+        options: ['off', 'control', 'observe']
+        default: 'off'
       baseline-lock-control:
         description: Compare historical and current SIGTERM wait-lock behavior
         type: boolean
@@ -64,6 +69,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  macos-drag-crash-control:
+    name: Owned macOS crash-report control
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.macos-drag-crash == 'control'
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test report sanitization and real owned SIGTRAP capture
+        run: |
+          python3 -m unittest tests.quality.test_macos_drag_crash_evidence -v
+          python3 scripts/quality/macos-drag-crash-control.py --output "$RUNNER_TEMP/macos-drag-crash-control.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-drag-crash-control-${{ github.sha }}
+          path: ${{ runner.temp }}/macos-drag-crash-control.json
+          if-no-files-found: warn
+          retention-days: 30
   baseline-signal-lock-control:
     name: Linux SIGTERM wait-lock control
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.baseline-lock-control
@@ -215,7 +240,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (inputs.macos-drag-crash != 'control' && !inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
@@ -1412,13 +1437,23 @@ jobs:
                 RedirectStandardError = (Join-Path $evidence 'stderr.log')
               }
               if ($command.Count -gt 1) { $launch.ArgumentList = $command[1..($command.Count - 1)] }
+              $launchStartedMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
               $process = Start-Process @launch
               $null = $process.Handle # Keeps the exit code readable after exit.
+              $fixtureFailed = $false
               if (!$process.WaitForExit(180000)) {
                 $process.Kill($true)
+                $fixtureFailed = $true
                 $failures += "$entry $mode timed out"
               } elseif ($process.ExitCode -ne 0) {
+                $fixtureFailed = $true
                 $failures += "$entry $mode exited $($process.ExitCode)"
+              }
+              # Opt-in only. The helper keeps sanitized, PID/path/time-matched
+              # crash metadata and never changes the original fixture failure.
+              if ($fixtureFailed -and $entry -eq 'drag-drop' -and '${{ github.event_name == 'workflow_dispatch' && inputs.macos-drag-crash == 'observe' }}' -eq 'true') {
+                python3 scripts/quality/macos-drag-crash-evidence.py --evidence $evidence --fixture-pid $process.Id --host $env:BUN_NATIVE_HOST --started-ms $launchStartedMs
+                if ($LASTEXITCODE -ne 0) { Write-Warning 'Owned crash evidence helper was unavailable' }
               }
               Get-Content (Join-Path $evidence 'stdout.log'), (Join-Path $evidence 'stderr.log')
             }

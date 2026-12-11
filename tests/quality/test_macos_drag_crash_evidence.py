@@ -1,0 +1,119 @@
+import importlib.util
+import json
+import os
+import tempfile
+import time
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+
+MODULE = (
+    Path(__file__).resolve().parents[2] / "scripts/quality/macos-drag-crash-evidence.py"
+)
+spec = importlib.util.spec_from_file_location("crash_evidence", MODULE)
+crash = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(crash)
+
+
+class CrashEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.host = self.root / "bun-native-host"
+        self.host.write_text("host")
+        self.journal = self.root / "journal.jsonl"
+        self.journal.write_text(
+            "\n".join(
+                json.dumps(x)
+                for x in [
+                    {"source": "transport", "host_pid": 123},
+                    {"source": "native", "pid": 123},
+                ]
+            )
+        )
+        self.now = time.time()
+        stamp = datetime.fromtimestamp(self.now, UTC).isoformat()
+        self.body = {
+            "pid": 123,
+            "procPath": str(self.host),
+            "procStart": stamp,
+            "captureTime": stamp,
+            "exception": {
+                "type": "EXC_BREAKPOINT",
+                "signal": "SIGTRAP",
+                "extraSecret": "do-not-copy",
+            },
+            "termination": {"namespace": "SIGNAL", "code": 5, "reason": "do-not-copy"},
+            "faultingThread": 0,
+            "threads": [
+                {
+                    "frames": [
+                        {
+                            "symbol": "window_open",
+                            "imageIndex": 0,
+                            "path": "do-not-copy",
+                        }
+                    ]
+                }
+            ],
+            "usedImages": [
+                {"name": "/secret/path/host", "uuid": "abc", "path": "do-not-copy"}
+            ],
+            "secret": "do-not-copy",
+        }
+        self.report = self.root / "bun-native-host-1.ips"
+        self.write_report()
+
+    def write_report(self):
+        self.report.write_text("{}\n" + json.dumps(self.body))
+
+    def test_pid_journal_must_be_unique_and_consistent(self):
+        self.assertEqual(crash.host_pid(self.journal), 123)
+        self.journal.write_text(
+            self.journal.read_text()
+            + "\n"
+            + json.dumps({"source": "native", "pid": 124})
+        )
+        with self.assertRaises(ValueError):
+            crash.host_pid(self.journal)
+
+    def test_matching_report_is_sanitized(self):
+        result = crash.read_candidate(self.report, 123, self.host, self.now - 1)
+        self.assertIsNotNone(result)
+        encoded = json.dumps(result)
+        self.assertNotIn("do-not-copy", encoded)
+        self.assertNotIn(str(self.root), encoded)
+        self.assertEqual(result["images"][0]["name"], "host")
+        self.assertEqual(result["frames"][0]["symbol"], "window_open")
+        self.assertEqual(result["exception"]["signal"], "SIGTRAP")
+
+    def test_mismatched_pid_path_or_time_are_rejected(self):
+        self.assertIsNone(
+            crash.read_candidate(self.report, 124, self.host, self.now - 1)
+        )
+        self.assertIsNone(
+            crash.read_candidate(self.report, 123, self.root / "other", self.now - 1)
+        )
+        self.assertIsNone(
+            crash.read_candidate(self.report, 123, self.host, self.now + 30)
+        )
+
+    def test_symlink_and_oversized_reports_are_rejected(self):
+        link = self.root / "link.ips"
+        os.symlink(self.report, link)
+        self.assertIsNone(crash.read_candidate(link, 123, self.host, self.now - 1))
+        self.report.write_bytes(b"x" * (crash.MAX_REPORT + 1))
+        self.assertIsNone(
+            crash.read_candidate(self.report, 123, self.host, self.now - 1)
+        )
+
+    def test_malformed_and_truncated_reports_are_rejected(self):
+        self.report.write_text("{}\n{")
+        self.assertIsNone(
+            crash.read_candidate(self.report, 123, self.host, self.now - 1)
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
