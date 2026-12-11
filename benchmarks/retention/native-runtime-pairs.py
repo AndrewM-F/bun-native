@@ -272,6 +272,10 @@ def inspect_native_trace(
         root_callers=root_callers,
         parent_stacks=parent_stacks,
         fast_edges=fast_edges,
+        # This JIT-plan experiment runs a development fixture. The compiled
+        # image's fast appender need not be used there; report its coverage
+        # separately instead of interpreting absent edges as a complete graph.
+        require_fast_parent=not jit_plan_markers,
         jit_plan_markers=jit_plan_markers,
     )
     if require_jit_marker and not any(

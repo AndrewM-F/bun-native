@@ -104,6 +104,7 @@ def inspect_collector_traces(
         plans = {}
         owner_counts = Counter()
         plan_counts = Counter()
+        file_has_fast_parent = False
         with path.open("rb") as stream:
             stream.seek(40)
             while block := stream.read(24 * 4096):
@@ -127,6 +128,7 @@ def inspect_collector_traces(
                         (owner_counts if kind == 22 else plan_counts)[target] += 1
                     if fast_edges and kind == 21 and source:
                         has_fast_parent = True
+                        file_has_fast_parent = True
                     if root_callers and kind in (2, 3) and not source:
                         null_parents.add((kind, target))
                     elif root_callers and kind in (16, 17):
@@ -156,6 +158,7 @@ def inspect_collector_traces(
             "sha256": digest(path),
         }
         if jit_plan_markers:
+            entry["fastParentObserved"] = file_has_fast_parent
             entry["conditionalJitPlans"] = [
                 {
                     "codeBlock": hex(block),

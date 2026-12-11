@@ -176,7 +176,6 @@ class CheckpointBindingTests(unittest.TestCase):
             (1, 2, 12),
             (1, 2, 14),
             (7, 42, 16),
-            (1, 2, 21),
         ]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -212,6 +211,7 @@ class CheckpointBindingTests(unittest.TestCase):
             )
             result = pairs.inspect_native_trace(root, **options)
             self.assertEqual(result[2]["epoch"], 3)
+            self.assertFalse(result[2]["fastParentObserved"])
             self.assertEqual(result[2]["conditionalJitPlans"][0]["codeBlock"], "0x63")
             self.assertFalse(result[3]["conditionalJitPlans"])
 
