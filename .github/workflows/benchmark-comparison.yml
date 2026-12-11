@@ -53,8 +53,8 @@ jobs:
           $marker = '${{ inputs.retention-diagnostic }}' -eq 'canary-native-jit-plan-markers'
           $fast = $marker -or '${{ inputs.retention-diagnostic }}' -in @('canary-native-fast-preview', 'canary-native-solid-fast')
           $callers = $fast -or '${{ inputs.retention-diagnostic }}' -in @('canary-native-callers-preview', 'canary-native-solid-callers', 'canary-native-solid-caller-calibration')
-          $expectedRun = if ($marker) { '48831964237' } elseif ($fast) { '47304426845' } elseif ($callers) { '47303028170' } else { '47287556442' }
-          $expectedHead = if ($marker) { 'f962c872cddeb8997acde735d56b291bf6534530' } elseif ($fast) { '526d82039af7a43bdc3963e5d9deeaeba46e749d' } elseif ($callers) { 'cb1268f33eddb82af262344facd55375c35d1b96' } else { 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' }
+          $expectedRun = if ($marker) { '48879133240' } elseif ($fast) { '47304426845' } elseif ($callers) { '47303028170' } else { '47287556442' }
+          $expectedHead = if ($marker) { '28371ae1e9244fbaa3408f6c76f06b1f6918f309' } elseif ($fast) { '526d82039af7a43bdc3963e5d9deeaeba46e749d' } elseif ($callers) { 'cb1268f33eddb82af262344facd55375c35d1b96' } else { 'ba149507f4ccc2b00345c347e386f63f9ed5e1d8' }
           $artifact = if ($marker) { 'windows-canary-jit-marker-runtime' } elseif ($fast) { 'windows-canary-fast-trace-runtime' } elseif ($callers) { 'windows-canary-callers-trace-runtime' } else { 'windows-canary-origin-trace-runtime' }
           if ($env:RUNTIME_BUILD_RUN -ne $expectedRun) { throw 'Unexpected trace build run' }
           $run = gh run view $env:RUNTIME_BUILD_RUN --repo $env:GITHUB_REPOSITORY --json status,conclusion,headSha,event,workflowName | ConvertFrom-Json
@@ -74,6 +74,10 @@ jobs:
             $markerDetails = Get-Content -Raw $markerManifest[0].FullName | ConvertFrom-Json -AsHashtable
             if ($markerDetails.originalSha256 -cne 'e05d0f02cbbdfe50f36d2aa87702119a15257d2817ac22daabffbd53bfd690b0' -or $markerDetails.adjustedSha256 -cne '4b9c4e8c69a7c24ddda76fdb11c980ae3ded50f427b257780de819c67767cd94') { throw 'Unexpected conditional plan instrumentation' }
             if ($markerDetails.dfgOriginalSha256 -cne '2f3010037f36fe90c02731d815c0ed400d25f5a40be16d393789a02cdf8b9267' -or $markerDetails.dfgAdjustedSha256 -cne '6ce5854b7570ca75c3bf165c7c4bed3a566bcf54721e166fbc2482129ca1dfff') { throw 'Unexpected conditional value instrumentation' }
+            $hashManifest = @(Get-ChildItem (Join-Path $root 'runtime') -Filter canary-jit-hash-adjustments.json -File -Recurse)
+            if ($hashManifest.Count -ne 1) { throw 'Missing JIT hash manifest' }
+            $hashDetails = Get-Content -Raw $hashManifest[0].FullName | ConvertFrom-Json -AsHashtable
+            if ($hashDetails.driverOriginal -cne 'e157861110d0788e02d6880f6ccfb407d8f47693e32cf2e95cc75a6a9f7ea782' -or $hashDetails.driverAdjusted -cne '4bc0104afcfaeeb23b42c83282ca951bcbd6f80736141a2a584718537eeda4f1' -or $hashDetails.planOriginal -cne '4b9c4e8c69a7c24ddda76fdb11c980ae3ded50f427b257780de819c67767cd94' -or $hashDetails.planAdjusted -cne 'eeeeb135fc1df5a70052e358326267a3bd0dec85f4b9a125be52a875375799e7' -or $hashDetails.eventKind -ne 25) { throw 'Unexpected JIT hash instrumentation' }
           }
           $details = Get-Content -Raw $manifest[0].FullName | ConvertFrom-Json -AsHashtable
           $expected = Get-Content -Raw $hashes[0].FullName | ConvertFrom-Json -AsHashtable
@@ -144,6 +148,8 @@ jobs:
             Copy-Item (Join-Path $root 'workload-original.ts') $workload -Force
             Copy-Item (Join-Path $root 'fixture-original.tsx') $fixture -Force
           }
+      - name: Enable numeric hash marker validation
+        run: python instrumentation/benchmarks/retention/enable-jit-hash-validation.py diagnostic/benchmarks/retention/headless-adapter-control.py
       - name: Verify retained-listener and trace controls
         run: |
           $root = $env:CANARY_TRACE_ROOT
@@ -168,13 +174,19 @@ jobs:
           if ('${{ inputs.retention-diagnostic }}' -eq 'canary-native-jit-plan-markers') {
             python diagnostic/benchmarks/retention/validate-jit-probe-addresses.py $report $env:BN_COLLECTOR_TRACE_DIR
             if ($LASTEXITCODE -ne 0) { throw 'Pinned probe address evidence was invalid' }
+            $hashCount = 0
+            foreach ($trace in @(Get-ChildItem -LiteralPath $env:BN_COLLECTOR_TRACE_DIR -Filter 'bn-gc-*.bin' -File)) {
+              $hashResult = & python instrumentation/benchmarks/retention/analyze-jit-hash.py $trace.FullName | ConvertFrom-Json -AsHashtable
+              if ($LASTEXITCODE -ne 0) { throw 'Invalid numeric JIT hash trace' }
+              foreach ($plan in $hashResult.plans) { foreach ($block in $plan.blocks) { $hashCount += @($block.hashes).Count } }
+            }
+            if ($hashCount -eq 0) { throw 'Pinned control did not record a cached JIT hash' }
+            @{ scope = 'conditional JIT plan code hashes'; hashCount = $hashCount } | ConvertTo-Json | Set-Content (Join-Path $root 'pinned-jit-hash-control.json')
             $pinKey = [string]$expectedProbe
             if ($result.retentionObservation.firstReachable -notcontains $expectedProbe -or $result.retentionObservation.firstAddresses[$pinKey] -cne $result.retentionObservation.stillAddresses[$pinKey]) { throw 'Pinned probe address did not remain stable across observations' }
           }
           Remove-Item Env:BN_COLLECTOR_TRACE_DIR
           $global:LASTEXITCODE = 0
-      - name: Enable candidate compilation identity logging
-        run: python instrumentation/benchmarks/retention/enable-jit-identity.py diagnostic/benchmarks/retention/native-runtime-pairs.py
       - name: Compare original and omission fixtures
         if: inputs.retention-diagnostic != 'canary-native-trace-preflight'
         run: |
