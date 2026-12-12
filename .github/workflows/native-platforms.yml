@@ -213,26 +213,28 @@ jobs:
         run: |
           cargo test --locked -p bun-native-windows-services cleanup_ -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Cleanup policy tests failed' }
-          cargo build --locked -p bun-native-windows-services --example cleanup_helper
+          cargo build --locked --release -p bun-native-windows-services --example cleanup_helper
           if ($LASTEXITCODE -ne 0) { throw 'Cleanup helper build failed' }
           $csc = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
           if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'Framework C# compiler unavailable' }
           $production = Join-Path $env:RUNNER_TEMP 'cleanup-bootstrap.dll'
           $test = Join-Path $env:RUNNER_TEMP 'cleanup-bootstrap-test.dll'
           $bootstrapSource = (Resolve-Path 'tests/native/windows-cleanup-bootstrap.cs').Path
-          & $csc /nologo /warnaserror /target:library "/out:$production" $bootstrapSource
+          & $csc /nologo /warnaserror /optimize+ /target:library "/out:$production" $bootstrapSource
           if ($LASTEXITCODE -ne 0) { throw 'Production bootstrap assembly build failed' }
-          & $csc /nologo /warnaserror /target:library /define:TEST "/out:$test" $bootstrapSource
+          & $csc /nologo /warnaserror /optimize+ /target:library /define:TEST "/out:$test" $bootstrapSource
           if ($LASTEXITCODE -ne 0) { throw 'Test bootstrap assembly build failed' }
           "BN_CLEANUP_BOOTSTRAP=$production", "BN_CLEANUP_BOOTSTRAP_TEST=$test" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "BN_CLEANUP_HELPER=$((Resolve-Path 'target/debug/examples/cleanup_helper.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $helper = (Resolve-Path 'target/release/examples/cleanup_helper.exe').Path
+          "BN_CLEANUP_HELPER=$helper" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $out = Join-Path $env:RUNNER_TEMP 'native-cleanup-evidence'
           New-Item -ItemType Directory $out | Out-Null
           "BN_CLEANUP_EVIDENCE=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          @{source=(git rev-parse HEAD); rust=(rustc --version --verbose | Out-String); compiler=(Get-FileHash -Algorithm SHA256 $csc).Hash; helper=(Get-FileHash -Algorithm SHA256 $helper).Hash; bootstrap=(Get-FileHash -Algorithm SHA256 $production).Hash} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $out 'prebuilt-identities.json')
           $embedded = Join-Path $env:RUNNER_TEMP 'cleanup-embedded'
           New-Item -ItemType Directory $embedded | Out-Null
           Copy-Item tests/native/windows-cleanup-aot.fixture (Join-Path $embedded 'fixture.ts')
-          Copy-Item target/debug/examples/cleanup_helper.exe (Join-Path $embedded 'cleanup-helper.exe')
+          Copy-Item $helper (Join-Path $embedded 'cleanup-helper.exe')
           Copy-Item $production (Join-Path $embedded 'cleanup-bootstrap.dll')
           $fixture = Join-Path $embedded 'fixture.exe'
           bun --no-install compile --no-script --production --trim (Join-Path $embedded 'fixture.ts') --outfile $fixture
