@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
   createReadStream,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -698,6 +699,9 @@ try {
     ]
     // --explain=json output exceeds 1 MiB for React.
     const compiled = command(`${adapter}-compile`, compileArgv, 16_777_216)
+    // Diagnostic branch only: reuse the first block's AOT bytes in later blocks.
+    const seed = process.env['BN_DIAGNOSTIC_AOT_SEED']
+    if (seed) copyFileSync(seed, binary)
     const inspection = inspectBunExecutable(binary)
     assert(inspection.hasCompiledProgram, 'Artifact lacks the actual compiled-program flag')
     const runtimeFeatures = platform() === 'linux' ? inspectBunRuntime(binary) : null
