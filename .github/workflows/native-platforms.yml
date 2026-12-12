@@ -27,6 +27,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      macos-focus-observer:
+        description: Validate opt-in owned AX focus-event diagnostics
+        type: boolean
+        default: false
       visible-resource-control:
         description: Calibrate the owned visible-input resource sampler only
         type: boolean
@@ -68,6 +72,98 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  macos-focus-observer:
+    name: Owned macOS AX focus observer
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.macos-focus-observer
+    runs-on: macos-15
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          release-target: 'true'
+          remap-cargo-home: 'true'
+      - name: Build owned fixture and accessibility clients
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'mac-focus-control'
+          New-Item -ItemType Directory $root | Out-Null
+          "MAC_FOCUS_CONTROL=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          xcrun --sdk macosx metal --version
+          if ($LASTEXITCODE -ne 0) { xcodebuild -downloadComponent MetalToolchain; if ($LASTEXITCODE -ne 0) { throw 'Metal toolchain unavailable' } }
+          cargo build --locked --release -p bun-native-host
+          if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
+          $hostPath = (Resolve-Path 'target/release/bun-native-host').Path
+          $input = Join-Path $root 'macos-input-oracle'
+          $ax = Join-Path $root 'macos-accessibility-oracle'
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework Carbon tests/native/macos-input-oracle.m -o $input
+          if ($LASTEXITCODE -ne 0) { throw 'Input oracle build failed' }
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices tests/native/macos-accessibility-oracle.m -o $ax
+          if ($LASTEXITCODE -ne 0) { throw 'Accessibility oracle build failed' }
+          "BUN_NATIVE_HOST=$hostPath", "BUN_NATIVE_SR_INPUT=$input", "BUN_NATIVE_A11Y_ORACLE=$ax", 'BUN_NATIVE_SR_MAC_FOCUS_EVENTS=1' | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          bun --revision | Out-File (Join-Path $root 'toolchain.txt')
+          rustc --version --verbose | Out-File -Append (Join-Path $root 'toolchain.txt')
+      - name: Prepare VoiceOver and inspected AOT fixture
+        run: |
+          bash scripts/quality/macos-voiceover-setup.sh (Join-Path $env:MAC_FOCUS_CONTROL 'voiceover-setup')
+          if ($LASTEXITCODE -ne 0) { throw 'VoiceOver setup failed' }
+          bun scripts/quality/compile-aot-entries.ts --entry screen-reader --outdir (Join-Path $env:MAC_FOCUS_CONTROL 'package')
+          if ($LASTEXITCODE -ne 0) { throw 'AOT fixture compilation failed' }
+      - name: Verify owned first-Tab notification and unchanged speech assertions
+        run: |
+          $manifest = Get-Content -Raw (Join-Path $env:MAC_FOCUS_CONTROL 'package/manifest.json') | ConvertFrom-Json
+          $failures = @()
+          try {
+            foreach ($mode in @('development', 'aot')) {
+              $evidence = Join-Path $env:MAC_FOCUS_CONTROL $mode
+              New-Item -ItemType Directory $evidence | Out-Null
+              $env:BUN_NATIVE_SR_EVIDENCE = $evidence
+              $env:BUN_NATIVE_SR_MODE = $mode
+              [string[]]$command = if ($mode -eq 'aot') { @((Join-Path $env:MAC_FOCUS_CONTROL "package/$($manifest.application.file)")) } else { @('bun', 'tests/native/screen-reader.ts') }
+              $launch = @{ FilePath = $command[0]; NoNewWindow = $true; PassThru = $true; RedirectStandardOutput = (Join-Path $evidence 'stdout.log'); RedirectStandardError = (Join-Path $evidence 'stderr.log') }
+              if ($command.Count -gt 1) { $launch.ArgumentList = $command[1..($command.Count - 1)] }
+              $process = Start-Process @launch
+              $null = $process.Handle
+              $timeout = !$process.WaitForExit(180000)
+              if ($timeout) { $process.Kill($true); $process.WaitForExit() }
+              @{mode=$mode; timeout=$timeout; exit=$process.ExitCode} | ConvertTo-Json | Out-File (Join-Path $evidence 'run-result.json')
+              if ($timeout -or !(Test-Path (Join-Path $evidence 'utterances.json'))) { $failures += "$mode incomplete"; continue }
+              $report = Get-Content -Raw (Join-Path $evidence 'utterances.json') | ConvertFrom-Json
+              $observer = $report.macFocusObserver
+              if ($process.ExitCode -ne 0) { $failures += "$mode original fixture failed" }
+              if (!$observer -or $observer.status -ne 'observing' -or $observer.exit -ne 0 -or !(Test-Path (Join-Path $evidence 'mac-focus-events.jsonl'))) { $failures += "$mode observer unavailable"; continue }
+              $events = @(Get-Content (Join-Path $evidence 'mac-focus-events.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })
+              $positive = @($events | Where-Object { $_.event -eq 'focused-ui-element-changed' -and $_.pid -eq $observer.pid -and $_.wallMs -ge $observer.controlStartWallMs -and $_.wallMs -le $observer.controlEndWallMs })
+              $ended = @($events | Where-Object { $_.event -eq 'ended' -and $_.reason -eq 'stop' -and $_.pid -eq $observer.pid })
+              if ($positive.Count -lt 1 -or $ended.Count -ne 1 -or @($events | Where-Object { $_.event -eq 'truncated' }).Count -gt 0) { $failures += "$mode observer positive control unavailable" }
+            }
+          } finally {
+            osascript -e 'tell application "VoiceOver" to quit' 2>$null
+            pkill -15 -x VoiceOver
+            $global:LASTEXITCODE = 0
+          }
+          if ($failures.Count) { throw ($failures -join '; ') }
+      - name: Stop hosted VoiceOver
+        if: ${{ always() }}
+        run: |
+          osascript -e 'tell application "VoiceOver" to quit' 2>$null
+          pkill -15 -x VoiceOver
+          $global:LASTEXITCODE = 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-focus-observer-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/mac-focus-control/
+            !${{ runner.temp }}/mac-focus-control/package/**
+            !${{ runner.temp }}/mac-focus-control/macos-input-oracle
+            !${{ runner.temp }}/mac-focus-control/macos-accessibility-oracle
+          if-no-files-found: warn
+          retention-days: 30
   visible-resource-control:
     name: Owned process sampler calibration
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.visible-resource-control
@@ -245,7 +341,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.visible-resource-control && !inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.macos-focus-observer && !inputs.visible-resource-control && !inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
