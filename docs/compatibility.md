@@ -35,9 +35,9 @@ names, or when two sources for one pin disagree.
 | -------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
 | `bun`                | `1.4.6-canary.1`                           | [`toolchain.json`][toolchain] `bun.version` and root `package.json` `engines.bun`                                    |
 | `bun revision`       | `eb788fcfeac80f6e701a25086672237775e02fe3` | [`toolchain.json`][toolchain] `bun.revision`                                                                         |
-| `rust`               | `1.98.1`                                   | [`toolchain.json`][toolchain] `rust.version`                                                                         |
-| `gpui revision`      | `ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d` | [`toolchain.json`][toolchain] and both GPUI crates in [`gpui-host`][host-manifest]                                   |
-| `gpui`               | `0.2.2`                                    | [`toolchain.json`][toolchain] `gpui.version`                                                                         |
+| `rust`               | `1.100.0`                                  | [`toolchain.json`][toolchain] `rust.version`                                                                         |
+| `gpui revision`      | `66c3bc717f3930b216031296cecaadd5b5f78767` | [`toolchain.json`][toolchain] and both GPUI crates in [`gpui-host`][host-manifest]                                   |
+| `gpui`               | `0.3.0`                                    | [`toolchain.json`][toolchain] `gpui.version`                                                                         |
 | `solid-js`           | `1.9.20`                                   | [`@bun-native/solid`][solid-pin] and root `package.json`                                                             |
 | `babel-preset-solid` | `1.9.19`                                   | [`@bun-native/solid`][solid-pin] and root `package.json`; Babel 8 stays excluded under [#316][i316]                  |
 | `@babel/core`        | `7.29.17`                                  | [`@bun-native/solid`][solid-pin] and root `package.json`                                                             |

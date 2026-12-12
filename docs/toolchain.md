@@ -4,12 +4,12 @@ The toolchain is pinned in [`toolchain.json`](../toolchain.json). Bun's publishe
 
 ## Exact pins
 
-| Tool       | Pin                                                              | Verified scope                                                                                       |
-| ---------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Bun        | `1.4.4-canary.1+b1007f117`                                       | Linux x64 compiler, checker, formatter, FFI, native callback, subprocess and AOT executable verified |
-| Bun source | `b1007f1177fd402fae67387b8548cae5ae9b5707`                       | Exact official npm package integrity, compiler revision and source documentation                     |
-| Rust       | `1.98.1` (`48a229cea`, 2026-09-01)                               | Matches the pinned Zed toolchain; Linux compiler installed and checked                               |
-| GPUI       | `0.2.2`, Zed revision `ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d` | Exact source/dependency pin; actual window acceptance belongs to #230                                |
+| Tool       | Pin                                                               | Verified scope                                                                                       |
+| ---------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Bun        | `1.4.4-canary.1+b1007f117`                                        | Linux x64 compiler, checker, formatter, FFI, native callback, subprocess and AOT executable verified |
+| Bun source | `b1007f1177fd402fae67387b8548cae5ae9b5707`                        | Exact official npm package integrity, compiler revision and source documentation                     |
+| Rust       | `1.100.0` (`0ef1bc386`, 2026-11-09)                               | Matches the pinned GPUI toolchain; Linux compiler installed and checked                              |
+| GPUI       | `0.3.0`, GPUI revision `66c3bc717f3930b216031296cecaadd5b5f78767` | Exact source/dependency pin; actual window acceptance belongs to #230                                |
 
 The version-2 manifest explicitly selects the official `@oven/bun-*` npm packages for Linux x64/arm64, macOS x64/arm64 and Windows x64/arm64. Each exact archive URL has a pinned SHA-512 integrity value and unpacked size. All six registry records identify the same full Bun source revision above. The registry version is `1.4.4-canary.20261105.1`; the archived package version retains its SemVer build suffix, `1.4.4-canary.20261105.1+b1007f1`.
 
@@ -25,7 +25,7 @@ Use Node 22 or newer to bootstrap Bun without first installing a different Bun r
 node scripts/install-bun.mjs --destination /absolute/path/to/bun-native-tools
 export PATH="/absolute/path/to/bun-native-tools:$PATH"
 bun --revision
-rustup toolchain install 1.98.1 --profile minimal --component rustfmt,clippy
+rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy
 ```
 
 On Windows, pass an absolute Windows path and add it to `PATH`. Node performs the bounded gzip/tar parsing on every platform; neither npm installation hooks, `unzip` nor PowerShell extraction runs. GitHub Actions receives the installed directory through `GITHUB_PATH`. Environments requiring an HTTP proxy can use a Node version that supports `--use-env-proxy`; this does not disable TLS or integrity verification.
@@ -36,7 +36,7 @@ Expanded tar data is capped at 192 MiB. The parser validates header checksums, r
 
 Existing installations must report the matching revision. Reuse is explicit in the installer report and does not claim a fresh package-integrity verification; its actual executable SHA-256 is recorded. Any obsolete scoped download token is removed before subprocess creation, and workflows no longer pass it to the installer. Download diagnostics contain only the HTTP phase/status, never response bodies or exception contents. Portable CI records source/OS/Node/toolchain identity before bootstrap so failure evidence does not require Bun to start.
 
-`rust-toolchain.toml` pins the same Rust release with Clippy and rustfmt. GPUI's native libraries vary by OS; follow the exact [pinned source's build instructions](https://github.com/zed-industries/zed/tree/ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d/docs/src/development) and the native-host CI recipe. GPUI uses Metal on macOS, a supported GPU/display backend on Linux, and its Windows native backend. Compilation alone does not prove a working window or GPU. Host CI and native tests own the precise backend/prerequisite evidence.
+`rust-toolchain.toml` pins the same Rust release with Clippy and rustfmt. GPUI's native libraries vary by OS; follow the exact [pinned source's build instructions](https://github.com/zed-industries/gpui/tree/66c3bc717f3930b216031296cecaadd5b5f78767) and the native-host CI recipe. GPUI uses Metal on macOS, a supported GPU/display backend on Linux, and its Windows native backend. Compilation alone does not prove a working window or GPU. Host CI and native tests own the precise backend/prerequisite evidence.
 
 ## Built-in Bun commands
 
