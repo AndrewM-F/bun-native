@@ -92,7 +92,7 @@ jobs:
               round=$((round + 1))
               if [[ "$MODE" == aa ]]; then cd "$GITHUB_WORKSPACE/.baseline"; else cd "$GITHUB_WORKSPACE/.$variant"; fi
               bun benchmarks/comparison/run.ts --host "$RUNNER_TEMP/dependency-pairs/hosts/$variant" --host-profile release \
-                --output "$RUNNER_TEMP/dependency-pairs/$round-$variant" --trials 3 --input-trials 3
+                --output "$RUNNER_TEMP/dependency-pairs/$round-$variant" --trials 3 --input-trials 12
             done
           '
       - name: Retain source identities and raw measurements
