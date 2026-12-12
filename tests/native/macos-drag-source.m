@@ -344,7 +344,11 @@ static NSInteger drag_to(CGPoint point) {
     post_mouse(kCGEventLeftMouseDragged, point);
     pause_ms(80);
     current = point;
-    return track_to(point, before);
+    NSInteger reposts = track_to(point, before);
+    // Source-side tracking can precede destination delivery. Send one final
+    // unchanged position after tracking begins; never wait for the target.
+    post_mouse(kCGEventLeftMouseDragged, point);
+    return reposts;
 }
 
 static NSDictionary *wait_ended(int64_t timeout) {

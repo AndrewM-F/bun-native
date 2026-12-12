@@ -18,18 +18,27 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: ./.github/actions/native-toolchain
         with:
           install: 'false'
       - name: Compile independent AppKit source and destination
         run: |
           set -euo pipefail
-          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-source.m -o "$RUNNER_TEMP/drag-source"
+          git show c713b1aab99e732fd6f610c33abf081fef21e8b6:tests/native/macos-drag-source.m > "$RUNNER_TEMP/drag-source-before.m"
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics "$RUNNER_TEMP/drag-source-before.m" -o "$RUNNER_TEMP/drag-source-before"
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-source.m -o "$RUNNER_TEMP/drag-source-after"
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit tests/native/macos-drag-appkit-target.m -o "$RUNNER_TEMP/drag-target"
-          { git rev-parse HEAD; sw_vers; bun --revision; xcodebuild -version; shasum -a 256 "$RUNNER_TEMP/drag-source" "$RUNNER_TEMP/drag-target"; } > "$RUNNER_TEMP/control-environment.txt"
-      - name: Alternate one-file and 65-file sessions
-        timeout-minutes: 10
-        run: bun tests/native/macos-drag-appkit-control.ts "$RUNNER_TEMP/drag-target" "$RUNNER_TEMP/drag-source" "$RUNNER_TEMP/control-results.json"
+          { git rev-parse HEAD; sw_vers; bun --revision; xcodebuild -version; shasum -a 256 "$RUNNER_TEMP/drag-source-before" "$RUNNER_TEMP/drag-source-after" "$RUNNER_TEMP/drag-target"; } > "$RUNNER_TEMP/control-environment.txt"
+      - name: Alternate baseline and candidate sessions
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          round=0
+          for variant in before after after before; do
+            round=$((round + 1))
+            bun tests/native/macos-drag-appkit-control.ts "$RUNNER_TEMP/drag-target" "$RUNNER_TEMP/drag-source-$variant" "$RUNNER_TEMP/control-results-$round-$variant.json" 40
+          done
       - name: Retain raw control results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -37,6 +46,6 @@ jobs:
           name: macos-drag-appkit-control
           path: |
             ${{ runner.temp }}/control-environment.txt
-            ${{ runner.temp }}/control-results.json
+            ${{ runner.temp }}/control-results-*.json
           if-no-files-found: warn
           retention-days: 30

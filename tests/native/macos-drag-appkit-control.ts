@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DragSource } from './drag-source.ts'
 
-const [targetPath, sourcePath, output] = process.argv.slice(2)
+const [targetPath, sourcePath, output, countText = '120'] = process.argv.slice(2)
 if (!targetPath || !sourcePath || !output || process.platform !== 'darwin')
   throw new Error('Expected macOS target, source and output paths')
+const trials = Number(countText)
+if (!Number.isInteger(trials) || trials < 2 || trials > 120 || trials % 2)
+  throw new Error('Expected an even trial count between 2 and 120')
 const directory = await mkdtemp(join(tmpdir(), 'bun-native-drag-control-'))
 const target = Bun.spawn([targetPath], { stdout: 'pipe', stderr: 'inherit' })
 const source = new DragSource(sourcePath)
@@ -41,7 +44,7 @@ try {
   await source.find('Bun Native AppKit Drag Control', 560, 380)
   const files = Array.from({ length: 65 }, (_, index) => join(directory, `${index}.txt`))
   await Promise.all(files.map((path) => writeFile(path, 'x')))
-  for (let trial = 0; trial < 120; trial++) {
+  for (let trial = 0; trial < trials; trial++) {
     const count = trial % 2 === 0 ? 1 : 65
     await source.offerFiles(files.slice(0, count))
     const before = entries
@@ -66,4 +69,4 @@ try {
   await pump
   await rm(directory, { recursive: true, force: true })
 }
-if (results.length !== 120) throw new Error('AppKit control did not complete all trials')
+if (results.length !== trials) throw new Error('AppKit control did not complete all trials')
