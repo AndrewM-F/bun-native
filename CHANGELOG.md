@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.4](https://github.com/AndrewM-F/bun-native/compare/v0.38.3...v0.38.4) (2026-12-12)
+
+
+### Performance
+
+* **macos:** overlap device discovery with platform startup ([#972](https://github.com/AndrewM-F/bun-native/issues/972)) ([2456a95](https://github.com/AndrewM-F/bun-native/commit/2456a951200d9968f1cf47c2f9fd08e56cdafbfd))
+
 ## [0.38.3](https://github.com/AndrewM-F/bun-native/compare/v0.38.2...v0.38.3) (2026-12-12)
 
 
