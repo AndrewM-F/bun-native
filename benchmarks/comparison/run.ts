@@ -640,10 +640,16 @@ async function run(build: Built, name: string, trial: number, warmup: boolean) {
   const path = join(launchesDirectory, `${name}.json`)
   const nonce = crypto.randomUUID()
   loads[name] = loadAverage()
+  // Diagnostic branch only: bounded host worker/foreground/writer markers.
+  const batchDirectory = process.env['BN_DIAGNOSTIC_BATCH_DIRECTORY']
   const processResult = await launch(
     name,
     [...build.argv, ...workloadArguments(path, nonce, build.mode, false)],
-    { BUN_NATIVE_EVIDENCE_LOG: undefined, BUN_NATIVE_EVIDENCE_NONCE: undefined }
+    {
+      BUN_NATIVE_EVIDENCE_LOG: undefined,
+      BUN_NATIVE_EVIDENCE_NONCE: batchDirectory ? nonce : undefined,
+      BUN_NATIVE_BATCH_TRACE: batchDirectory ? join(batchDirectory, `${name}.jsonl`) : undefined,
+    }
   )
   const checked = childReport(build, path, nonce)
   const passed = processResult.exitCode === 0 && !checked.error
