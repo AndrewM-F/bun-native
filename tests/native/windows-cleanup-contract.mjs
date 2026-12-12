@@ -55,6 +55,13 @@ for (const [name, create] of [
   assert.equal(existsSync(target), false, name)
   assert.equal(readFileSync(join(sentinel, 'keep.txt'), 'utf8'), 'keep', name)
 }
+for (const name of ['root-file', 'root-readonly-file']) {
+  const target = join(tests, name)
+  writeFileSync(target, 'owned')
+  if (name === 'root-readonly-file') chmodSync(target, 0o444)
+  assert.equal(remove(name, true).status, 'removed', name)
+  assert.equal(existsSync(target), false, name)
+}
 const invalidUnicode = join(tests, 'unpaired-surrogate')
 mkdirSync(invalidUnicode)
 const created = spawnSync(helper, ['fixture-unpaired', 'create', invalidUnicode], {
@@ -70,6 +77,10 @@ assert.equal(remove('root-junction', true).status, 'removed')
 assert.equal(existsSync(rootLink), false)
 assert.equal(readFileSync(join(sentinel, 'keep.txt'), 'utf8'), 'keep')
 assert.equal(remove('missing-force', true).status, 'missing-ignored')
+assert.equal(remove('missing-parent/child', true).status, 'missing-ignored')
+const missingParent = remove('missing-parent/child', false)
+assert.equal(missingParent.status, 'error')
+assert.equal(missingParent.code, 'ENOENT')
 const missing = remove('missing-strict', false)
 assert.equal(missing.status, 'error')
 assert.equal(missing.code, 'ENOENT')
@@ -82,6 +93,11 @@ console.log(
       'readonly',
       'junction',
       'unicode',
+      'root-file',
+      'root-readonly-file',
+      'unpaired-surrogate',
+      'root-junction',
+      'missing-parent',
       'missing-force',
       'missing-strict',
     ],
