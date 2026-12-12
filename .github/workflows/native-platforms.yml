@@ -376,6 +376,27 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $nativePartial)) { throw "$($case.label) real AOT updater recovery failed" }
               & $env:BN_NATIVE_UPDATER uninstall --root $nativeRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $nativeRoot)) { throw "$($case.label) real AOT updater uninstall failed" }
+              $payload = Join-Path $root 'install-payload'
+              New-Item -ItemType Directory $payload | Out-Null
+              $application = Join-Path $payload 'application.exe'
+              $hostBinary = Join-Path $payload 'bun-native-host.exe'
+              Copy-Item $env:BN_CLEANUP_HELPER $application
+              Copy-Item $env:BN_CLEANUP_HELPER $hostBinary
+              $revision = (Get-Content -Raw toolchain.json | ConvertFrom-Json).bun.revision
+              $appDigest = (Get-FileHash -Algorithm SHA256 $application).Hash.ToLowerInvariant()
+              $hostDigest = (Get-FileHash -Algorithm SHA256 $hostBinary).Hash.ToLowerInvariant()
+              @{schemaVersion=1; target=@{os='win32'; architecture='x64'}; toolchain=@{bun=@{revision=$revision}}; application=@{file='application.exe'; bytes=(Get-Item $application).Length; sha256=$appDigest}; host=@{file='bun-native-host.exe'; bytes=(Get-Item $hostBinary).Length; sha256=$hostDigest}} | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $payload 'manifest.json')
+              $updateManifest = Join-Path $root 'install-update.json'
+              & $env:BN_NATIVE_UPDATER manifest $payload --product dev.bun-native.cleanup --version 1.0.0 --sequence 1 --unsigned-experimental --out $updateManifest | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) update manifest creation failed" }
+              $installRoot = Join-Path $root 'real-install'
+              $stale = Join-Path $installRoot 'staging/partial'
+              New-Item -ItemType Directory $stale -Force | Out-Null
+              [IO.File]::WriteAllText((Join-Path $stale 'owned.txt'), 'owned')
+              & $env:BN_NATIVE_UPDATER install $updateManifest --payload $payload --root $installRoot --unsigned-experimental | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $stale) -or !(Test-Path -LiteralPath (Join-Path $installRoot 'state.json'))) { throw "$($case.label) real AOT updater install failed" }
+              & $env:BN_NATIVE_UPDATER uninstall --root $installRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $installRoot)) { throw "$($case.label) installed AOT updater uninstall failed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
