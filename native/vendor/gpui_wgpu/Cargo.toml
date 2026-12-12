@@ -1,21 +1,19 @@
-# Standalone manifest for Bun Native's patched copy of zed's `gpui_wgpu` at
-# ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d. `bun-native/Cargo.toml.upstream` and
-# `bun-native/workspace.toml.upstream` preserve the original manifests; this
-# file expands their inherited metadata and dependencies. Sibling zed crates keep
-# the original Git URL and exact revision. See bun-native/README.md.
 [package]
-name = "gpui_wgpu"
-version = "0.1.0"
-edition = "2024"
-publish = false
+name = "gpui_renderer_wgpu"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
 license = "Apache-2.0"
+description = "A wgpu renderer for GPUI"
+repository.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
 
 [lib]
-path = "src/gpui_wgpu.rs"
+path = "src/gpui_renderer_wgpu.rs"
 doctest = false
-
-[lints.rust]
-unexpected_cfgs = { level = "allow" }
 
 [features]
 default = []
@@ -24,94 +22,115 @@ font-kit = ["dep:font-kit"]
 test-support = ["gpui/test-support", "dep:image"]
 
 [dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", default-features = false }
-anyhow = { version = "1.0.86" }
-bytemuck = { version = "1" }
-collections = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
+gpui.workspace = true
+anyhow.workspace = true
+bytemuck.workspace = true
 cosmic-text = "0.19.0"
-etagere = { version = "0.2" }
-itertools = { version = "0.14.0" }
-image = { optional = true, version = "0.25.1", default-features = false, features = [
-  "bmp",
-  "dds",
-  "exr",
-  "ff",
-  "gif",
-  "hdr",
-  "ico",
-  "jpeg",
-  "png",
-  "pnm",
-  "qoi",
-  "rayon",
-  "tga",
-  "tiff",
-  "webp",
-] }
-log = { version = "0.4", default-features = false, features = ["std"] }
-parking_lot = { version = "0.12.1" }
-profiling = { version = "1" }
-raw-window-handle = { version = "0.6" }
-smallvec = { version = "1.6", features = ["union", "const_new"] }
-swash = { version = "0.2.6" }
-unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
-unicode-segmentation = { version = "1.10" }
-gpui_util = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d" }
+etagere.workspace = true
+itertools.workspace = true
+image = { workspace = true, optional = true }
+log.workspace = true
+parking_lot.workspace = true
+profiling.workspace = true
+raw-window-handle.workspace = true
+smallvec.workspace = true
+swash.workspace = true
+ttf-parser = "0.25"
+unicode-bidi.workspace = true
+unicode-segmentation.workspace = true
+gpui_util.workspace = true
 
 # Optional: only needed on platforms with multiple font sources (e.g. Linux)
 # WARNING: If you change this, you must also publish a new version of zed-font-kit to crates.io
-font-kit = { git = "https://github.com/zed-industries/font-kit", rev = "94b0f28166665e8fd2f53ff6d268a14955c82269", package = "zed-font-kit", version = "0.14.1-zed", default-features = false, optional = true }
+font-kit = { workspace = true, optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
-wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", default-features = false, features = [
-  "std",
-  "metal",
-  "gles",
-  "vulkan",
-  "wgsl",
-  "webgpu",
-] }
+wgpu = { workspace = true, features = ["std", "metal", "gles", "vulkan", "wgsl", "webgpu"] }
 
 [target.'cfg(not(any(target_os = "linux", target_os = "freebsd")))'.dependencies]
-wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", default-features = true }
+wgpu = { workspace = true, default-features = true }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
-wgpu = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", default-features = false, features = [
-  "webgl",
-] }
+js-sys.workspace = true
+web-sys = { workspace = true, features = ["HtmlCanvasElement"] }
+wgpu = { workspace = true, features = ["webgl"] }
 
 [dev-dependencies]
-criterion = { version = "0.8.2", features = ["html_reports"] }
-gpui = { git = "https://github.com/zed-industries/zed", rev = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d", default-features = false, features = [
-  "bench-support",
-] }
-image = { version = "0.25.1", default-features = false, features = [
-  "bmp",
-  "dds",
-  "exr",
-  "ff",
-  "gif",
-  "hdr",
-  "ico",
-  "jpeg",
-  "png",
-  "pnm",
-  "qoi",
-  "rayon",
-  "tga",
-  "tiff",
-  "webp",
-] }
-# Validate shaders with the same Naga revision that wgpu uses at runtime.
-naga = { git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007", features = [
-  "wgsl-in",
-] }
+criterion.workspace = true
+gpui = { workspace = true, features = ["bench-support"] }
+image.workspace = true
+# Validate shaders with the same Naga version that wgpu uses at runtime.
+naga = { version = "31.0.1", features = ["wgsl-in"] }
 
 [[bench]]
 name = "layout_line"
 harness = false
 
-# Its own workspace boundary: Bun Native patches this crate in by path.
 [workspace]
-resolver = "3"
+resolver = "2"
+
+[workspace.package]
+"version" = "0.3.0"
+"publish" = false
+"edition" = "2024"
+"repository" = "https://github.com/zed-industries/gpui"
+
+[workspace.dependencies]
+"gpui" = { "version" = "=0.3.0", "default-features" = false, "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"gpui_util" = { "version" = "=0.3.0", "git" = "https://github.com/zed-industries/gpui", "rev" = "66c3bc717f3930b216031296cecaadd5b5f78767" }
+"font-kit" = { "git" = "https://github.com/zed-industries/font-kit", "rev" = "94b0f28166665e8fd2f53ff6d268a14955c82269", "package" = "zed-font-kit", "version" = "0.14.1-zed", "default-features" = false }
+"anyhow" = "1.0.86"
+"bytemuck" = "1"
+"criterion" = { "version" = "0.8.2", "features" = ["html_reports"] }
+"etagere" = "0.3"
+"image" = { "version" = "0.25.1", "default-features" = false, "features" = [
+  "bmp",
+  "dds",
+  "exr",
+  "ff",
+  "gif",
+  "hdr",
+  "ico",
+  "jpeg",
+  "png",
+  "pnm",
+  "qoi",
+  "rayon",
+  "tga",
+  "tiff",
+  "webp",
+] }
+"itertools" = "0.14.0"
+"js-sys" = "0.3"
+"log" = { "version" = "0.4", "default-features" = false, "features" = ["std"] }
+"parking_lot" = "0.12.1"
+"profiling" = "1"
+"raw-window-handle" = "0.6"
+"smallvec" = { "version" = "1.6", "features" = ["union", "const_new"] }
+"swash" = "0.2.6"
+"unicode-bidi" = { "version" = "0.3.18", "default-features" = false, "features" = [
+  "hardcoded-data",
+] }
+"unicode-segmentation" = "1.10"
+"web-sys" = "0.3"
+"wgpu" = { "version" = "31.0.1", "default-features" = false }
+
+[workspace.lints.cargo]
+"unused_dependencies" = "allow"
+
+[workspace.lints.rust]
+"unexpected_cfgs" = { "level" = "allow" }
+
+[workspace.lints.clippy]
+"dbg_macro" = "deny"
+"todo" = "deny"
+"declare_interior_mutable_const" = "deny"
+"redundant_clone" = "deny"
+"disallowed_methods" = "deny"
+"style" = { "level" = "allow", "priority" = -1 }
+"type_complexity" = "allow"
+"let_underscore_future" = "allow"
+"single_range_in_vec_init" = "allow"
+"too_many_arguments" = "allow"
+"large_enum_variant" = "allow"
+"nonminimal_bool" = "allow"

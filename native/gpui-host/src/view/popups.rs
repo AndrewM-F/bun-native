@@ -442,21 +442,32 @@ fn open(
             }
         },
     );
-    let Ok(handle) = result else {
-        eprintln!("Bun Native popup window creation failed");
-        parent.update(cx, |view, _| {
-            if let Some(popup) = view.popups.live.get_mut(&node_id) {
-                popup.opening = false;
+    cx.spawn(async move |cx| {
+        let result = result.await;
+        cx.update(|cx| {
+            let Ok(handle) = result else {
+                eprintln!("Bun Native popup window creation failed");
+                parent.update(cx, |view, _| {
+                    if let Some(popup) = view.popups.live.get_mut(&node_id) {
+                        popup.opening = false;
+                    }
+                });
+                return;
+            };
+            let parent_window = parent.read(cx).window_handle;
+            if parent_window
+                .update(cx, |_, window, cx| {
+                    parent.update(cx, |view, cx| {
+                        view.popup_opened(node_id, handle, window, cx)
+                    })
+                })
+                .is_err()
+            {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
             }
         });
-        return;
-    };
-    let parent_window = parent.read(cx).window_handle;
-    let _ = parent_window.update(cx, |_, window, cx| {
-        parent.update(cx, |view, cx| {
-            view.popup_opened(node_id, handle, window, cx)
-        })
-    });
+    })
+    .detach();
 }
 
 pub(crate) struct PopupView {

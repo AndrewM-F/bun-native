@@ -546,14 +546,6 @@ pub(super) fn fill(style: &mut StyleRefinement) {
 /// node laid out [`OFFSET`] away (see [`fill`]) and prepainted back in place.
 pub(super) struct Offset(pub(super) AnyElement);
 
-impl IntoElement for Offset {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Offset {
     type RequestLayoutState = ();
     type PrepaintState = ();

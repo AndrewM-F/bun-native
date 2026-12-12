@@ -380,7 +380,7 @@ def run(args, report):
     identities = tools(args.library)
     compiler = Path(PAIRS.small_command(["rustup", "which", "rustc"], ROOT)).resolve()
     version = PAIRS.small_command([str(compiler), "--version", "--verbose"], ROOT)
-    require(version.startswith("rustc 1.98.1 "), "Use exact pinned Rust 1.98.1")
+    require(version.startswith("rustc 1.100.0 "), "Use exact pinned Rust 1.100.0")
     report.update(
         sources=sources,
         profiler=identities,

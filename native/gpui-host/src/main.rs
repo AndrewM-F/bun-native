@@ -85,18 +85,28 @@ fn main() {
                     if let Some(trace) = &mut host_startup {
                         trace.point(5);
                     }
-                    cx.update(|cx| match incoming {
+                    let pending = cx.update(|cx| match incoming {
                         Incoming::Command(command) => session.dispatch(command, cx),
-                        Incoming::InvalidFrame => session.finish(
-                            Event::Error {
-                                id: None,
-                                code: ErrorCode::InvalidCommand,
-                                message: "invalid, oversized or truncated command frame".into(),
-                            },
-                            cx,
-                        ),
-                        Incoming::Disconnected => session.disconnect(cx),
+                        Incoming::InvalidFrame => {
+                            session.finish(
+                                Event::Error {
+                                    id: None,
+                                    code: ErrorCode::InvalidCommand,
+                                    message: "invalid, oversized or truncated command frame".into(),
+                                },
+                                cx,
+                            );
+                            None
+                        }
+                        Incoming::Disconnected => {
+                            session.disconnect(cx);
+                            None
+                        }
                     });
+                    if let Some(pending) = pending {
+                        let (context, result) = pending.resolve().await;
+                        cx.update(|cx| session.complete_open(context, result, cx));
+                    }
                     if let Some(mut trace) = host_startup.take() {
                         trace.point(6);
                         trace.write();

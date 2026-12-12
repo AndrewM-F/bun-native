@@ -74,6 +74,10 @@ jobs:
       - name: Install native prerequisites
         timeout-minutes: 25
         uses: ./.github/actions/linux-native-prerequisites
+      - name: Install the historical Rust toolchain
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          echo 'RUSTUP_TOOLCHAIN=1.98.1' >> "$GITHUB_ENV"
       - name: Record exact Rust and native prerequisites
         run: |
           rustup show active-toolchain

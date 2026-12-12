@@ -4,8 +4,8 @@
 //! changes, it would have from the full updates.
 
 use super::delta::{Delta, StaleOnActivation};
-use accesskit::{ActivationHandler, Node, NodeId, Role, Tree, TreeId, TreeUpdate};
-use accesskit_consumer::{Node as ConsumerNode, TreeChangeHandler};
+use accesskit::{ActivationHandler, Node, NodeId, Role, TreeId, TreeInfo, TreeUpdate};
+use accesskit_consumer::{NodeRef as ConsumerNode, TreeChangeHandler};
 use std::collections::BTreeSet;
 
 const ROOT: NodeId = NodeId(0);
@@ -29,7 +29,7 @@ fn full(nodes: &[(u64, Role, &str, &[u64])], focus: u64) -> TreeUpdate {
                 (NodeId(*id), node)
             })
             .collect(),
-        tree: Some(Tree::new(ROOT)),
+        tree: Some(TreeInfo::new(ROOT)),
         tree_id: TreeId::ROOT,
         focus: NodeId(focus),
     }

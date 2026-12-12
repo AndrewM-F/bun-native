@@ -130,14 +130,14 @@ if (process.env['BUN_NATIVE_STARTUP_TRACE'] === '1') {
     assert(
       logs.some(
         (record) =>
-          record['target'] === 'gpui_linux::linux::x11::window' &&
+          record['target'] === 'gpui_platform_linux::linux::x11::window' &&
           String(record['message']).startsWith('Using ')
       )
     )
     assert(
       logs.some(
         (record) =>
-          record['target'] === 'gpui_wgpu::wgpu_context' &&
+          record['target'] === 'gpui_renderer_wgpu::wgpu_context' &&
           String(record['message']).startsWith('Selected GPU (passed configuration test):')
       )
     )

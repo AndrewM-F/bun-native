@@ -1,11 +1,3 @@
---- a/src/linux.rs
-+++ b/src/linux.rs
-@@ -1,3 +1,5 @@
-+#[cfg(any(feature = "wayland", feature = "x11"))]
-+mod accesskit_delta;
- mod dispatcher;
- mod display_connection;
- mod headless;
 --- /dev/null
 +++ b/src/linux/accesskit_delta.rs
 @@ -0,0 +1,188 @@
@@ -28,7 +20,7 @@
 +//! which runs under the same lock, then sends the full tree, so an
 +//! incremental update never reaches a tree it was not computed against.
 +
-+use accesskit::{Node, NodeId, Tree, TreeUpdate};
++use accesskit::{Node, NodeId, TreeInfo, TreeUpdate};
 +use std::collections::HashMap;
 +use std::hash::{BuildHasherDefault, Hasher};
 +use std::sync::{
@@ -68,14 +60,14 @@
 +    nodes: Vec<(NodeId, Node)>,
 +    /// Each node's position in `nodes`.
 +    positions: IdMap<usize>,
-+    tree: Option<Tree>,
++    tree: Option<TreeInfo>,
 +    focus: Option<NodeId>,
 +}
 +
 +/// What [`Delta::update`] found changed since the last full update.
 +pub(crate) struct Changes {
 +    nodes: Vec<(NodeId, Node)>,
-+    tree: Option<Tree>,
++    tree: Option<TreeInfo>,
 +    focus: NodeId,
 +    tree_id: accesskit::TreeId,
 +    unchanged: bool,
@@ -197,9 +189,111 @@
 +        self.handler.request_initial_tree()
 +    }
 +}
+--- a/src/linux/platform.rs
++++ b/src/linux/platform.rs
+@@ -47,7 +47,10 @@
+ pub(crate) const DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ pub(crate) const DOUBLE_CLICK_DISTANCE: Pixels = px(5.0);
++#[cfg(feature = "credentials")]
+ pub(crate) const KEYRING_LABEL: &str = "zed-github-account";
++#[cfg(not(feature = "credentials"))]
++const CREDENTIALS_UNAVAILABLE: &str = "the credentials store is unavailable: gpui_linux was built without its `credentials` feature";
+ 
+ #[cfg(any(feature = "wayland", feature = "x11"))]
+ const FILE_PICKER_PORTAL_MISSING: &str =
+@@ -1083,6 +1086,7 @@
+         self.with_common(|common| common.auto_hide_scrollbars)
+     }
+ 
++    #[cfg(feature = "credentials")]
+     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
+         let url = url.to_string();
+         let username = username.to_string();
+@@ -1102,6 +1106,7 @@
+         })
+     }
+ 
++    #[cfg(feature = "credentials")]
+     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
+         let url = url.to_string();
+         self.background_executor().spawn(async move {
+@@ -1130,6 +1135,7 @@
+         })
+     }
+ 
++    #[cfg(feature = "credentials")]
+     fn delete_credentials(&self, url: &str) -> Task<Result<()>> {
+         let url = url.to_string();
+         self.background_executor().spawn(async move {
+@@ -1147,6 +1153,21 @@
+ 
+             Ok(())
+         })
++    }
++
++    #[cfg(not(feature = "credentials"))]
++    fn write_credentials(&self, _: &str, _: &str, _: &[u8]) -> Task<Result<()>> {
++        Task::ready(Err(anyhow!(CREDENTIALS_UNAVAILABLE)))
++    }
++
++    #[cfg(not(feature = "credentials"))]
++    fn read_credentials(&self, _: &str) -> Task<Result<Option<(String, Vec<u8>)>>> {
++        Task::ready(Err(anyhow!(CREDENTIALS_UNAVAILABLE)))
++    }
++
++    #[cfg(not(feature = "credentials"))]
++    fn delete_credentials(&self, _: &str) -> Task<Result<()>> {
++        Task::ready(Err(anyhow!(CREDENTIALS_UNAVAILABLE)))
+     }
+ 
+     fn window_appearance(&self) -> WindowAppearance {
 --- a/src/linux/wayland/window.rs
 +++ b/src/linux/wayland/window.rs
-@@ -143,6 +143,7 @@ pub struct WaylandWindowState {
+@@ -13,7 +13,7 @@
+ use gpui_util::collections::FxHashMap;
+ 
+ use raw_window_handle as rwh;
+-use wayland_backend::client::ObjectId;
++use wayland_backend::client::{Backend, ObjectId};
+ use wayland_client::WEnum;
+ use wayland_client::{
+     Proxy,
+@@ -64,15 +64,17 @@
+     button_layout_changed: Option<Box<dyn FnMut()>>,
+ }
+ 
+-#[derive(Debug, Clone, Copy)]
++#[derive(Debug, Clone)]
+ struct RawWindow {
+     window: *mut c_void,
+-    display: *mut c_void,
+-}
+-
+-// Safety: The raw pointers in RawWindow point to Wayland surface/display
+-// which are valid for the window's lifetime. These are used only for
+-// passing to wgpu which needs Send+Sync for surface creation.
++    // The WGPU instance can outlive the window through its device pipeline
++    // cache. Keep the Wayland connection alive until that instance is gone.
++    backend: Backend,
++}
++
++// Safety: The surface pointer is used for surface creation during the window's
++// lifetime. The owned backend keeps the display alive for the WGPU instance.
++// These handles are passed to wgpu, which requires Send+Sync.
+ unsafe impl Send for RawWindow {}
+ unsafe impl Sync for RawWindow {}
+ 
+@@ -85,7 +87,7 @@
+ }
+ impl rwh::HasDisplayHandle for RawWindow {
+     fn display_handle(&self) -> Result<rwh::DisplayHandle<'_>, rwh::HandleError> {
+-        let display = NonNull::new(self.display).unwrap();
++        let display = NonNull::new(self.backend.display_ptr().cast::<c_void>()).unwrap();
+         let handle = rwh::WaylandDisplayHandle::new(display);
+         Ok(unsafe { rwh::DisplayHandle::borrow_raw(handle.into()) })
+     }
+@@ -144,6 +146,7 @@
      client_inset: Option<Pixels>,
      client_corner_radii: Corners<Pixels>,
      accesskit_adapter: Option<accesskit_unix::Adapter>,
@@ -207,7 +301,21 @@
  }
  
  pub enum WaylandSurfaceState {
-@@ -645,6 +646,7 @@ impl WaylandWindowState {
+@@ -614,12 +617,7 @@
+         let renderer = {
+             let raw_window = RawWindow {
+                 window: surface.id().as_ptr().cast::<c_void>(),
+-                display: surface
+-                    .backend()
+-                    .upgrade()
+-                    .unwrap()
+-                    .display_ptr()
+-                    .cast::<c_void>(),
++                backend: surface.backend().upgrade().unwrap(),
+             };
+             let config = WgpuSurfaceConfig {
+                 size: Size {
+@@ -688,6 +686,7 @@
              client_inset: None,
              client_corner_radii: Corners::default(),
              accesskit_adapter: None,
@@ -215,7 +323,22 @@
          })
      }
  
-@@ -2262,16 +2264,26 @@ impl PlatformWindow for WaylandWindow {
+@@ -2095,13 +2094,7 @@
+         if renderer.device_lost() {
+             let raw_window = RawWindow {
+                 window: state.surface.id().as_ptr().cast::<std::ffi::c_void>(),
+-                display: state
+-                    .surface
+-                    .backend()
+-                    .upgrade()
+-                    .unwrap()
+-                    .display_ptr()
+-                    .cast::<std::ffi::c_void>(),
++                backend: state.surface.backend().upgrade().unwrap(),
+             };
+             match renderer.recover(&raw_window) {
+                 Ok(()) => {}
+@@ -2326,16 +2319,26 @@
              callback: callbacks.deactivation,
          };
  
@@ -246,7 +369,7 @@
  
 --- a/src/linux/x11/window.rs
 +++ b/src/linux/x11/window.rs
-@@ -292,6 +292,7 @@ pub struct X11WindowState {
+@@ -297,6 +297,7 @@
      pub handle: AnyWindowHandle,
      last_insets: [u32; 4],
      accesskit_adapter: Option<accesskit_unix::Adapter>,
@@ -254,7 +377,7 @@
  }
  
  impl X11WindowState {
-@@ -856,6 +857,7 @@ impl X11WindowState {
+@@ -868,6 +869,7 @@
                  last_insets: [0, 0, 0, 0],
                  edge_constraints: None,
                  accesskit_adapter: None,
@@ -262,7 +385,7 @@
                  counter_id: sync_request_counter,
                  last_sync_counter: None,
              })
-@@ -1994,16 +1996,26 @@ impl PlatformWindow for X11Window {
+@@ -2032,16 +2034,26 @@
              callback: callbacks.deactivation,
          };
  
@@ -291,3 +414,11 @@
          }
      }
  
+--- a/src/linux.rs
++++ b/src/linux.rs
+@@ -1,3 +1,5 @@
++#[cfg(any(feature = "wayland", feature = "x11"))]
++mod accesskit_delta;
+ mod dispatcher;
+ mod display_connection;
+ mod headless;

@@ -17,7 +17,7 @@
 //! which runs under the same lock, then sends the full tree, so an
 //! incremental update never reaches a tree it was not computed against.
 
-use accesskit::{Node, NodeId, Tree, TreeUpdate};
+use accesskit::{Node, NodeId, TreeInfo, TreeUpdate};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::{
@@ -57,14 +57,14 @@ pub(crate) struct Delta {
     nodes: Vec<(NodeId, Node)>,
     /// Each node's position in `nodes`.
     positions: IdMap<usize>,
-    tree: Option<Tree>,
+    tree: Option<TreeInfo>,
     focus: Option<NodeId>,
 }
 
 /// What [`Delta::update`] found changed since the last full update.
 pub(crate) struct Changes {
     nodes: Vec<(NodeId, Node)>,
-    tree: Option<Tree>,
+    tree: Option<TreeInfo>,
     focus: NodeId,
     tree_id: accesskit::TreeId,
     unchanged: bool,

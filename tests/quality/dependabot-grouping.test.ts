@@ -112,13 +112,7 @@ test('Babel major upgrades remain held without suppressing its patch updates', (
   ])
 })
 
-test('GPUI-bound incompatible versions remain held until coordinated upgrade', () => {
+test('X11 binding majors remain held for a coordinated upgrade', () => {
   const cargo = document.updates.find((update) => update['package-ecosystem'] === 'cargo')!
-  expect(cargo.ignore).toEqual([
-    { 'dependency-name': 'accesskit', versions: ['>= 0.25.0'] },
-    { 'dependency-name': 'accesskit_consumer', versions: ['>= 0.39.0'] },
-    { 'dependency-name': 'base64', versions: ['>= 0.23.0'] },
-    { 'dependency-name': 'xkbcommon', versions: ['>= 0.9.0'] },
-    { 'dependency-name': 'x11rb', versions: ['>= 0.15.0'] },
-  ])
+  expect(cargo.ignore).toEqual([{ 'dependency-name': 'x11rb', versions: ['>= 0.15.0'] }])
 })

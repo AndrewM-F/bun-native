@@ -19,7 +19,7 @@ Production application compilation is a separate `bun compile` step; a Rust host
 build does not establish Bun AOT acceptance.
 
 Rust is pinned in the repository toolchain file. GPUI and `gpui_platform` come
-from Zed revision `ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d`. One root Cargo
+from GPUI revision `66c3bc717f3930b216031296cecaadd5b5f78767`. One root Cargo
 workspace and lockfile cover the protocol and renderer. The fast CI lane selects
 `-p bun-native-protocol`; the native lane builds and tests the actual GPUI host.
 For an optimized host, use `cargo build --locked -p bun-native-host --release`
@@ -30,6 +30,23 @@ xkbcommon/X11, plus a working Vulkan device or software implementation. The
 X11 acceptance harness additionally needs Xvfb, Openbox, xdotool, ImageMagick,
 DBus and fonts. A software-rendered X11 window proves the native rendering/input
 path; it does not qualify physical GPU performance or physical keyboard/IME.
+
+## GPUI integration
+
+GPUI 0.3 opens windows asynchronously. The host waits for each open result
+before dispatching the next native command, so window ID validation, open
+errors, close, and shutdown keep protocol order. Pending popup opens are
+closed if their parent window has already gone away. The macOS adapter retains
+the paravirtual-device CVDisplayLink fallback while GPUI's newer view-based
+CADisplayLink is qualified; this is a different renderer path from the old
+CAMetalDisplayLink.
+
+The coordinated dependency update keeps one AccessKit, AccessKit consumer,
+base64, xkbcommon and x11rb version in the Cargo graph. The recorded remaining
+duplicates include fontdb and harfrust, required at different versions by
+cosmic-text and usvg, and zbus 5 and 6, required by AccessKit/AT-SPI and ashpd
+respectively. Removing either version requires compatible upstream releases;
+no unchecked type conversions bridge them.
 
 ## Ownership and protocol
 

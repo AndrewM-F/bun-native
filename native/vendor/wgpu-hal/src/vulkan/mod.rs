@@ -31,6 +31,7 @@ mod descriptor;
 mod device;
 mod drm;
 mod instance;
+mod memory;
 mod pnext_chain;
 mod sampler;
 mod semaphore_list;
@@ -59,6 +60,9 @@ use naga::FastHashMap;
 use wgt::InternalCounter;
 
 use semaphore_list::SemaphoreList;
+
+pub use memory::MemoryAllocation;
+use memory::{MemoryAllocators, MemoryPool};
 
 use crate::vulkan::semaphore_list::{SemaphoreListMode, SemaphoreType};
 
@@ -187,6 +191,17 @@ pub struct InstanceShared {
     /// except for a `VkPhysicalDevice` and its children.
     instance_api_version: u32,
 
+    /// The kind of swapchain used by surfaces created by this instance.
+    ///
+    /// Resolved at instance creation from `VulkanBackendOptions`; a requested DXGI kind is
+    /// downgraded to `Native` if DXGI is unavailable.
+    swapchain_kind: wgt::VulkanSwapchainKind,
+
+    /// Instance-wide DXGI state backing the interop swapchain; `Some` only when
+    /// [`Self::swapchain_kind`] is a DXGI kind and DXGI is available.
+    #[cfg(windows)]
+    dxgi_instance: Option<swapchain::DxgiInstance>,
+
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
     drop_guard: Option<crate::DropGuard>,
@@ -205,6 +220,9 @@ impl fmt::Debug for InstanceShared {
             has_nv_optimus,
             android_sdk_version,
             instance_api_version,
+            swapchain_kind,
+            #[cfg(windows)]
+                dxgi_instance: _,
             drop_guard: _,
         } = self;
         f.debug_struct("InstanceShared")
@@ -214,6 +232,7 @@ impl fmt::Debug for InstanceShared {
             .field("has_nv_optimus", has_nv_optimus)
             .field("android_sdk_version", android_sdk_version)
             .field("instance_api_version", instance_api_version)
+            .field("swapchain_kind", swapchain_kind)
             .finish_non_exhaustive()
     }
 }
@@ -270,7 +289,7 @@ impl Surface {
     ///
     /// - If the surface hasn't been configured.
     /// - If the surface has been configured for a DXGI swapchain.
-    /// - If the device doesn't [support present timing](wgt::Features::VULKAN_GOOGLE_DISPLAY_TIMING).
+    /// - If the device doesn't have the [VK_GOOGLE_display_timing] extension enabled.
     ///
     /// [VK_GOOGLE_display_timing]: https://registry.khronos.org/vulkan/specs/1.3-extensions/man/html/VK_GOOGLE_display_timing.html
     #[track_caller]
@@ -412,6 +431,10 @@ struct DeviceExtensionFunctions {
     mesh_shading: Option<ext::mesh_shader::Device>,
     #[cfg_attr(not(unix), allow(dead_code))]
     external_memory_fd: Option<khr::external_memory_fd::Device>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    external_memory_win32: Option<khr::external_memory_win32::Device>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    external_semaphore_win32: Option<khr::external_semaphore_win32::Device>,
 }
 
 struct RayTracingDeviceExtensionFunctions {
@@ -430,6 +453,11 @@ struct PrivateCapabilities {
     texture_s8: bool,
     /// Ability to present contents to any screen. Only needed to work around broken platform configurations.
     can_present: bool,
+    /// The device LUID from `VK_KHR_external_memory_capabilities`, used to match this Vulkan
+    /// physical device against a DXGI adapter for the Windows interop swapchain. `None` when the
+    /// device does not report a valid LUID.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    device_luid: Option<[u8; vk::LUID_SIZE]>,
     non_coherent_map_mask: wgt::BufferAddress,
     multi_draw_indirect: bool,
     max_draw_indirect_count: u32,
@@ -516,12 +544,19 @@ struct PrivateCapabilities {
     /// require an unnecessary parameter.
     ray_tracing_pipeline_group_data_size: u32,
 
+    /// `shaderGroupBaseAlignment`. Shader binding table regions must start at a device
+    /// address that is a multiple of this, so shader binding table buffers use it as their alignment.
+    shader_binding_table_alignment: u32,
+
     /// Whether `VK_ATTACHMENT_STORE_OP_NONE` is supported. This includes:
     /// - `VK_ATTACHMENT_STORE_OP_NONE` provided by `VK_VERSION_1_3`.
     /// - `VK_ATTACHMENT_STORE_OP_NONE_KHR` provided by `VK_KHR_dynamic_rendering`, or `VK_KHR_load_store_op_none` (promoted to Vulkan 1.4).
     /// - `VK_ATTACHMENT_STORE_OP_NONE_QCOM` provided by `VK_QCOM_render_pass_store_ops`.
     /// - `VK_ATTACHMENT_STORE_OP_NONE_EXT` provided by `VK_EXT_load_store_op_none`.
     store_op_none: bool,
+
+    /// True if `VK_KHR_incremental_present` is enabled on the device.
+    incremental_present: bool,
 }
 
 bitflags::bitflags!(
@@ -529,10 +564,10 @@ bitflags::bitflags!(
     #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
     pub struct Workarounds: u32 {
         /// Only generate SPIR-V for one entry point at a time.
-        const SEPARATE_ENTRY_POINTS = 0x1;
+        const SEPARATE_ENTRY_POINTS = 1 << 0;
         /// Qualcomm OOMs when there are zero color attachments but a non-null pointer
         /// to a subpass resolve attachment array. This nulls out that pointer in that case.
-        const EMPTY_RESOLVE_ATTACHMENT_LISTS = 0x2;
+        const EMPTY_RESOLVE_ATTACHMENT_LISTS = 1 << 1;
         /// If the following code returns false, then nvidia will end up filling the wrong range.
         ///
         /// ```skip
@@ -554,7 +589,28 @@ bitflags::bitflags!(
         ///
         /// As such, we need to make sure all calls to vkCmdFillBuffer are aligned to 16 bytes
         /// if they cover a range of 4096 bytes or more.
-        const FORCE_FILL_BUFFER_WITH_SIZE_GREATER_4096_ALIGNED_OFFSET_16 = 0x4;
+        const FORCE_FILL_BUFFER_WITH_SIZE_GREATER_4096_ALIGNED_OFFSET_16 = 1 << 2;
+        /// AMD's proprietary driver fails with VK_ERROR_INITIALIZATION_FAILED on mesh
+        /// and task shaders that zero-initialize workgroup memory with `OpVariable`
+        /// initializers, so polyfill it in those stages.
+        const POLYFILL_MESH_TASK_WORKGROUP_ZERO_INIT = 1 << 3;
+        /// Don't use timeline semaphores, even if the device supports them, and fall back
+        /// to binary fences ([`FencePool`]) for [`Fence`]s instead.
+        ///
+        /// Arm's proprietary Mali driver keeps memory for every value a timeline semaphore
+        /// has ever been signaled with, and only releases it when the semaphore is
+        /// destroyed. wgpu signals the device's timeline semaphore once per submission, so
+        /// the memory grows without bound until the kernel driver's limit is reached and the
+        /// device is lost. Observed with driver `v1.g18p0-01eac0` on a Mali-G610 (RK3588,
+        /// Android 12): 16 bytes per signal, device lost after ~4.2 million submissions,
+        /// i.e. ~35 minutes for a 960 FPS `Mailbox` loop or ~10 hours at 60 FPS.
+        ///
+        /// Set for Arm drivers older than `r46` and Rockchip drivers older than `g24`, and
+        /// for drivers whose version is not known.
+        ///
+        /// [`Fence`]: super::Fence
+        /// [`FencePool`]: super::FencePool
+        const DISABLE_TIMELINE_SEMAPHORES = 1 << 4;
     }
 );
 
@@ -628,6 +684,11 @@ struct DeviceShared {
 
     empty_descriptor_set_layout: vk::DescriptorSetLayout,
 
+    /// The D3D12 device used for the DXGI interop swapchain, created lazily and shared by all
+    /// DXGI surfaces configured against this device. See [`swapchain::InteropDevice`].
+    #[cfg(windows)]
+    dxgi_interop: wgpu_sync::OnceCell<swapchain::InteropDevice>,
+
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
     drop_guard: Option<crate::DropGuard>,
@@ -653,7 +714,7 @@ impl Drop for DeviceShared {
     reason = "needs work to not be disastrously verbose"
 )]
 pub struct Device {
-    mem_allocator: Mutex<gpu_allocator::vulkan::Allocator>,
+    mem_allocator: MemoryAllocators,
     desc_allocator: Mutex<descriptor::DescriptorAllocator>,
     valid_ash_memory_types: u32,
     naga_options: naga::back::spv::Options<'static>,
@@ -788,7 +849,7 @@ impl Drop for Queue {
 }
 #[derive(Debug)]
 enum BufferMemoryBacking {
-    Managed(gpu_allocator::vulkan::Allocation),
+    Managed(MemoryAllocation),
     VulkanMemory {
         memory: vk::DeviceMemory,
         offset: u64,
@@ -843,6 +904,8 @@ impl Buffer {
     ///
     /// - `vk_buffer`'s memory must be managed by the caller
     /// - Externally imported buffers can't be mapped by `wgpu`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw(vk_buffer: vk::Buffer) -> Self {
         Self {
             raw: vk_buffer,
@@ -855,6 +918,8 @@ impl Buffer {
     /// - wgpu-hal will NOT call `vkDestroyBuffer`; the caller remains responsible for the buffer handle's destruction.
     ///   The `drop_callback` runs when the `Buffer` drops and may be used to release caller-side bookkeeping.
     /// - Externally imported buffers can't be mapped by `wgpu`.
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_externally_owned(
         vk_buffer: vk::Buffer,
         drop_callback: crate::DropCallback,
@@ -869,6 +934,8 @@ impl Buffer {
     /// - We will use this buffer and the buffer's backing memory range as if we have exclusive ownership over it, until the wgpu resource is dropped and the wgpu-hal object is cleaned up
     /// - Externally imported buffers can't be mapped by `wgpu`
     /// - `offset` and `size` must be valid with the allocation of `memory`
+    /// - If `vk_buffer` is used for an indirect trace rays call, it must have been created with
+    ///   `VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT`.
     pub unsafe fn from_raw_managed(
         vk_buffer: vk::Buffer,
         memory: vk::DeviceMemory,
@@ -898,7 +965,7 @@ impl crate::DynBuffer for Buffer {}
 pub struct AccelerationStructure {
     raw: vk::AccelerationStructureKHR,
     buffer: vk::Buffer,
-    allocation: gpu_allocator::vulkan::Allocation,
+    allocation: MemoryAllocation,
     compacted_size_query: Option<vk::QueryPool>,
 }
 
@@ -934,13 +1001,22 @@ impl AccelerationStructure {
 #[derive(Debug)]
 pub enum TextureMemory {
     // shared memory in GPU allocator (owned by wgpu-hal)
-    Allocation(gpu_allocator::vulkan::Allocation),
+    Allocation(MemoryAllocation),
 
     // dedicated memory (owned by wgpu-hal)
     Dedicated(vk::DeviceMemory),
 
     // memory not owned by wgpu
     External,
+}
+
+/// What a transition of a [`Texture`] to `TextureUses::PRESENT` does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresentTransition {
+    /// Transitions to `PRESENT_SRC_KHR`. Used by all textures except DXGI back buffers.
+    PresentSrc,
+    /// Releases to `VK_QUEUE_FAMILY_EXTERNAL` in `GENERAL`; the transition back acquires it.
+    ReleaseToExternal,
 }
 
 #[derive(Debug)]
@@ -950,6 +1026,8 @@ pub struct Texture {
     format: wgt::TextureFormat,
     copy_size: crate::CopyExtent,
     identity: ResourceIdentity<vk::Image>,
+    /// What a transition of this texture to `TextureUses::PRESENT` does.
+    present_transition: PresentTransition,
 
     // The `drop_guard` field must be the last field of this struct so it is dropped last.
     // Do not add new fields after it.
@@ -1022,6 +1100,7 @@ impl crate::DynSampler for Sampler {}
 struct BindingInfo {
     binding: u32,
     binding_array_size: Option<NonZeroU32>,
+    external_texture: bool,
 }
 
 #[derive(Debug)]
@@ -1297,7 +1376,11 @@ pub struct ComputePipeline {
     raw: vk::Pipeline,
 }
 
-impl crate::DynComputePipeline for ComputePipeline {}
+impl crate::ComputePipeline for ComputePipeline {
+    fn get_subgroup_size(&self) -> Option<u32> {
+        None
+    }
+}
 
 #[derive(Debug)]
 pub struct RayTracingPipeline {
@@ -1576,21 +1659,22 @@ impl crate::Queue for Queue {
 
         // We need to signal our wgpu::Fence if we have one, this adds it to the signal list.
         signal_fence.maintain(&self.device.raw)?;
-        // Keeping the Arc around is probably unneeded - the fence should never be signaled as it was reset,
-        // and newer submits should not happen until this submit is done. Therefore, it should be too high
-        // to be reset.
-        let shared_fence;
+        // `vkQueueSubmit` requires its fence to be externally synchronized, and other threads
+        // access the fences in `active` (for example with `vkGetFenceStatus`) while holding the
+        // pool's lock. Holding the lock across the submit keeps them off the new fence.
+        let mut pool_guard = None;
         match *signal_fence {
             Fence::TimelineSemaphore(raw) => {
                 signal_semaphores.push_signal(SemaphoreType::Timeline(raw, signal_value));
             }
             Fence::FencePool(ref pool) => {
+                let locked_pool = pool_guard.insert(pool.write());
                 let FencePool {
                     ref mut active,
                     ref mut free,
                     ..
-                } = *pool.write();
-                shared_fence = match free.pop() {
+                } = **locked_pool;
+                let shared_fence = match free.pop() {
                     Some(raw) => Arc::new(raw),
                     None => unsafe {
                         let fence = self
@@ -1602,7 +1686,7 @@ impl crate::Queue for Queue {
                     },
                 };
                 fence_raw = *shared_fence;
-                active.push((signal_value, shared_fence.clone()));
+                active.push((signal_value, shared_fence));
             }
         }
 
@@ -1641,10 +1725,16 @@ impl crate::Queue for Queue {
         &self,
         surface: &Surface,
         texture: SurfaceTexture,
+        damage_rects: &[wgt::Rect<u32>],
     ) -> Result<(), crate::SurfaceError> {
         let mut swapchain = surface.swapchain.write();
 
-        unsafe { swapchain.as_mut().unwrap().present(self, texture) }
+        unsafe {
+            swapchain
+                .as_mut()
+                .unwrap()
+                .present(self, texture, damage_rects)
+        }
     }
 
     unsafe fn get_timestamp_period(&self) -> f32 {
@@ -1834,12 +1924,16 @@ fn map_pipeline_err(err: vk::Result) -> crate::DeviceError {
 
 /// Returns [`crate::DeviceError::Unexpected`] or panics if the `internal_error_panic`
 /// feature flag is enabled.
-fn get_unexpected_err(_err: vk::Result) -> crate::DeviceError {
+fn get_unexpected_err(err: vk::Result) -> crate::DeviceError {
     #[cfg(feature = "internal_error_panic")]
-    panic!("Unexpected Vulkan error: {_err:?}");
+    panic!("Unexpected Vulkan error: {err:?}");
 
+    // `DeviceError::Unexpected` cannot carry the result, so log it here.
     #[allow(unreachable_code)]
-    crate::DeviceError::Unexpected
+    {
+        log::error!("Unexpected Vulkan error: {err:?}");
+        crate::DeviceError::Unexpected
+    }
 }
 
 /// Returns [`crate::DeviceError::OutOfMemory`].

@@ -1,7 +1,7 @@
 # Materialized from the exact upstream manifests; see bun-native/README.md.
 [package]
 name = "wgpu-hal"
-version = "30.0.0"
+version = "31.0.1"
 edition = "2021"
 description = "Hardware abstraction layer for wgpu, the cross-platform, safe, pure-rust graphics API"
 homepage = "https://wgpu.rs/"
@@ -101,6 +101,7 @@ vulkan = [
   "dep:ordered-float",
   "dep:profiling",
   "dep:raw-window-metal",
+  "dep:scopeguard",
   "dep:smallvec",
   "dep:windows",
   "dep:windows-core",
@@ -111,6 +112,12 @@ vulkan = [
   "windows/Win32_Graphics_Dxgi",
   "windows/Win32_Graphics_Dxgi_Common",
   "windows/Win32_Graphics_Gdi",
+  "windows/Win32_Graphics_Direct3D",
+  "windows/Win32_Graphics_Direct3D12",
+  "windows/Win32_Graphics_DirectComposition",
+  "windows/Win32_Security",
+  "windows/Win32_System_Threading",
+  "windows/Win32_UI_WindowsAndMessaging",
 ]
 gles = [
   "dep:arrayvec",
@@ -206,11 +213,11 @@ required-features = ["gles"]
 #####################
 
 [dependencies]
-naga = { version = "30.0.0", git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-wgpu-naga-bridge = { version = "30.0.0", git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-naga-types = { version = "30.0.0", git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-wgpu-sync = { version = "30.0.0", default-features = false, git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
-wgpu-types = { version = "30.0.0", default-features = false, git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
+naga = { version = "31.0.0" }
+wgpu-naga-bridge = { version = "31.0.0" }
+naga-types = { version = "31.0.0" }
+wgpu-sync = { version = "31.0.0", default-features = false }
+wgpu-types = { version = "31.0.0", default-features = false }
 
 # Dependencies in the lib and empty backend
 bitflags = { version = "2.9" }
@@ -232,6 +239,7 @@ hashbrown = { version = "0.17", default-features = false, features = [
 ] }
 ordered-float = { version = ">=3, <6.0", default-features = false, optional = true }
 profiling = { version = "1.0.1", default-features = false, optional = true }
+scopeguard = { version = "1.2", default-features = false, optional = true }
 static_assertions = { version = "1.1" }
 
 # Backend: GLES
@@ -330,6 +338,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
   "MTLCommandBuffer",
   "MTLCommandEncoder",
   "MTLCommandQueue",
+  "MTLArgumentEncoder",
   "MTLComputeCommandEncoder",
   "MTLComputePass",
   "MTLComputePipeline",
@@ -338,6 +347,8 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
   "MTLDevice",
   "MTLDrawable",
   "MTLEvent",
+  "MTLIndirectCommandBuffer",
+  "MTLIndirectCommandEncoder",
   "MTLLibrary",
   "MTLPipeline",
   "MTLPixelFormat",
@@ -354,6 +365,7 @@ objc2-metal = { version = "0.3.2", default-features = false, features = [
   "MTLAccelerationStructureTypes",
   "MTLAccelerationStructureCommandEncoder",
   "MTLResidencySet",
+  "MTLLogState",
 ], optional = true }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std",
@@ -416,12 +428,9 @@ glutin = { version = "0.32", default-features = false, features = ["egl", "wgl",
 cfg_aliases = { version = "0.2.2" }
 
 [dev-dependencies]
-env_logger = { version = "0.11", default-features = false }
-glam = { version = "0.33.7" } # for ray-traced-triangle example
-naga = { version = "30.0.0", features = [
-  "wgsl-in",
-  "termcolor",
-], git = "https://github.com/gfx-rs/wgpu", rev = "cddb2f5d80dc0009b2ef6767635140cacf90a007" }
+env_logger = { version = "0.11", default-features = false, features = ["humantime"] }
+glam = { version = "0.34.0" } # for ray-traced-triangle example
+naga = { version = "31.0.0", features = ["wgsl-in", "termcolor"] }
 winit = { version = "0.30.8", features = ["android-native-activity"] } # for "halmark" example
 
 # Isolate the vendored dependency from the Bun Native workspace.

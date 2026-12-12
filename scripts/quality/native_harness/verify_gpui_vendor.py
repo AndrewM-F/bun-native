@@ -17,10 +17,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-REPOSITORY = "https://github.com/zed-industries/zed"
-COMMIT = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d"
-WORKSPACE_SHA256 = "1e7c07401d52902c7070c7b0ca7584f32e9dde25e17829947b3292c895f8f255"
+REPOSITORY = "https://github.com/zed-industries/gpui"
+COMMIT = "66c3bc717f3930b216031296cecaadd5b5f78767"
+WORKSPACE_SHA256 = "6d505a0b2f0154388b4101ef48c8a5a36ad24a45d1d8de46a4a668bd5f486607"
 PACKAGES = ("gpui_linux", "gpui_macos", "gpui_wgpu")
+UPSTREAM_NAMES = {
+    "gpui_linux": "gpui_platform_linux",
+    "gpui_macos": "gpui_platform_macos",
+    "gpui_wgpu": "gpui_renderer_wgpu",
+}
 PROOF_FILES = {
     "Cargo.toml.upstream",
     "workspace.toml.upstream",
@@ -49,7 +54,7 @@ def verify(package):
     if (
         receipt["repository"] != REPOSITORY
         or receipt["commit"] != COMMIT
-        or receipt["package"] != f"crates/{package.name}"
+        or receipt["package"] != f"crates/{UPSTREAM_NAMES[package.name]}"
     ):
         raise ValueError("unexpected upstream identity")
     if sha256((proof / "workspace.toml.upstream").read_bytes()) != WORKSPACE_SHA256:

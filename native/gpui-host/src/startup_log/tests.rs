@@ -103,8 +103,12 @@ fn exact_targets_and_level_filter_before_formatting() {
     let sink = Sink::default();
     let mut output = Output::new(sink.clone(), "test-nonce".into(), false);
     for (target, level) in [
-        ("gpui_linux::linux::x11::window::other", Level::Info),
-        ("gpui_linux::linux::x11", Level::Error),
+        (
+            "gpui_platform_linux::linux::x11::window::other",
+            Level::Info,
+        ),
+        ("gpui_platform_linux::linux::x11", Level::Error),
+        ("gpui_linux::linux::x11::window", Level::Info),
         ("unrelated", Level::Error),
         (TARGETS[0], Level::Debug),
         (TARGETS[1], Level::Trace),
@@ -249,4 +253,33 @@ fn failed_write_disables_capture_without_repeated_io() {
     assert!(send(&mut output, "second").is_ok());
     assert_eq!(sink.writes.get(), 1);
     assert!(output.sink.is_none());
+}
+
+#[test]
+fn debug_loader_flood_leaves_room_for_renderer_logs() {
+    let sink = Sink::default();
+    let mut output = Output::new(sink.clone(), "test-nonce".into(), false);
+    for _ in 0..MAX_RECORDS * 2 {
+        output
+            .record(
+                &Record::builder()
+                    .args(format_args!("loader"))
+                    .target(DEBUG_TARGETS[0])
+                    .level(Level::Debug)
+                    .build(),
+            )
+            .unwrap();
+    }
+    output
+        .record(
+            &Record::builder()
+                .args(format_args!("renderer"))
+                .target(TARGETS[1])
+                .level(Level::Info)
+                .build(),
+        )
+        .unwrap();
+    let records = records(&sink);
+    assert_eq!(records.len(), MAX_DEBUG_RECORDS_PER_TARGET + 1);
+    assert_eq!(records.last().unwrap()["message"], "renderer");
 }

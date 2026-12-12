@@ -13,9 +13,8 @@ use super::conv;
 use crate::{
     auxil::{
         self,
-        dxgi::{name::ObjectExt as _, result::HResult as _},
+        dxgi::{borrow_interface_temporarily, name::ObjectExt as _, result::HResult as _},
     },
-    dx12::borrow_interface_temporarily,
     AccelerationStructureEntries, CommandEncoder as _,
 };
 
@@ -34,6 +33,7 @@ impl crate::BufferTextureCopy {
     fn to_subresource_footprint(
         &self,
         format: wgt::TextureFormat,
+        pitch_alignment: u32,
     ) -> Direct3D12::D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
         let (block_width, _) = format.block_dimensions();
         Direct3D12::D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
@@ -55,7 +55,7 @@ impl crate::BufferTextureCopy {
                             .unwrap();
                         (self.size.width / block_width) * block_size
                     });
-                    wgt::math::align_to(actual, Direct3D12::D3D12_TEXTURE_DATA_PITCH_ALIGNMENT)
+                    wgt::math::align_to(actual, pitch_alignment)
                 },
             },
         }
@@ -75,6 +75,7 @@ impl Drop for super::CommandEncoder {
     fn drop(&mut self) {
         use crate::CommandEncoder;
         unsafe { self.discard_encoding() }
+        self.free_intermediate_copy_bufs();
 
         let mut rtv_pool = self.rtv_pool.lock();
         for handle in self.temp_rtv_handles.drain(..) {
@@ -167,6 +168,19 @@ impl super::CommandEncoder {
                 },
             };
             self.temp.barriers.push(raw);
+        }
+    }
+
+    /// Frees the intermediate buffers made for unaligned buffer/texture copies.
+    ///
+    /// Dropping them would release the D3D12 resources but never return their
+    /// allocations to the memory allocator, so the heap space would stay in use
+    /// until the device is destroyed.
+    fn free_intermediate_copy_bufs(&mut self) {
+        let bufs = mem::take(&mut self.intermediate_copy_bufs);
+        let ctx = super::suballocation::DeviceAllocationContext::from(&*self);
+        for buf in bufs {
+            ctx.free_resource(buf.resource, buf.allocation);
         }
     }
 
@@ -376,6 +390,9 @@ impl super::CommandEncoder {
             self.pass.root_elements[root_index as usize] =
                 super::RootElement::SamplerHeapDescriptorTable;
         }
+        if let Some(info) = layout.immediates_info.as_ref() {
+            self.pass.root_elements[info.root_index as usize] = super::RootElement::Immediates;
+        }
         self.pass.layout = layout.clone();
         self.pass.dirty_root_elements = (1 << layout.total_root_elements) - 1;
     }
@@ -481,6 +498,7 @@ impl super::CommandEncoder {
                 resource,
                 allocated_size: size.get(),
                 allocation,
+                _drop_guard: None,
             }
         };
 
@@ -574,7 +592,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
         Ok(super::CommandBuffer { raw })
     }
     unsafe fn reset_all<I: Iterator<Item = super::CommandBuffer>>(&mut self, command_buffers: I) {
-        self.intermediate_copy_bufs.clear();
+        self.free_intermediate_copy_bufs();
         for cmd_buf in command_buffers {
             self.free_lists.push(cmd_buf.raw);
         }
@@ -610,9 +628,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
                     },
                 };
                 self.temp.barriers.push(raw);
-            } else if barrier.usage.from == wgt::BufferUses::STORAGE_READ_WRITE
-                || barrier.usage.from == wgt::BufferUses::ACCELERATION_STRUCTURE_QUERY
-            {
+            } else if conv::buffer_usage_needs_uav(barrier.usage.from) {
                 let raw = Direct3D12::D3D12_RESOURCE_BARRIER {
                     Type: Direct3D12::D3D12_RESOURCE_BARRIER_TYPE_UAV,
                     Flags: Direct3D12::D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -854,7 +870,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 pResource: unsafe { borrow_interface_temporarily(&src.resource) },
                 Type: Direct3D12::D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
                 Anonymous: Direct3D12::D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: final_copy_region.to_subresource_footprint(dst.format),
+                    PlacedFootprint: final_copy_region.to_subresource_footprint(
+                        dst.format,
+                        self.shared.private_caps.texture_data_pitch_alignment(),
+                    ),
                 },
             };
             let dst_location = Direct3D12::D3D12_TEXTURE_COPY_LOCATION {
@@ -906,7 +925,10 @@ impl crate::CommandEncoder for super::CommandEncoder {
                 pResource: unsafe { borrow_interface_temporarily(&dst.resource) },
                 Type: Direct3D12::D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
                 Anonymous: Direct3D12::D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: r.to_subresource_footprint(src.format),
+                    PlacedFootprint: r.to_subresource_footprint(
+                        src.format,
+                        this.shared.private_caps.texture_data_pitch_alignment(),
+                    ),
                 },
             };
 
@@ -2019,6 +2041,17 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn trace_rays(
         &mut self,
         _count: [u32; 3],
+        _ray_generation_group_data: crate::PipelineGroupData<super::Buffer>,
+        _miss_group_data: crate::PipelineGroupData<super::Buffer>,
+        _intersection_group_data: crate::PipelineGroupData<super::Buffer>,
+    ) {
+        unreachable!("Ray tracing pipelines not supported")
+    }
+
+    unsafe fn trace_rays_indirect(
+        &mut self,
+        _buffer: &super::Buffer,
+        _offset: wgt::BufferAddress,
         _ray_generation_group_data: crate::PipelineGroupData<super::Buffer>,
         _miss_group_data: crate::PipelineGroupData<super::Buffer>,
         _intersection_group_data: crate::PipelineGroupData<super::Buffer>,

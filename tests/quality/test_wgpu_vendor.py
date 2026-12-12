@@ -16,8 +16,8 @@ PACKAGE = ROOT / "native/vendor/wgpu-hal"
 class VendoredHalProvenance(unittest.TestCase):
     def test_committed_package_matches_exact_upstream_plus_reviewed_patches(self):
         result = VENDOR.verify(PACKAGE)
-        self.assertEqual(result["upstream_files"], 86)
-        self.assertEqual(result["revision"], "cddb2f5d80dc0009b2ef6767635140cacf90a007")
+        self.assertEqual(result["upstream_files"], 100)
+        self.assertEqual(result["revision"], "c1581b33f57e9fa48a2fa9dcaa2f7d367abd4951")
         self.assertEqual(
             result["patches"],
             [
@@ -74,7 +74,7 @@ class VendoredHalProvenance(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     VENDOR.verify(package)
 
-    def test_rejects_registry_substitution_of_same_version_sibling(self):
+    def test_rejects_mismatched_registry_sibling_version(self):
         with tempfile.TemporaryDirectory() as directory:
             package = Path(directory) / "wgpu-hal"
             shutil.copytree(PACKAGE, package)

@@ -9,6 +9,9 @@
     ".github/actions/",
     "node_modules/**",
     "native/vendor/xim/**",
+    "native/vendor/gpui_linux/README.md",
+    "native/vendor/gpui_macos/README.md",
+    "native/vendor/gpui_wgpu/README.md",
     "native/target/**",
     "dist/**",
     ".bun-native/**"

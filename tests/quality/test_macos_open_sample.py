@@ -27,6 +27,188 @@ class OpenSampleTests(unittest.TestCase):
         )
         self.assertIsNone(sample.pending_open([{**enter, "source": "transport"}]))
 
+    def test_flushed_open_remains_pending_until_matching_response(self):
+        flush = {
+            "source": "transport",
+            "phase": "stdin_flushed",
+            "command": "open",
+            "host_pid": 12,
+            "request_id": 6,
+        }
+        enter = {
+            "source": "native",
+            "phase": "open_window_enter",
+            "pid": 12,
+            "request_id": 6,
+        }
+        returned = {**enter, "phase": "open_window_returned"}
+        response = {
+            "source": "transport",
+            "phase": "response_received",
+            "host_pid": 12,
+            "request_id": 6,
+        }
+        self.assertEqual(sample.pending_open([flush]), (12, 6))
+        self.assertEqual(sample.pending_open([flush, enter, returned]), (12, 6))
+        self.assertEqual(
+            sample.pending_open([flush, {**response, "request_id": 7}]), (12, 6)
+        )
+        self.assertIsNone(sample.pending_open([flush, enter, returned, response]))
+        self.assertIsNone(
+            sample.pending_open(
+                [flush, {"source": "transport", "phase": "transport_failed"}]
+            )
+        )
+        for terminal in ("transport_failed", "transport_finished"):
+            self.assertIsNone(
+                sample.pending_open(
+                    [flush, {"source": "transport", "phase": terminal}, enter]
+                )
+            )
+        self.assertIsNone(sample.pending_open([{**flush, "host_pid": True}]))
+        self.assertIsNone(sample.pending_open([{**flush, "command": "close"}]))
+
+    def test_completed_open_is_rechecked_before_sampling(self):
+        flush = {
+            "source": "transport",
+            "phase": "stdin_flushed",
+            "command": "open",
+            "host_pid": 12,
+            "request_id": 6,
+        }
+        response = {
+            "source": "transport",
+            "phase": "response_received",
+            "host_pid": 12,
+            "request_id": 6,
+        }
+        row = {"pid": 12, "started": "start", "executable": "/host"}
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(wait=unittest.mock.Mock(side_effect=[False, True]))
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(
+                    sample.diagnostics.DRIVER,
+                    "read_events",
+                    side_effect=[[flush], [flush, response]],
+                ),
+                patch.object(sample.time, "monotonic", side_effect=[0.0, 3.0]),
+                patch.object(sample.fault, "host_row", side_effect=[row, row]),
+                patch.object(sample.subprocess, "run") as run,
+            ):
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            run.assert_not_called()
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_samples_each_slow_request_once_with_separate_evidence(self):
+        first = {
+            "source": "transport",
+            "phase": "stdin_flushed",
+            "command": "open",
+            "host_pid": 12,
+            "request_id": 2,
+        }
+        response = {
+            "source": "transport",
+            "phase": "response_received",
+            "host_pid": 12,
+            "request_id": 2,
+        }
+        second = {**first, "request_id": 6}
+        row = {"pid": 12, "started": "start", "executable": "/host"}
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(
+            wait=unittest.mock.Mock(side_effect=[False, False, True])
+        )
+        events = [
+            [first],
+            [first],
+            [first, response, second],
+            [first, response, second],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(
+                    sample.diagnostics.DRIVER, "read_events", side_effect=events
+                ),
+                patch.object(
+                    sample.time, "monotonic", side_effect=[0.0, 3.0, 4.0, 7.0]
+                ),
+                patch.object(sample.fault, "host_row", return_value=row),
+                patch.object(
+                    sample.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(
+                        returncode=0,
+                        stdout=b"Call graph:\n  1 Thread_1\nBinary Images:\n",
+                        stderr=b"",
+                    ),
+                ) as run,
+            ):
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(
+                json.loads((Path(directory) / "open-stall-sample.json").read_text())[
+                    "requestId"
+                ],
+                2,
+            )
+            self.assertEqual(
+                json.loads((Path(directory) / "open-stall-sample-6.json").read_text())[
+                    "requestId"
+                ],
+                6,
+            )
+
+    def test_sample_count_is_bounded_to_three_requests(self):
+        events, history = [], []
+        for request in (2, 3, 4):
+            flush = {
+                "source": "transport",
+                "phase": "stdin_flushed",
+                "command": "open",
+                "host_pid": 12,
+                "request_id": request,
+            }
+            history = [*history, flush]
+            events.extend([history, history])
+            history = [
+                *history,
+                {
+                    "source": "transport",
+                    "phase": "response_received",
+                    "host_pid": 12,
+                    "request_id": request,
+                },
+            ]
+        row = {"pid": 12, "started": "start", "executable": "/host"}
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(wait=lambda _: False)
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(
+                    sample.diagnostics.DRIVER, "read_events", side_effect=events
+                ),
+                patch.object(
+                    sample.time,
+                    "monotonic",
+                    side_effect=[0.0, 3.0, 4.0, 7.0, 8.0, 11.0],
+                ),
+                patch.object(sample.fault, "host_row", return_value=row),
+                patch.object(
+                    sample.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(
+                        returncode=0,
+                        stdout=b"Call graph:\n  1 Thread_1\nBinary Images:\n",
+                        stderr=b"",
+                    ),
+                ) as run,
+            ):
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            self.assertEqual(run.call_count, 3)
+            self.assertTrue((Path(directory) / "open-stall-sample-4.json").is_file())
+
     def exercise(
         self,
         owned_pid,
@@ -35,6 +217,7 @@ class OpenSampleTests(unittest.TestCase):
         sample_timeout=False,
         sample_output=b"Call graph:\n  1 Thread_123\nBinary Images:\n",
         sample_stderr=b"",
+        event=None,
     ):
         enter = {
             "source": "native",
@@ -50,11 +233,13 @@ class OpenSampleTests(unittest.TestCase):
             "executable": "/host",
         }
         app = SimpleNamespace(pid=11, poll=lambda: None)
-        stop = SimpleNamespace(wait=lambda _: False)
+        stop = SimpleNamespace(wait=unittest.mock.Mock(side_effect=[False, True]))
         with tempfile.TemporaryDirectory() as directory:
             with (
                 patch.object(
-                    sample.diagnostics.DRIVER, "read_events", return_value=[enter]
+                    sample.diagnostics.DRIVER,
+                    "read_events",
+                    return_value=[event or enter],
                 ),
                 patch.object(sample.time, "monotonic", side_effect=[0.0, 3.0]),
                 patch.object(
@@ -98,6 +283,22 @@ class OpenSampleTests(unittest.TestCase):
         self.assertEqual(output, b"Call graph:\n  1 Thread_123\nBinary Images:\n")
         self.assertEqual(run.call_args.args[0], ["/usr/bin/sample", "12", "1"])
         self.assertEqual(run.call_args.kwargs["timeout"], 8)
+
+    def test_flushed_request_samples_only_its_owned_host(self):
+        event = {
+            "source": "transport",
+            "phase": "stdin_flushed",
+            "command": "open",
+            "host_pid": 12,
+            "request_id": 6,
+        }
+        metadata, _, run = self.exercise(12, event=event)
+        self.assertEqual(metadata["requestId"], 6)
+        self.assertEqual(metadata["status"], "sampled")
+        run.assert_called_once()
+        metadata, _, run = self.exercise(13, event=event)
+        self.assertEqual(metadata["status"], "unavailable")
+        run.assert_not_called()
 
     def test_reports_successful_command_with_empty_call_graph(self):
         output = b"Call graph:\n\nBinary Images:\n"

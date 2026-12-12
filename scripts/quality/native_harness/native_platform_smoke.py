@@ -22,7 +22,7 @@ from .common import ROOT, harness_sources
 
 LOGGER = logging.getLogger(__name__)
 EVIDENCE = DIAGNOSTICS.DRIVER
-MACOS_GPU_TELEMETRY_UNAVAILABLE_REVISION = "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d"
+MACOS_GPU_TELEMETRY_UNAVAILABLE_REVISION = "66c3bc717f3930b216031296cecaadd5b5f78767"
 
 
 class NativePaintMismatch(RuntimeError):
@@ -113,7 +113,7 @@ def renderer_telemetry(
             "status": "unavailable",
             "reason": "The pinned GPUI macOS window returns None from gpu_specs(); adapter identity and software emulation are unverified.",
             "gpuiRevision": gpui_revision,
-            "source": f"https://github.com/zed-industries/zed/blob/{gpui_revision}/crates/gpui_macos/src/window.rs",
+            "source": f"https://github.com/zed-industries/gpui/blob/{gpui_revision}/crates/gpui_platform_macos/src/window.rs",
         }
     if (
         not isinstance(gpu, dict)

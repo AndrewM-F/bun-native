@@ -14,9 +14,9 @@ from pathlib import Path
 from .common import ROOT
 
 REPOSITORY = "https://github.com/gfx-rs/wgpu"
-REVISION = "cddb2f5d80dc0009b2ef6767635140cacf90a007"
-PACKAGE_TREE = "6a77b79e0f0624d7ac66aad3301f7ae244cbefaa"
-WORKSPACE_SHA256 = "b9790454c133248714a94e296381ed8dcbc4bf88860fb8e2038918dc555e0fb0"
+REVISION = "c1581b33f57e9fa48a2fa9dcaa2f7d367abd4951"
+PACKAGE_TREE = "f799566ecc807ed99a88a280a000e40da474cc94"
+WORKSPACE_SHA256 = "d7241fc9e968c26d6141a12070d0f243386bfc873f60820667613186cd26521e"
 SIBLINGS = {"naga", "naga-types", "wgpu-naga-bridge", "wgpu-sync", "wgpu-types"}
 PROOF_FILES = {
     "Cargo.toml.upstream",
@@ -109,7 +109,7 @@ def materialize_manifest(original, workspace_source):
             if name not in SIBLINGS:
                 raise ValueError(f"unexpected upstream path dependency: {name}")
             del inherited["path"]
-            inherited.update(git=REPOSITORY, rev=REVISION)
+            # Keep the published registry identity shared by wgpu 31.
         return f"{name} = {inline(inherited)}"
 
     source = re.sub(

@@ -2,14 +2,9 @@
 //! the bounded paint diagnostics. Nothing here draws, presents, invalidates or
 //! changes a layer, view or window property.
 //!
-//! The pinned GPUI macOS window (zed `ba63a022`, `crates/gpui_macos/src/window.rs`)
-//! sets its `CAMetalLayer`'s `presentsWithTransaction` only around the
-//! synchronous frames it draws from `displayLayer:` and `windowDidBecomeKey:`,
-//! after detaching its `CAMetalDisplayLink`. A paint that observes it set was
-//! therefore drawn by one of those synchronous passes and presented through
-//! `nextDrawable` with the Core Animation transaction; a paint that observes it
-//! clear was drawn by a display-link update or by GPUI's pre-dispatch draw for
-//! a key event, which presents nothing itself.
+//! GPUI temporarily sets `presentsWithTransaction` during an AppKit
+//! `displayLayer:` pass. This snapshot records the raw layer and window state;
+//! it does not establish which path produced a frame or prove presentation.
 
 use crate::{SurfaceError, appkit, main_thread};
 use objc2_app_kit::{NSView, NSWindowOcclusionState};

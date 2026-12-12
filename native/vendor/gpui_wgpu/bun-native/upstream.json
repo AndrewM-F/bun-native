@@ -1,62 +1,66 @@
 {
   "schema_version": 1,
-  "repository": "https://github.com/zed-industries/zed",
-  "commit": "ba63a022c9a22ca66d68ef2a8f0bb9b5b0a9984d",
-  "package": "crates/gpui_wgpu",
-  "workspace_manifest_sha256": "1e7c07401d52902c7070c7b0ca7584f32e9dde25e17829947b3292c895f8f255",
+  "repository": "https://github.com/zed-industries/gpui",
+  "commit": "66c3bc717f3930b216031296cecaadd5b5f78767",
+  "package": "crates/gpui_renderer_wgpu",
+  "workspace_manifest_sha256": "6d505a0b2f0154388b4101ef48c8a5a36ad24a45d1d8de46a4a668bd5f486607",
   "patched": ["src/wgpu_renderer.rs"],
+  "added": [],
   "patches": {
-    "shared-pipelines.patch": "82fc171939b59e30ac4b8ed5c919a4da1ec626831067c0f0d6afe47b985eaf81",
-    "parallel-pipelines.patch": "6eb11b4db515e68a63a9bb197e7e7c7f75afcdd431b4e3d69ac101b1ab8e6790"
+    "migration.patch": "36395730970c01022565ead91791493d9cafc79ca4077cfb09c7e2df5bc79f29"
   },
   "files": {
     "Cargo.toml": {
-      "bytes": 1916,
-      "sha256": "d37123cc827188c50e474875cdf794021ace3128adb4067c2d6faac3d4b874a1"
+      "bytes": 1975,
+      "sha256": "a5e64443fea9ff8a1741bc5e6da4027a3c426d874c80801ffe29ae87b756ad71"
     },
     "LICENSE-APACHE": {
       "bytes": 10768,
       "sha256": "752daf2fb234ca4a1fa372c073fe127f44b7b90fd2529ae44273a64f9d53da7a"
     },
+    "README.md": {
+      "bytes": 6069,
+      "sha256": "7965b6f4703c4052849233d8b1f4fde59553aacd420ec5d468abb90feac0c3c7"
+    },
     "benches/layout_line.rs": {
-      "bytes": 3934,
-      "sha256": "635fda3c820ce35cdd7ac2e9c72f9aae3eba4cc9fd7c9e6325cc08fd2065f8ae"
+      "bytes": 3943,
+      "sha256": "6d6d8a9de5ea674915d5f68d61c33c6c595b0c8f9618bb8b90052179bcce600c"
     },
     "src/cosmic_text_system.rs": {
-      "bytes": 65569,
-      "sha256": "d2aa5ba630e17613676715ea8c24ccce1a27bfa10a2c78bb68f91e1e120b9566"
+      "bytes": 72598,
+      "sha256": "dd795f5f99f191d81b3eed74530ad2f90054695b987a2b5c79bee3db83d65b21"
     },
-    "src/gpui_wgpu.rs": {
+    "src/gpui_renderer_wgpu.rs": {
       "bytes": 401,
       "sha256": "b51033ac07d187c89c4079f208d3a557c6fff309b1cd403927ce8974e795afa0"
     },
     "src/shaders.wgsl": {
-      "bytes": 51582,
-      "sha256": "bf22f0bd45bdc2da6fc88e5c678e03549941d270d6d85f5a2d1044f875f75729"
+      "bytes": 59028,
+      "sha256": "6ee9cf5ab5044ff365396dbbaf70b251b25a0b6c66671af07200541326f75b20"
     },
     "src/shaders_storage.wgsl": {
-      "bytes": 1538,
-      "sha256": "5e7935445569ec610b2f7ab520c6d2b3ad8613248fc4465072e8dfae941017ca"
+      "bytes": 1644,
+      "sha256": "3a746a8291cfffc4da6023796ed4c6606474824d83b63014a4ef415d67fdd3cf"
     },
     "src/shaders_subpixel.wgsl": {
-      "bytes": 2106,
-      "sha256": "d48e5dbb6dd3b278bf34e748c01d6c60bf30e400cacc074c576e0e6b0869d59b"
+      "bytes": 1018,
+      "sha256": "823df95d11a73c4923e04eba01b0b1abba0613aec0afcc94e317438d5019dc60"
     },
     "src/shaders_webgl.wgsl": {
-      "bytes": 8317,
-      "sha256": "d0e1f65206d720604371f2936fb1c64d9e58def4f7ec39a70b9edc3640f27b3d"
+      "bytes": 9008,
+      "sha256": "65e3727f171445cfdab6ebc4ff312ed768ec353e1cfc9b7160bd26b2c1712d88"
     },
     "src/wgpu_atlas.rs": {
-      "bytes": 19200,
-      "sha256": "d5906ecffcbb3db5a9e235094965960399f4dadf5db4c0a5dc76233d40f50d0f"
+      "bytes": 38723,
+      "sha256": "20619c77163f02504677c34f7c830df9e5dbdf191a36d5eeb01c7fc2b1846fce"
     },
     "src/wgpu_context.rs": {
-      "bytes": 30999,
-      "sha256": "a8a9a85509c17168b6d53b919d8d06a0cbe782ffc8ad72f830cb6a14b067cbe5"
+      "bytes": 32026,
+      "sha256": "d2750696106af310ce44c19206eb24f2aaec75cf0f4ac19840dc6dc01ba9b779"
     },
     "src/wgpu_renderer.rs": {
-      "bytes": 109242,
-      "sha256": "757d9f2a4d270d4787b192937183c51bf286caf33cd0f4f2bd459338fd8cfcd7"
+      "bytes": 124588,
+      "sha256": "119d8e2a303f14de6715ae19d6531a5936732fc07c6b5baf306e66943591f797"
     }
   }
 }

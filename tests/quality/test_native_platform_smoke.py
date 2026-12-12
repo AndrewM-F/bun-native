@@ -174,6 +174,8 @@ class PlatformRendererTelemetryTests(unittest.TestCase):
         self.assertEqual(result["window_id"], 1)
         self.assertIn("gpu_specs()", result["reason"])
         self.assertIn(SMOKE.MACOS_GPU_TELEMETRY_UNAVAILABLE_REVISION, result["source"])
+        self.assertIn("zed-industries/gpui/blob/", result["source"])
+        self.assertIn("crates/gpui_platform_macos/src/window.rs", result["source"])
         self.assertNotIn("is_software_emulated", result)
         self.assertNotIn("device_name", result)
         self.assertIsNone(renderer["gpu"])

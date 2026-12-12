@@ -23,8 +23,8 @@ use bun_native_protocol::{
     WindowId,
 };
 use gpui::{
-    App, Bounds, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, prelude::*,
-    px, size,
+    App, Bounds, Task, TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions,
+    prelude::*, px, size,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -47,6 +47,24 @@ struct OpenWindow {
     title: String,
     width: f64,
     height: f64,
+}
+
+pub(crate) struct PendingOpen {
+    context: OpenContext,
+    task: Task<anyhow::Result<WindowHandle<NativeView>>>,
+}
+
+pub(crate) struct OpenContext {
+    id: RequestId,
+    window_id: WindowId,
+    root_id: NodeId,
+    state: SharedWindowState,
+}
+
+impl PendingOpen {
+    pub(crate) async fn resolve(self) -> (OpenContext, anyhow::Result<WindowHandle<NativeView>>) {
+        (self.context, self.task.await)
+    }
 }
 
 pub(crate) struct Session {
@@ -195,7 +213,7 @@ impl Session {
         );
     }
 
-    pub(crate) fn dispatch(&mut self, command: ValidCommand, cx: &mut App) {
+    pub(crate) fn dispatch(&mut self, command: ValidCommand, cx: &mut App) -> Option<PendingOpen> {
         let id = command.command().id();
         if id.get() <= self.last_request_id {
             self.error(
@@ -204,7 +222,7 @@ impl Session {
                 "request IDs must increase across the session",
                 cx,
             );
-            return;
+            return None;
         }
         self.last_request_id = id.get();
         if let Command::Hello { protocol, .. } = *command.command() {
@@ -295,7 +313,7 @@ impl Session {
                 );
                 self.events.send(Event::Ack { id }, cx);
             }
-            return;
+            return None;
         }
         if !self.greeted {
             self.error(
@@ -304,10 +322,13 @@ impl Session {
                 "hello is required before native commands",
                 cx,
             );
-            return;
+            return None;
         }
         let command = match command.into_batch() {
-            Ok(batch) => return self.batch(batch, cx),
+            Ok(batch) => {
+                self.batch(batch, cx);
+                return None;
+            }
             Err(command) => *command,
         };
         match command {
@@ -318,17 +339,19 @@ impl Session {
                 width,
                 height,
                 ..
-            } => self.open(
-                OpenWindow {
-                    id,
-                    window_id,
-                    root_id,
-                    title,
-                    width,
-                    height,
-                },
-                cx,
-            ),
+            } => {
+                return self.open(
+                    OpenWindow {
+                        id,
+                        window_id,
+                        root_id,
+                        title,
+                        width,
+                        height,
+                    },
+                    cx,
+                );
+            }
             // `into_batch` took every batch above; this arm only keeps the
             // match exhaustive, and validates like any untrusted batch.
             Command::Batch {
@@ -531,9 +554,10 @@ impl Session {
             Command::Shutdown { .. } => self.finish(Event::Ack { id }, cx),
             Command::Hello { .. } => unreachable!("hello handled before command dispatch"),
         }
+        None
     }
 
-    fn open(&mut self, request: OpenWindow, cx: &mut App) {
+    fn open(&mut self, request: OpenWindow, cx: &mut App) -> Option<PendingOpen> {
         let OpenWindow {
             id,
             window_id,
@@ -550,7 +574,7 @@ impl Session {
                 "session window limit exceeded",
                 cx,
             );
-            return;
+            return None;
         }
         if window_id.get() <= self.last_window_id || root_id.get() <= self.last_node_id {
             self.error(
@@ -559,7 +583,7 @@ impl Session {
                 "window and root IDs must increase across the session",
                 cx,
             );
-            return;
+            return None;
         }
         let state = Rc::new(RefCell::new(WindowState {
             tree: Tree::new(root_id),
@@ -603,9 +627,45 @@ impl Session {
                 view
             },
         );
+        Some(PendingOpen {
+            context: OpenContext {
+                id,
+                window_id,
+                root_id,
+                state,
+            },
+            task: result,
+        })
+    }
+
+    pub(crate) fn complete_open(
+        &mut self,
+        pending: OpenContext,
+        result: anyhow::Result<WindowHandle<NativeView>>,
+        cx: &mut App,
+    ) {
+        let OpenContext {
+            id,
+            window_id,
+            root_id,
+            state,
+            ..
+        } = pending;
         self.evidence.startup("open_window_returned", id, window_id);
         match result {
             Ok(handle) => {
+                // The deferred open can finish after the OS has already closed
+                // the window. Never publish an opened handle that is gone.
+                if handle.update(cx, |_, _, _| ()).is_err() {
+                    state.borrow_mut().active = false;
+                    self.error(
+                        id,
+                        ErrorCode::NativeFailure,
+                        "native window closed during creation",
+                        cx,
+                    );
+                    return;
+                }
                 if self.evidence.enabled() {
                     let evidence = self.evidence.clone();
                     let _ = handle.update(cx, |_, window, cx| {

@@ -20,16 +20,15 @@ use windows::{
     },
 };
 
-use super::{conv, descriptor, D3D12Lib};
+use super::{conv, descriptor, D3D12Lib, D3DBlob};
 use crate::{
     auxil::{
         self,
-        dxgi::{name::ObjectExt as _, result::HResult as _},
+        dxgi::{borrow_optional_interface_temporarily, name::ObjectExt as _, result::HResult as _},
     },
     dx12::{
-        borrow_optional_interface_temporarily, pipeline_desc::RenderPipelineStateStreamDesc,
-        shader_compilation, suballocation, DCompLib, DynamicStorageBufferOffsets, Event,
-        ShaderCacheKey, ShaderCacheValue,
+        pipeline_desc::RenderPipelineStateStreamDesc, shader_compilation, suballocation, DCompLib,
+        DynamicStorageBufferOffsets, Event, ShaderCacheKey, ShaderCacheValue,
     },
     AccelerationStructureEntries, TlasInstance,
 };
@@ -285,6 +284,7 @@ impl super::Device {
         layout: &super::PipelineLayout,
         naga_stage: naga::ShaderStage,
         fragment_stage: Option<&crate::ProgrammableStage<super::ShaderModule>>,
+        multisampled: bool,
     ) -> Result<super::CompiledShader, crate::PipelineError> {
         let stage_bit = auxil::map_naga_stage(naga_stage);
 
@@ -358,6 +358,7 @@ impl super::Device {
 
                 let pipeline_options = hlsl::PipelineOptions {
                     entry_point: Some((naga_stage, stage.entry_point.to_string())),
+                    multisampled,
                 };
 
                 //TODO: reuse the writer
@@ -401,9 +402,7 @@ impl super::Device {
                 shader_model: naga_options.shader_model,
             },
             super::ShaderModuleSource::DxilPassthrough(passthrough) => {
-                return Ok(super::CompiledShader::Precompiled(
-                    passthrough.shader.clone(),
-                ))
+                return Ok(passthrough.shader.as_slice().into())
             }
         };
 
@@ -462,6 +461,22 @@ impl super::Device {
         &self.present_queue
     }
 
+    /// Wraps an existing D3D12 resource as a texture.
+    ///
+    /// D3D12 resources are reference counted, so this is not a hand-off of
+    /// ownership: the reference passed in belongs to the returned texture and
+    /// is released when wgpu-hal destroys it, while any reference the caller
+    /// kept stays valid. `drop_callback` is therefore a notification rather
+    /// than a destructor -- it runs after that release, once wgpu is done with
+    /// the texture, which is the point at which an importer can let whoever
+    /// produced the resource reuse it.
+    ///
+    /// # Safety
+    ///
+    /// - `resource` must be a texture whose dimensions, format, mip level
+    ///   count and sample count are the ones described here.
+    /// - If `drop_callback` is [`Some`], the callback must be safe to run from
+    ///   whichever thread drops the texture.
     pub unsafe fn texture_from_raw(
         resource: Direct3D12::ID3D12Resource,
         format: wgt::TextureFormat,
@@ -469,6 +484,7 @@ impl super::Device {
         size: wgt::Extent3d,
         mip_level_count: u32,
         sample_count: u32,
+        drop_callback: Option<crate::DropCallback>,
     ) -> super::Texture {
         super::Texture {
             resource,
@@ -482,12 +498,24 @@ impl super::Device {
                 format.theoretical_memory_footprint(size),
             ),
             plane_slice_override: None,
+            _drop_guard: crate::DropGuard::from_option(drop_callback),
         }
     }
 
+    /// Wraps an existing D3D12 resource as a buffer.
+    ///
+    /// Ownership and `drop_callback` work exactly as they do for
+    /// [`texture_from_raw`](Self::texture_from_raw).
+    ///
+    /// # Safety
+    ///
+    /// - `resource` must be a buffer at least `size` bytes long.
+    /// - If `drop_callback` is [`Some`], the callback must be safe to run from
+    ///   whichever thread drops the buffer.
     pub unsafe fn buffer_from_raw(
         resource: Direct3D12::ID3D12Resource,
         size: wgt::BufferAddress,
+        drop_callback: Option<crate::DropCallback>,
     ) -> super::Buffer {
         super::Buffer {
             resource,
@@ -496,6 +524,7 @@ impl super::Device {
                 suballocation::AllocationType::Buffer,
                 size,
             ),
+            _drop_guard: crate::DropGuard::from_option(drop_callback),
         }
     }
 }
@@ -525,6 +554,7 @@ impl crate::Device for super::Device {
                 resource,
                 allocated_size: desc.size,
                 allocation,
+                _drop_guard: None,
             },
             desc.size,
         ))
@@ -607,6 +637,7 @@ impl crate::Device for super::Device {
             sample_count: desc.sample_count,
             allocation,
             plane_slice_override: None,
+            _drop_guard: None,
         })
     }
 
@@ -1429,12 +1460,12 @@ impl crate::Device for super::Device {
             (None, None)
         };
 
-        let blob = self.library.serialize_root_signature(
+        let blob = D3DBlob(self.library.serialize_root_signature(
             Direct3D12::D3D_ROOT_SIGNATURE_VERSION_1_0,
             &parameters,
             &[],
             Direct3D12::D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
-        )?;
+        )?);
 
         let raw = unsafe {
             self.raw
@@ -2014,7 +2045,13 @@ impl crate::Device for super::Device {
         let blob_fs = match desc.fragment_stage {
             Some(ref stage) => {
                 shader_stages |= wgt::ShaderStages::FRAGMENT;
-                Some(self.load_shader(stage, desc.layout, naga::ShaderStage::Fragment, None)?)
+                Some(self.load_shader(
+                    stage,
+                    desc.layout,
+                    naga::ShaderStage::Fragment,
+                    None,
+                    1 < desc.multisample.count,
+                )?)
             }
             None => None,
         };
@@ -2127,6 +2164,7 @@ impl crate::Device for super::Device {
                     desc.layout,
                     naga::ShaderStage::Vertex,
                     desc.fragment_stage.as_ref(),
+                    1 < desc.multisample.count,
                 )?);
 
                 for (i, (stride, vbuf)) in vertex_strides.iter_mut().zip(vertex_buffers).enumerate()
@@ -2200,6 +2238,7 @@ impl crate::Device for super::Device {
                         desc.layout,
                         naga::ShaderStage::Task,
                         desc.fragment_stage.as_ref(),
+                        1 < desc.multisample.count,
                     )?)
                 } else {
                     None
@@ -2215,6 +2254,7 @@ impl crate::Device for super::Device {
                     desc.layout,
                     naga::ShaderStage::Mesh,
                     desc.fragment_stage.as_ref(),
+                    1 < desc.multisample.count,
                 )?);
                 stream_desc.task_shader = task_shader;
                 stream_desc.mesh_shader = blob_ms.as_ref().unwrap().create_native_shader();
@@ -2267,8 +2307,13 @@ impl crate::Device for super::Device {
             super::PipelineCache,
         >,
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
-        let blob_cs =
-            self.load_shader(&desc.stage, desc.layout, naga::ShaderStage::Compute, None)?;
+        let blob_cs = self.load_shader(
+            &desc.stage,
+            desc.layout,
+            naga::ShaderStage::Compute,
+            None,
+            false,
+        )?;
 
         let pair = {
             profiling::scope!("ID3D12Device::CreateComputePipelineState");
@@ -2713,7 +2758,11 @@ impl crate::Device for super::Device {
         let temp = Direct3D12::D3D12_RAYTRACING_INSTANCE_DESC {
             Transform: instance.transform,
             _bitfield1: (instance.custom_data & MAX_U24) | (u32::from(instance.mask) << 24),
-            _bitfield2: (instance.pipeline_intersection_data_offset & MAX_U24),
+            _bitfield2: (instance.pipeline_intersection_data_offset & MAX_U24)
+                | (conv::map_acceleration_structure_instance_flags(&instance.flags)
+                    .0
+                    .cast_unsigned()
+                    << 24),
             AccelerationStructure: instance.blas_address,
         };
 
