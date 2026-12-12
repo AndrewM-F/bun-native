@@ -28,13 +28,14 @@ jobs:
           for entry in control-1 trace-1 trace-2 control-2; do
             if [[ "$entry" == trace-* ]]; then
               export BUN_NATIVE_STARTUP_TRACE=1
+              export BN_DIAGNOSTIC_BUFFER_TRANSPORT=1
               export BUN_NATIVE_STARTUP_TRACE_RECORDS=50000
               export BUN_NATIVE_STARTUP_TRACE_LOG="$RUNNER_TEMP/phase-diagnostic/transport/$entry-{pid}.jsonl"
               export BUN_NATIVE_PHASE_TRACE="$RUNNER_TEMP/phase-diagnostic/host/$entry-{pid}.json"
               export BN_DIAGNOSTIC_BATCH_DIRECTORY="$RUNNER_TEMP/phase-diagnostic/batch/$entry"
               mkdir -p "$BN_DIAGNOSTIC_BATCH_DIRECTORY"
             else
-              unset BUN_NATIVE_STARTUP_TRACE BUN_NATIVE_STARTUP_TRACE_RECORDS BUN_NATIVE_STARTUP_TRACE_LOG BUN_NATIVE_PHASE_TRACE BN_DIAGNOSTIC_BATCH_DIRECTORY
+              unset BN_DIAGNOSTIC_BUFFER_TRANSPORT BUN_NATIVE_STARTUP_TRACE BUN_NATIVE_STARTUP_TRACE_RECORDS BUN_NATIVE_STARTUP_TRACE_LOG BUN_NATIVE_PHASE_TRACE BN_DIAGNOSTIC_BATCH_DIRECTORY
             fi
             bun benchmarks/comparison/run.ts --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
               --host-profile release --output "$RUNNER_TEMP/phase-diagnostic/$entry" \

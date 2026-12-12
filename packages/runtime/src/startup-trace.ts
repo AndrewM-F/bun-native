@@ -27,6 +27,7 @@ export class StartupTrace {
   private readonly started = process.hrtime.bigint()
   private records = 0
   private unavailable = false
+  private readonly buffered: string[] = []
 
   private constructor(
     private readonly path: string,
@@ -128,8 +129,13 @@ export class StartupTrace {
       phase,
       ...fields,
     }
+    const line = JSON.stringify(record) + '\n'
+    const buffered = process.env['BN_DIAGNOSTIC_BUFFER_TRANSPORT'] === '1'
+    if (buffered) this.buffered.push(line)
+    if (buffered && !terminal) return
     try {
-      appendFileSync(this.path, JSON.stringify(record) + '\n', { mode: 0o600 })
+      appendFileSync(this.path, buffered ? this.buffered.join('') : line, { mode: 0o600 })
+      this.buffered.length = 0
     } catch {
       this.unavailable = true
       // Do not replace the original transport result with a diagnostic I/O error.
