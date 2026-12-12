@@ -4,11 +4,7 @@
   "commit": "66c3bc717f3930b216031296cecaadd5b5f78767",
   "package": "crates/gpui_platform_macos",
   "workspace_manifest_sha256": "6d505a0b2f0154388b4101ef48c8a5a36ad24a45d1d8de46a4a668bd5f486607",
-  "patched": [
-    "src/display_link.rs",
-    "src/gpui_platform_macos.rs",
-    "src/window.rs"
-  ],
+  "patched": ["src/display_link.rs", "src/gpui_platform_macos.rs", "src/window.rs"],
   "added": [],
   "patches": {
     "migration.patch": "a0f3f5039d05ca6b609f9e84dba1aba125b0b41dfca2df0b4f58ed9bd63ded9b"

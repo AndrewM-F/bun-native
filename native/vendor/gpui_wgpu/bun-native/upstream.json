@@ -4,9 +4,7 @@
   "commit": "66c3bc717f3930b216031296cecaadd5b5f78767",
   "package": "crates/gpui_renderer_wgpu",
   "workspace_manifest_sha256": "6d505a0b2f0154388b4101ef48c8a5a36ad24a45d1d8de46a4a668bd5f486607",
-  "patched": [
-    "src/wgpu_renderer.rs"
-  ],
+  "patched": ["src/wgpu_renderer.rs"],
   "added": [],
   "patches": {
     "migration.patch": "36395730970c01022565ead91791493d9cafc79ca4077cfb09c7e2df5bc79f29"

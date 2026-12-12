@@ -44,7 +44,10 @@ image.workspace = true
 itertools.workspace = true
 log.workspace = true
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["objc2-quartz-core", "objc2-uniform-type-identifiers"] }
+objc2-app-kit = { workspace = true, features = [
+  "objc2-quartz-core",
+  "objc2-uniform-type-identifiers",
+] }
 objc2-core-graphics = { workspace = true, features = ["CGColor", "objc2"] }
 objc2-core-media = { workspace = true, optional = true }
 objc2-core-video = { workspace = true, features = ["CVHostTime"] }
@@ -96,18 +99,120 @@ resolver = "2"
 "dispatch2" = { "version" = "0.3", "default-features" = false, "features" = ["std"] }
 "foreign-types" = "0.5"
 "futures" = "0.3.34"
-"image" = { "version" = "0.25.1", "default-features" = false, "features" = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
+"image" = { "version" = "0.25.1", "default-features" = false, "features" = [
+  "bmp",
+  "dds",
+  "exr",
+  "ff",
+  "gif",
+  "hdr",
+  "ico",
+  "jpeg",
+  "png",
+  "pnm",
+  "qoi",
+  "rayon",
+  "tga",
+  "tiff",
+  "webp",
+] }
 "itertools" = "0.14.0"
 "log" = { "version" = "0.4", "default-features" = false, "features" = ["std"] }
 "objc2" = "0.6"
-"objc2-app-kit" = { "version" = "0.3.2", "default-features" = false, "features" = ["NSAlert", "NSAppearance", "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSCursor", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSEvent", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScroller", "NSTrackingArea", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }
-"objc2-core-graphics" = { "version" = "=0.3.2", "default-features" = false, "features" = ["CGDirectDisplay"] }
-"objc2-core-media" = { "version" = "=0.3.2", "default-features" = false, "features" = ["CMSampleBuffer", "objc2-core-video"] }
-"objc2-core-video" = { "version" = "=0.3.2", "default-features" = false, "features" = ["CVBuffer", "CVImageBuffer"] }
-"objc2-foundation" = { "version" = "=0.3.2", "default-features" = false, "features" = ["NSArray", "NSAttributedString", "NSBundle", "NSCoder", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSNull", "NSObjCRuntime", "NSObject", "NSProcessInfo", "NSRange", "NSRunLoop", "NSSet", "NSString", "NSURL", "NSValue", "objc2-core-foundation", "std"] }
-"objc2-screen-capture-kit" = { "version" = "=0.3.2", "default-features" = false, "features" = ["block2", "dispatch2", "objc2-core-graphics", "objc2-core-media", "SCShareableContent", "SCStream", "std"] }
-"objc2-uniform-type-identifiers" = { "version" = "0.3", "default-features" = false, "features" = ["std", "UTCoreTypes", "UTType"] }
-"objc2-user-notifications" = { "version" = "0.3", "default-features" = false, "features" = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter"] }
+"objc2-app-kit" = { "version" = "0.3.2", "default-features" = false, "features" = [
+  "NSAlert",
+  "NSAppearance",
+  "NSApplication",
+  "NSButton",
+  "NSCell",
+  "NSColor",
+  "NSControl",
+  "NSCursor",
+  "NSDocumentController",
+  "NSDragging",
+  "NSDraggingItem",
+  "NSEvent",
+  "NSGraphics",
+  "NSImage",
+  "NSMenu",
+  "NSMenuItem",
+  "NSOpenPanel",
+  "NSPanel",
+  "NSPasteboard",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSSavePanel",
+  "NSScreen",
+  "NSScroller",
+  "NSTrackingArea",
+  "NSView",
+  "NSVisualEffectView",
+  "NSWindow",
+  "NSWorkspace",
+  "block2",
+  "objc2-core-foundation",
+] }
+"objc2-core-graphics" = { "version" = "=0.3.2", "default-features" = false, "features" = [
+  "CGDirectDisplay",
+] }
+"objc2-core-media" = { "version" = "=0.3.2", "default-features" = false, "features" = [
+  "CMSampleBuffer",
+  "objc2-core-video",
+] }
+"objc2-core-video" = { "version" = "=0.3.2", "default-features" = false, "features" = [
+  "CVBuffer",
+  "CVImageBuffer",
+] }
+"objc2-foundation" = { "version" = "=0.3.2", "default-features" = false, "features" = [
+  "NSArray",
+  "NSAttributedString",
+  "NSBundle",
+  "NSCoder",
+  "NSData",
+  "NSDate",
+  "NSDictionary",
+  "NSEnumerator",
+  "NSError",
+  "NSGeometry",
+  "NSNull",
+  "NSObjCRuntime",
+  "NSObject",
+  "NSProcessInfo",
+  "NSRange",
+  "NSRunLoop",
+  "NSSet",
+  "NSString",
+  "NSURL",
+  "NSValue",
+  "objc2-core-foundation",
+  "std",
+] }
+"objc2-screen-capture-kit" = { "version" = "=0.3.2", "default-features" = false, "features" = [
+  "block2",
+  "dispatch2",
+  "objc2-core-graphics",
+  "objc2-core-media",
+  "SCShareableContent",
+  "SCStream",
+  "std",
+] }
+"objc2-uniform-type-identifiers" = { "version" = "0.3", "default-features" = false, "features" = [
+  "std",
+  "UTCoreTypes",
+  "UTType",
+] }
+"objc2-user-notifications" = { "version" = "0.3", "default-features" = false, "features" = [
+  "std",
+  "block2",
+  "UNNotification",
+  "UNNotificationAction",
+  "UNNotificationCategory",
+  "UNNotificationContent",
+  "UNNotificationRequest",
+  "UNNotificationResponse",
+  "UNNotificationTrigger",
+  "UNUserNotificationCenter",
+] }
 "parking_lot" = "0.12.1"
 "raw-window-handle" = "0.6"
 "semver" = { "version" = "1.0", "features" = ["serde"] }

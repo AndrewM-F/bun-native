@@ -83,7 +83,23 @@ resolver = "2"
 "bytemuck" = "1"
 "criterion" = { "version" = "0.8.2", "features" = ["html_reports"] }
 "etagere" = "0.3"
-"image" = { "version" = "0.25.1", "default-features" = false, "features" = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"] }
+"image" = { "version" = "0.25.1", "default-features" = false, "features" = [
+  "bmp",
+  "dds",
+  "exr",
+  "ff",
+  "gif",
+  "hdr",
+  "ico",
+  "jpeg",
+  "png",
+  "pnm",
+  "qoi",
+  "rayon",
+  "tga",
+  "tiff",
+  "webp",
+] }
 "itertools" = "0.14.0"
 "js-sys" = "0.3"
 "log" = { "version" = "0.4", "default-features" = false, "features" = ["std"] }
@@ -92,7 +108,9 @@ resolver = "2"
 "raw-window-handle" = "0.6"
 "smallvec" = { "version" = "1.6", "features" = ["union", "const_new"] }
 "swash" = "0.2.6"
-"unicode-bidi" = { "version" = "0.3.18", "default-features" = false, "features" = ["hardcoded-data"] }
+"unicode-bidi" = { "version" = "0.3.18", "default-features" = false, "features" = [
+  "hardcoded-data",
+] }
 "unicode-segmentation" = "1.10"
 "web-sys" = "0.3"
 "wgpu" = { "version" = "31.0.1", "default-features" = false }

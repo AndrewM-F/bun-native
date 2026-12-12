@@ -10,9 +10,7 @@
     "src/linux/x11/window.rs",
     "src/linux.rs"
   ],
-  "added": [
-    "src/linux/accesskit_delta.rs"
-  ],
+  "added": ["src/linux/accesskit_delta.rs"],
   "patches": {
     "migration.patch": "1f8c1c0df469153c79aafdf89f75d2d62156e75fd41cf73fd449ee2a0bc96ce8"
   },
