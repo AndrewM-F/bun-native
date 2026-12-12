@@ -154,6 +154,8 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
                 _ => None,
             };
             if let Some((id, window_id)) = batch {
+                #[cfg(target_os = "macos")]
+                crate::sample_watch::begin(id.get());
                 crate::batch_trace::point("reader_received", id, window_id);
             }
             let terminal = !matches!(incoming, Incoming::Command(_));
