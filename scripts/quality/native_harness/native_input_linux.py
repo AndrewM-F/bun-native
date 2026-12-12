@@ -1156,11 +1156,18 @@ def main():
         input_log = EventLog(evidence_path, nonce, offset)
         if render is not None and isinstance(render.get("nodes"), list):
             report["checks"]["native_paint_file_observation"] = "failed"
+            clicks = [
+                event
+                for event in expectations
+                if event.get("type") == "click"
+                and event.get("stage") == "bun-application"
+            ]
             paint_observer = PAINT_OBSERVER.PaintObserver(
                 evidence_path,
                 nonce,
                 {"stage": "native-paint", **render},
                 timeout=deadline - time.monotonic(),
+                expected_event=clicks[0] if len(clicks) == 1 else None,
             )
             paint_observer.__enter__()
         input_commands_returned_ns = None

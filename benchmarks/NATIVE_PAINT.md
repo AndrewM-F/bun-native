@@ -29,6 +29,17 @@ Python `time.monotonic_ns` clock:
    the observer. The report states whether the paint was observed before that
    return, and binds the matched raw record with its SHA-256 hash.
 
+When the driver expects exactly one application click, the same concurrent
+reader also records the first matching click record observed before the paint.
+`app_event_record_observation` reports command-start to click-record observation
+and click-record to paint-record observation on the same clock. A missing or late
+click is reported as unmatched and does not change paint acceptance; the driver's
+existing input assertion still applies. These are file-reader observation times,
+not producer timestamps: notification coalescing, parsing and reader scheduling
+can shift either boundary, and records read together can make the interval appear
+shorter than the underlying work. Do not use the split as actual OS delivery or
+display presentation latency.
+
 The interval includes command/process startup, X server delivery, application and
 native scheduling, GPUI paint instrumentation, log I/O, reader scheduling and
 validation. For a key sequence or typed string, it also includes the offered

@@ -185,6 +185,65 @@ class PaintObservationTests(unittest.TestCase):
                 process.stdin.close()
                 process.stderr.close()
 
+    def test_observes_matching_click_before_the_matching_paint(self):
+        expected_event = {
+            "type": "click",
+            "stage": "bun-application",
+            "target": "button",
+        }
+        observer = OBSERVER.PaintObserver(
+            self.path, "run", EXPECTED, timeout=2, expected_event=expected_event
+        )
+        with observer:
+            observer.begin()
+            self.append(encoded({**expected_event, "target": "other"}))
+            self.append(encoded(expected_event)[:-1])
+            self.assertFalse(observer.done.wait(0.03))
+            self.assertIsNone(observer.event_observed_ns)
+            self.append(b"\n")
+            deadline = time.monotonic() + 1
+            while observer.event_observed_ns is None and time.monotonic() < deadline:
+                time.sleep(0.001)
+            self.assertIsNotNone(observer.event_observed_ns)
+            self.append(encoded())
+            result = observer.result(time.monotonic_ns())
+            event = result["app_event_record_observation"]
+            self.assertTrue(event["matched_before_paint"])
+            self.assertGreaterEqual(event["command_start_to_event_observed_ms"], 0)
+            self.assertGreaterEqual(event["event_to_paint_observed_ms"], 0)
+            self.assertAlmostEqual(
+                event["command_start_to_event_observed_ms"]
+                + event["event_to_paint_observed_ms"],
+                result["command_start_to_paint_observed_ms"],
+            )
+
+    def test_missing_click_does_not_change_paint_acceptance(self):
+        observer = OBSERVER.PaintObserver(
+            self.path,
+            "run",
+            EXPECTED,
+            timeout=2,
+            expected_event={
+                "type": "click",
+                "stage": "bun-application",
+                "target": "button",
+            },
+        )
+        with observer:
+            observer.begin()
+            self.append(
+                encoded()
+                + encoded(
+                    {"type": "click", "stage": "bun-application", "target": "button"}
+                )
+            )
+            result = observer.result(time.monotonic_ns())
+            event = result["app_event_record_observation"]
+            self.assertFalse(event["matched_before_paint"])
+            self.assertIsNone(event["command_start_to_event_observed_ms"])
+            self.assertIsNone(event["event_to_paint_observed_ms"])
+            self.assertTrue(result["paint"]["complete_expected_tree_matched"])
+
     def test_new_record_requires_newline_and_preexisting_partial_record_is_ineligible(
         self,
     ):
