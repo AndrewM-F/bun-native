@@ -1,6 +1,7 @@
 //! Opt-in, bounded UI-thread phase trace for the bridge investigation (#297).
 //!
-//! Disabled unless `BUN_NATIVE_PHASE_TRACE` names a new file. When disabled,
+//! Disabled unless `BUN_NATIVE_PHASE_TRACE` names a new file. Its `{pid}`
+//! placeholder expands to the host process ID for independent traces. When disabled,
 //! every hook is one thread-local `None` check: no clock reads, allocation or
 //! I/O. When enabled, records stay in fixed-capacity memory and are written
 //! once as JSON after the command loop ends, so file I/O never runs between
@@ -89,12 +90,19 @@ thread_local! {
     static TRACE: RefCell<Option<Trace>> = const { RefCell::new(None) };
 }
 
+fn trace_path(template: &str, pid: u32) -> String {
+    template.replace("{pid}", &pid.to_string())
+}
+
 /// Install from the environment. Refuses an existing path so trials never mix.
 pub(crate) fn install_from_environment() {
     let Some(path) = std::env::var_os("BUN_NATIVE_PHASE_TRACE") else {
         return;
     };
-    let Some(path) = path.to_str().map(str::to_owned) else {
+    let Some(path) = path
+        .to_str()
+        .map(|path| trace_path(path, std::process::id()))
+    else {
         eprintln!("Bun Native phase trace path is not UTF-8; tracing disabled");
         return;
     };
@@ -298,6 +306,14 @@ mod tests {
         drag(DragStep::Active);
         write();
         assert!(!enabled());
+    }
+
+    #[test]
+    fn phase_trace_paths_distinguish_host_processes() {
+        let template = "/trace/host-{pid}.json";
+        assert_eq!(trace_path(template, 123), "/trace/host-123.json");
+        assert_eq!(trace_path(template, 456), "/trace/host-456.json");
+        assert_eq!(trace_path("/trace/fixed.json", 123), "/trace/fixed.json");
     }
 
     #[test]
