@@ -4,14 +4,34 @@ fn main() {
     use std::path::PathBuf;
     let raw_args: Vec<_> = std::env::args_os().skip(1).collect();
     if raw_args == ["--stdin-v1"] {
+        use std::io::Read;
         use std::os::windows::ffi::OsStringExt;
-        match bun_native_windows_services::cleanup_wire::read_request(std::io::stdin().lock()) {
+        let mut bytes = Vec::new();
+        if std::io::stdin()
+            .lock()
+            .take(65_548)
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            eprintln!("cleanup request read failed");
+            std::process::exit(2);
+        }
+        match bun_native_windows_services::cleanup_wire::read_request(&bytes[..]) {
             Ok((force, units)) => run_remove(
                 std::path::PathBuf::from(std::ffi::OsString::from_wide(&units)),
                 force,
             ),
             Err(_) => {
-                eprintln!("invalid cleanup request");
+                let magic = bytes.get(..8) == Some(b"BNCLEAN1".as_slice());
+                let flag = bytes.get(8).copied();
+                let count = bytes
+                    .get(9..13)
+                    .and_then(|value| value.try_into().ok())
+                    .map(u32::from_le_bytes);
+                eprintln!(
+                    "invalid cleanup request: len={} magic={magic} flag={flag:?} count={count:?}",
+                    bytes.len()
+                );
                 std::process::exit(2);
             }
         }
