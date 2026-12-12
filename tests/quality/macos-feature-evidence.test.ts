@@ -256,6 +256,16 @@ test('the macOS service steps gate on shard 1 before the record, one feature eac
   expect((install as { id?: string }).id).toBe('signed-install')
 })
 
+test('VoiceOver and NVDA speech gate pull requests in both modes', () => {
+  const step = steps.find((entry) => entry.name?.startsWith('macOS VoiceOver and Windows NVDA'))!
+  expect(step).toBeDefined()
+  expect(step.if).toContain('matrix.shard == 2')
+  expect(step.if).not.toContain('github.event_name')
+  expect(step['continue-on-error']).toBeUndefined()
+  expect(step.run).toContain("foreach ($mode in @('development', 'aot'))")
+  expect(step.run).toContain('screen-reader qualification failed')
+})
+
 test('the macOS workspace terminal step gates on shard 1 before the record, both frameworks and modes', () => {
   const record = steps.findIndex(
     (step) => step.name === 'Record source-bound macOS feature evidence'

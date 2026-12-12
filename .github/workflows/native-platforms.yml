@@ -1532,17 +1532,11 @@ jobs:
               throw "macOS $mode input-state evidence does not record a pass"
             }
           }
-      # A real screen reader and a real OS input method (#241). macOS gates: both
-      # passed on hosted macOS after the focus routing fix (runs 43087027363 and
-      # 43093920340). Windows stays experimental until it passes there (#629);
-      # its failure is reported in the step outcome without failing the job.
-      # It failed on every main run through 43337990623 and cost about 200 s
-      # of the Windows shard, so pull requests skip it and main keeps it.
-      # Neither replaces or relaxes the AX/UI Automation step above.
-      - name: macOS VoiceOver and experimental Windows NVDA speech in development and AOT (#241)
+      # Real VoiceOver and NVDA speech gate both platforms in both modes.
+      # This does not replace or relax the AX/UI Automation checks above.
+      - name: macOS VoiceOver and Windows NVDA speech in development and AOT (#241)
         id: screen-reader
-        if: ${{ matrix.shard == 2 && (runner.os == 'macOS' || github.event_name != 'pull_request') && (!cancelled() && steps.native-build.outcome == 'success') }}
-        continue-on-error: ${{ runner.os == 'Windows' }}
+        if: ${{ matrix.shard == 2 && (!cancelled() && steps.native-build.outcome == 'success') }}
         timeout-minutes: 15
         env:
           BUN_NATIVE_NVDA_EVENT_DEBUG: ${{ github.event_name == 'workflow_dispatch' && inputs.nvda-debug && 'true' || 'false' }}
@@ -1702,14 +1696,6 @@ jobs:
               throw "${{ runner.os }} $mode IME evidence does not record a pass"
             }
           }
-      - name: Report experimental Windows screen-reader outcome (#241)
-        if: ${{ matrix.shard == 2 && runner.os == 'Windows' && github.event_name != 'pull_request' && !cancelled() && steps.native-build.outcome == 'success' }}
-        run: |
-          $outcome = '${{ steps.screen-reader.outcome }}'
-          if ($outcome -ne 'success') {
-            Write-Output "::warning::Experimental ${{ runner.os }} screen reader qualification outcome: $outcome (not gating; see the step log and evidence)"
-          }
-          "- Experimental ${{ runner.os }} screen reader: $outcome" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Display snapshot, work area, identity and display-change qualification (#299)
         if: ${{ matrix.shard == 2 && (!cancelled() && steps.native-build.outcome == 'success') }}
         timeout-minutes: 8
