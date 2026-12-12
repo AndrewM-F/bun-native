@@ -9,14 +9,14 @@ fn main() {
         let mut bytes = Vec::new();
         if std::io::stdin()
             .lock()
-            .take(65_548)
+            .take(65_551)
             .read_to_end(&mut bytes)
             .is_err()
         {
             eprintln!("cleanup request read failed");
             std::process::exit(2);
         }
-        match bun_native_windows_services::cleanup_wire::read_request(&bytes[..]) {
+        match bun_native_windows_services::cleanup_wire::read_redirected_request(&bytes[..]) {
             Ok((force, units)) => run_remove(
                 std::path::PathBuf::from(std::ffi::OsString::from_wide(&units)),
                 force,

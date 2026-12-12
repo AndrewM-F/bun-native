@@ -5,6 +5,18 @@ const MAGIC: &[u8; 8] = b"BNCLEAN1";
 const MAX_UNITS: usize = 32_767;
 const HEADER: usize = 13;
 
+/// PowerShell's redirected input may emit a UTF-8 preamble before raw bytes.
+/// Accept that exact transport prefix, then use the strict binary parser.
+pub fn read_redirected_request(mut input: impl Read) -> io::Result<(bool, Vec<u16>)> {
+    let mut bytes = Vec::new();
+    input
+        .by_ref()
+        .take((HEADER + MAX_UNITS * 2 + 4) as u64)
+        .read_to_end(&mut bytes)?;
+    let frame = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    read_request(frame)
+}
+
 /// Read exactly one bounded request: magic, force byte, little-endian count and UTF-16 units.
 pub fn read_request(mut input: impl Read) -> io::Result<(bool, Vec<u16>)> {
     let mut bytes = Vec::new();
@@ -79,5 +91,30 @@ mod tests {
             read_request(&data[..]).unwrap_err().kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+
+    #[test]
+    fn redirected_input_accepts_only_the_exact_utf8_preamble() {
+        let good = frame(1, &[b'x' as u16]);
+        let with_bom = [[0xef, 0xbb, 0xbf].as_slice(), good.as_slice()].concat();
+        assert_eq!(
+            read_redirected_request(&with_bom[..]).unwrap(),
+            (true, vec![b'x' as u16])
+        );
+        assert_eq!(
+            read_redirected_request(&good[..]).unwrap(),
+            (true, vec![b'x' as u16])
+        );
+        for prefix in [
+            &[0xef, 0xbb][..],
+            &[0xef, 0xbb, 0xbe][..],
+            &[0xef, 0xbb, 0xbf, 0][..],
+        ] {
+            let invalid = [prefix, good.as_slice()].concat();
+            assert_eq!(
+                read_redirected_request(&invalid[..]).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
     }
 }
