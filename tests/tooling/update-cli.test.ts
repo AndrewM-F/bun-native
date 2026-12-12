@@ -298,6 +298,74 @@ test('the compiled verifying launcher starts the current release and refuses a m
   expect(refused.stderr.toString()).toContain('label.txt')
 }, 120_000)
 
+test.skipIf(windows)(
+  'the AOT verifying launcher forwards TERM and HUP and releases its lease',
+  async () => {
+    const work = await temporary()
+    const root = join(work, 'install')
+    const launcher = join(work, 'launcher')
+    const payload = await executableBuild('signals')
+    const manifest = join(work, 'signals.json')
+    ok('launcher', '--out', launcher)
+    ok(
+      'manifest',
+      payload,
+      '--product',
+      'dev.bun-native.signals',
+      '--version',
+      '1.0.0',
+      '--sequence',
+      '1',
+      '--unsigned-experimental',
+      '--out',
+      manifest
+    )
+    ok('install', manifest, '--root', root, '--payload', payload, '--unsigned-experimental')
+    const installed = JSON.parse(
+      ok(
+        'integrate',
+        '--root',
+        root,
+        '--name',
+        'Signal App',
+        '--applications',
+        join(work, 'menu'),
+        '--verified-launcher',
+        launcher
+      )
+    ) as { created: string[] }
+    for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
+      const ready = join(work, `${signal}.ready`)
+      const received = join(work, `${signal}.received`)
+      const script = join(work, `${signal}.js`)
+      await writeFile(
+        script,
+        `const fs = require('node:fs');
+      process.on(${JSON.stringify(signal)}, () => { fs.writeFileSync(${JSON.stringify(received)}, 'received'); process.exit(0) });
+      fs.writeFileSync(${JSON.stringify(ready)}, 'ready'); setInterval(() => {}, 1000)`
+      )
+      const child = Bun.spawn([installed.created[0]!, script], { stdout: 'ignore', stderr: 'pipe' })
+      try {
+        const deadline = Date.now() + 30_000
+        while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+          await Bun.sleep(10)
+        expect(existsSync(ready)).toBe(true)
+        child.kill(signal)
+        expect(await Promise.race([child.exited, Bun.sleep(10_000).then(() => 'timeout')])).toBe(0)
+        expect(await readFile(received, 'utf8')).toBe('received')
+        const groups = await readdir(join(root, 'leases'))
+        for (const group of groups) expect(await readdir(join(root, 'leases', group))).toEqual([])
+      } finally {
+        if (child.exitCode === null) {
+          child.kill('SIGKILL')
+          await child.exited
+        }
+      }
+    }
+  },
+  120_000
+)
+
 test('a self-contained bundle installs, integrates and starts without Bun or the repository', async () => {
   const work = await temporary()
   const [privateKey, publicKey] = [join(work, 'key.pem'), join(work, 'key.pub.pem')]
