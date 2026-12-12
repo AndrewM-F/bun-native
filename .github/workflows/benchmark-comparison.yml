@@ -50,30 +50,28 @@ jobs:
           (cd current-source && cargo build --locked --release -p bun-native-host --bin bun-native-host)
           cp "$CARGO_TARGET_DIR/release/bun-native-host" "$RUNNER_TEMP/source-comparison/current-host"
           sha256sum "$RUNNER_TEMP/source-comparison/"*-host > "$RUNNER_TEMP/source-comparison/hosts.sha256"
-      - name: Alternate source and Bun toolchain combinations
+      - name: Alternate application and host source combinations
         timeout-minutes: 100
         run: |
           set -euo pipefail
           cp baseline-source/toolchain.json "$RUNNER_TEMP/source-comparison/baseline-toolchain.json"
           cp current-source/toolchain.json "$RUNNER_TEMP/source-comparison/current-toolchain.json"
           failed=0
-          for block in baseline-old-1 baseline-new-1 current-new-1 current-old-1 current-old-2 current-new-2 baseline-new-2 baseline-old-2; do
+          for block in baseline-baseline-1 baseline-current-1 current-current-1 current-baseline-1 current-baseline-2 current-current-2 baseline-current-2 baseline-baseline-2; do
             if [[ "$block" == baseline-* ]]; then
               source_dir="$GITHUB_WORKSPACE/baseline-source"
               original="$RUNNER_TEMP/source-comparison/baseline-toolchain.json"
-              host="$RUNNER_TEMP/source-comparison/baseline-host"
             else
               source_dir="$GITHUB_WORKSPACE/current-source"
               original="$RUNNER_TEMP/source-comparison/current-toolchain.json"
+            fi
+            if [[ "$block" == *-baseline-* ]]; then
+              host="$RUNNER_TEMP/source-comparison/baseline-host"
+            else
               host="$RUNNER_TEMP/source-comparison/current-host"
             fi
-            if [[ "$block" == *-old-* ]]; then
-              bun_dir="$RUNNER_TEMP/bun-baseline"
-              bun_pin="$RUNNER_TEMP/source-comparison/baseline-toolchain.json"
-            else
-              bun_dir="$RUNNER_TEMP/bun-native-bun"
-              bun_pin="$RUNNER_TEMP/source-comparison/current-toolchain.json"
-            fi
+            bun_dir="$RUNNER_TEMP/bun-native-bun"
+            bun_pin="$RUNNER_TEMP/source-comparison/current-toolchain.json"
             # Only the Bun pin is swapped for cross-toolchain controls; keep the
             # original version assertion and archive the exact configuration.
             jq --slurpfile selected "$bun_pin" '.bun = $selected[0].bun' "$original" > "$source_dir/toolchain.json"
@@ -94,7 +92,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: linux-source-bun-factorial
+          name: linux-app-host-factorial
           path: |
             ${{ runner.temp }}/source-comparison/
             !${{ runner.temp }}/source-comparison/*/solid/*/application
