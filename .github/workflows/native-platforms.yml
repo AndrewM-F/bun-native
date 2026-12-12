@@ -199,6 +199,35 @@ jobs:
                 if (($case.label -eq 'ntfs' -or $stageRuntime.label -in @('node', 'trimcandidate')) -and $stageExit -ne 0) { $requiredFailures += "$($case.label) $($stageRuntime.label) single-file staged cleanup" }
               }
               Remove-Item Env:BN_REFS_STAGE_ROOT -ErrorAction SilentlyContinue
+              # Test the bootstrap premise with an owned executable and an
+              # adversarial same-user rename/replace attempt while it is pinned.
+              $pinParent = Join-Path $caseRoot 'pin-parent'
+              $pinStage = Join-Path $pinParent 'stage'
+              $pinMoved = Join-Path $pinParent 'moved'
+              $pinReplacement = Join-Path $pinParent 'replacement'
+              New-Item -ItemType Directory $pinStage, $pinReplacement -Force | Out-Null
+              $pinExe = Join-Path $pinStage 'helper.exe'
+              $alternate = Join-Path $pinReplacement 'helper.exe'
+              $nodePath = (Get-Command node -CommandType Application).Source
+              Copy-Item -LiteralPath $nodePath -Destination $pinExe
+              [IO.File]::WriteAllText($alternate, 'not-an-executable')
+              $expectedHash = (Get-FileHash -Algorithm SHA256 $nodePath).Hash
+              $pin = [IO.File]::Open($pinExe, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+              try {
+                $pinHash = (Get-FileHash -Algorithm SHA256 -InputStream $pin).Hash
+                if ($pinHash -cne $expectedHash) { throw 'Pinned helper hash mismatch' }
+                $fileBlocked = $false
+                try { Move-Item -LiteralPath $alternate -Destination $pinExe -Force -ErrorAction Stop } catch { $fileBlocked = $true }
+                $parentBlocked = $false
+                try { Move-Item -LiteralPath $pinStage -Destination $pinMoved -ErrorAction Stop } catch { $parentBlocked = $true }
+                $started = $false
+                if ($fileBlocked -and $parentBlocked) {
+                  & $pinExe --version | Out-Null
+                  $started = $LASTEXITCODE -eq 0
+                }
+                @{fileReplacementBlocked=$fileBlocked; parentRenameBlocked=$parentBlocked; pinnedHashMatches=($pinHash -ceq $expectedHash); launchWhilePinned=$started} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-bootstrap-pin.json")
+                if (!$fileBlocked -or !$parentBlocked -or !$started) { $requiredFailures += "$($case.label) pinned bootstrap adversarial control" }
+              } finally { $pin.Dispose() }
               foreach ($runtime in $runtimes) {
                 $dir = Join-Path $caseRoot $runtime.label
                 $env:BN_REFS_ROOT = $dir
