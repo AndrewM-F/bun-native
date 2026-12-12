@@ -146,13 +146,22 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
                 Ok(None) => Incoming::Disconnected,
                 Err(_) => Incoming::InvalidFrame,
             };
-            if let Incoming::Command(command) = &incoming
-                && let Command::Batch { id, window_id, .. } = command.command()
-            {
-                crate::batch_trace::point("reader_received", *id, *window_id);
+            let batch = match &incoming {
+                Incoming::Command(command) => match command.command() {
+                    Command::Batch { id, window_id, .. } => Some((*id, *window_id)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((id, window_id)) = batch {
+                crate::batch_trace::point("reader_received", id, window_id);
             }
             let terminal = !matches!(incoming, Incoming::Command(_));
-            if commands.send_blocking(incoming).is_err() || terminal {
+            let sent = commands.send_blocking(incoming);
+            if let Some((id, window_id)) = batch {
+                crate::batch_trace::point("reader_send_returned", id, window_id);
+            }
+            if sent.is_err() || terminal {
                 break;
             }
         }
