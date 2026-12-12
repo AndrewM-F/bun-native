@@ -80,6 +80,7 @@ impl Access {
     pub const DELETE: Self = Self(DELETE | FILE_READ_ATTRIBUTES);
     const CLEANUP_LIST: Self =
         Self(DELETE | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES);
+    const CLEANUP_TRAVERSE: Self = Self(FILE_TRAVERSE | FILE_READ_ATTRIBUTES);
     const CLEANUP_ATTRIBUTES: Self = Self(DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES);
 }
 
@@ -660,6 +661,45 @@ fn cleanup_frame(parent: BorrowedHandle<'_>, name: OsString) -> io::Result<Clean
     })
 }
 
+// Anchor each parent component to an already opened directory. Opening the
+// whole parent path at once would follow an ancestor junction before the
+// no-reparse child traversal starts.
+fn open_cleanup_parent(path: &Path) -> io::Result<OwnedHandle> {
+    if !path.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "absolute parent required",
+        ));
+    }
+    let root = path
+        .ancestors()
+        .last()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "parent has no root"))?;
+    let mut directory = open_directory(root)?;
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid parent root"))?;
+    for component in relative.components() {
+        let std::path::Component::Normal(name) = component else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unsafe parent component",
+            ));
+        };
+        let next = open_cleanup(directory.as_handle(), name, Access::CLEANUP_TRAVERSE)
+            .map_err(cleanup_error)?;
+        let properties = info(next.as_handle())?;
+        if !properties.directory || properties.reparse_point() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "reparse or non-directory parent",
+            ));
+        }
+        directory = next;
+    }
+    Ok(directory)
+}
+
 /// Remove one owned tree, refusing unsafe names and never traversing reparse points.
 /// Only missing targets are suppressed when `force` is true.
 pub fn remove_owned_tree(path: &Path, force: bool) -> io::Result<()> {
@@ -669,7 +709,7 @@ pub fn remove_owned_tree(path: &Path, force: bool) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target has no file name"))?;
-    let parent = match open_directory(parent_path) {
+    let parent = match open_cleanup_parent(parent_path) {
         Ok(parent) => parent,
         Err(error) if force && error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
