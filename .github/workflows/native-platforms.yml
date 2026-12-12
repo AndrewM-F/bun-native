@@ -211,6 +211,8 @@ jobs:
           install: 'false'
       - name: Build prototype and run local policy tests
         run: |
+          bun test tests/native/windows-cleanup-client.test.ts
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup client tests failed' }
           cargo test --locked -p bun-native-windows-services cleanup_ -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Cleanup policy tests failed' }
           cargo build --locked --release -p bun-native-windows-services --example cleanup_helper
@@ -234,6 +236,7 @@ jobs:
           $embedded = Join-Path $env:RUNNER_TEMP 'cleanup-embedded'
           New-Item -ItemType Directory $embedded | Out-Null
           Copy-Item tests/native/windows-cleanup-aot.fixture (Join-Path $embedded 'fixture.ts')
+          Copy-Item tests/native/windows-cleanup-client.ts (Join-Path $embedded 'windows-cleanup-client.ts')
           Copy-Item $helper (Join-Path $embedded 'cleanup-helper.exe')
           Copy-Item $production (Join-Path $embedded 'cleanup-bootstrap.dll')
           $fixture = Join-Path $embedded 'fixture.exe'

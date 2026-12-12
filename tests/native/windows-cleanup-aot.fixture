@@ -1,55 +1,11 @@
 // Copied beside prebuilt test assets before compilation; never builds native code.
 import helperPath from './cleanup-helper.exe' with { type: 'file' }
 import bootstrapPath from './cleanup-bootstrap.dll' with { type: 'file' }
-import { randomUUID } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { cleanupOwnedTree } from './windows-cleanup-client.ts'
 
 const target = process.argv[2]
-if (!target || target.includes('\0') || target.length > 32_767) throw new Error('invalid target')
+if (!target) throw new Error('missing target')
 const helper = Buffer.from(await Bun.file(helperPath).arrayBuffer())
 const bootstrap = Buffer.from(await Bun.file(bootstrapPath).arrayBuffer())
-const units = Buffer.from(target, 'utf16le')
-const header = Buffer.alloc(13)
-header.write('BNCLEAN1', 0, 'ascii')
-header[8] = 1
-header.writeUInt32LE(target.length, 9)
-const request = Buffer.concat([header, units])
-const digest = new Bun.CryptoHasher('sha256').update(helper).digest('hex')
-const staged = join(dirname(target), `cleanup-${randomUUID()}.exe`)
-const script = String.raw`
-$ErrorActionPreference = 'Stop'
-$payload = [Console]::In.ReadToEnd() | ConvertFrom-Json
-$assembly = [Reflection.Assembly]::Load([Convert]::FromBase64String($payload.assembly))
-$type = $assembly.GetType('CleanupBootstrap', $true)
-$args = [object[]]::new(4)
-$args[0] = [string]$payload.staged
-$args[1] = [Convert]::FromBase64String($payload.helper)
-$args[2] = [string]$payload.digest
-$args[3] = [Convert]::FromBase64String($payload.request)
-$result = $type.GetMethod('Run').Invoke($null, $args)
-exit [int]$result
-`
-const systemRoot = process.env['SystemRoot']
-if (!systemRoot) throw new Error('SystemRoot unavailable')
-const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-const processHandle = Bun.spawn(
-  [powershell, '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-  { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }
-)
-processHandle.stdin.write(JSON.stringify({
-  assembly: bootstrap.toString('base64'),
-  helper: helper.toString('base64'),
-  digest,
-  request: request.toString('base64'),
-  staged,
-}))
-processHandle.stdin.end()
-const [status, output, errors] = await Promise.all([
-  processHandle.exited,
-  new Response(processHandle.stdout).text(),
-  new Response(processHandle.stderr).text(),
-])
-if (status !== 0) throw new Error(`bootstrap failed (${status}): ${errors}`)
-if (!output.includes('"status":"removed"')) throw new Error('cleanup result missing')
-if (await Bun.file(staged).exists()) throw new Error('staged helper remains')
+await cleanupOwnedTree(target, true, helper, bootstrap)
 console.log('embedded AOT cleanup passed')
