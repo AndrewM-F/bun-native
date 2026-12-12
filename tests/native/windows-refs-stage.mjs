@@ -1,7 +1,15 @@
 // Owned control: a parent deletes an exited copied executable using only unlink
 // and non-recursive rmdir. No system or pre-existing file is a deletion target.
-import { copyFileSync, existsSync, mkdirSync, rmdirSync, unlinkSync } from 'node:fs'
-import { rmdir, unlink } from 'node:fs/promises'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  rmSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { rm, rmdir, unlink } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { isAbsolute, join } from 'node:path'
 const root = process.env.BN_REFS_STAGE_ROOT
@@ -40,6 +48,24 @@ for (const mode of ['sync', 'async']) {
     directoryRemains: existsSync(dir),
   })
 }
-console.log(JSON.stringify({ runtime: process.versions.bun ?? process.version, results }, null, 2))
-if (results.some((r) => r.unlinkError || r.rmdirError || r.fileRemains || r.directoryRemains))
+const singleRm = []
+for (const mode of ['sync', 'async']) {
+  const target = join(root, `single-rm-${mode}`)
+  writeFileSync(target, 'owned')
+  let error = null
+  try {
+    if (mode === 'sync') rmSync(target, { force: true })
+    else await rm(target, { force: true })
+  } catch (e) {
+    error = { code: e.code, message: e.message }
+  }
+  singleRm.push({ mode, error, remains: existsSync(target) })
+}
+console.log(
+  JSON.stringify({ runtime: process.versions.bun ?? process.version, results, singleRm }, null, 2)
+)
+if (
+  results.some((r) => r.unlinkError || r.rmdirError || r.fileRemains || r.directoryRemains) ||
+  singleRm.some((r) => r.error || r.remains)
+)
   process.exitCode = 1
