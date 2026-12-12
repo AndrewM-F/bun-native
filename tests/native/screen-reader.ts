@@ -689,12 +689,17 @@ function spawnFocusObserver(script: string, output: string, ready: string, stop:
   )
 }
 let competing: ReturnType<typeof Bun.spawn> | undefined
+let macFocusObserver: ReturnType<typeof Bun.spawn> | undefined
+const macFocusStop = join(evidence, 'mac-focus.stop')
 const competition: {
   mode?: string
   competitorPid?: number
   fixturePid?: number
   snapshots: unknown[]
   precondition?: string
+  focusObserver?: Record<string, unknown>
+  activationWallMs?: { start: number; end: number }
+  clockAnchor?: { wallMs: number; elapsedMs: number }
 } = { snapshots: [] }
 let focusObserver: ReturnType<typeof spawnFocusObserver> | undefined
 let focusObserverInfo: Record<string, unknown> | undefined
@@ -881,8 +886,33 @@ try {
         )
     }
   }
+  if (diagnostic) {
+    competition.clockAnchor = { wallMs: Date.now(), elapsedMs: performance.now() - started }
+    const ready = join(evidence, 'mac-focus.ready.json')
+    try {
+      macFocusObserver = Bun.spawn([control!, '--watch-focus', String(pid), ready, macFocusStop], {
+        stdin: 'ignore',
+        stdout: Bun.file(join(evidence, 'mac-focus-events.jsonl')),
+        stderr: Bun.file(join(evidence, 'mac-focus-observer.stderr.log')),
+      })
+      await waitFor(
+        () => existsSync(ready) || macFocusObserver?.exitCode !== null,
+        'owned AX focus observer',
+        5_000
+      )
+      competition.focusObserver = existsSync(ready)
+        ? (JSON.parse(readFileSync(ready, 'utf8')) as Record<string, unknown>)
+        : { status: 'unavailable', reason: 'observer exited before registration' }
+    } catch (error) {
+      competition.focusObserver = { status: 'unavailable', error: String(error).slice(0, 500) }
+    }
+  }
+  const activationWallStart = Date.now()
   await reader.attach(pid)
-  if (diagnostic) await snapshot('after-fixture-activation')
+  if (diagnostic) {
+    competition.activationWallMs = { start: activationWallStart, end: Date.now() }
+    await snapshot('after-fixture-activation')
+  }
 
   // What VoiceOver asks the application for: its AXFocusedUIElement.
   interface AxFocus {
@@ -1078,12 +1108,27 @@ try {
     }
   }
   // Keyboard-only Tab order; the disabled button is skipped and never spoken.
+  const focusControlStartWall = Date.now()
   await step(
     'Tab to button',
     'tab',
     'action',
     per(['Leading action push button.'], { name: 'Leading action', role: ROLE.button })
   )
+  if (diagnostic && macFocusObserver) {
+    const controlEndWall = Date.now()
+    writeFileSync(macFocusStop, 'stop\n')
+    const exit = await Promise.race([macFocusObserver.exited, Bun.sleep(5_000).then(() => null)])
+    if (exit === null) macFocusObserver.kill()
+    competition.focusObserver = {
+      ...competition.focusObserver,
+      exit,
+      controlStartWallMs: focusControlStartWall,
+      controlEndWallMs: controlEndWall,
+      stopWallMs: Date.now(),
+    }
+    macFocusObserver = undefined
+  }
   await step(
     'Tab to read-only input',
     'tab',
@@ -1284,6 +1329,20 @@ try {
   assert.deepEqual(missed, [], `${reader.name} said every expected phrase`)
   await window.close()
 } finally {
+  if (macFocusObserver) {
+    try {
+      writeFileSync(macFocusStop, 'stop\n')
+      const exit = await Promise.race([macFocusObserver.exited, Bun.sleep(5_000).then(() => null)])
+      if (exit === null) macFocusObserver.kill()
+      competition.focusObserver = { ...competition.focusObserver, exit, stopWallMs: Date.now() }
+    } catch (error) {
+      macFocusObserver.kill()
+      competition.focusObserver = {
+        ...competition.focusObserver,
+        stopError: String(error).slice(0, 500),
+      }
+    }
+  }
   if (focusObserver) {
     try {
       writeFileSync(focusObserverStop, 'stop\n')
