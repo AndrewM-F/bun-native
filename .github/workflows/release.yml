@@ -195,10 +195,14 @@ jobs:
       actions: read
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Download, verify and attach every release host archive
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ needs.qualified.outputs.validation-run }}
+          COMMIT: ${{ needs.qualified.outputs.commit }}
           TAG: ${{ needs.release.outputs.tag_name }}
         run: |
           set -euo pipefail
@@ -219,10 +223,13 @@ jobs:
             cp "$archive" "$work/assets/bun-native-host-$target.tar.gz"
           done
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-cleanup-x64 --dir "$work/windows-cleanup"
+          python3 scripts/quality/windows-cleanup-archive.py "$work/windows-cleanup/windows-cleanup-x64.zip" "$work/windows-cleanup-files" "$COMMIT"
           cp "$work/windows-cleanup/windows-cleanup-x64.zip" "$work/assets/bun-native-windows-cleanup-x64.zip"
           cp "$work/windows-cleanup/windows-cleanup-x64.sigstore.json" "$work/assets/bun-native-windows-cleanup-x64.sigstore.json"
+          cp "$work/windows-cleanup-files/cleanup-helper.exe" "$work/assets/bun-native-cleanup-helper-win32-x64.exe"
+          cp "$work/windows-cleanup-files/cleanup-bootstrap.dll" "$work/assets/bun-native-cleanup-bootstrap-win32-x64.dll"
           (cd "$work/assets" && sha256sum bun-native-host-*.tar.gz > SHA256SUMS)
-          (cd "$work/assets" && sha256sum bun-native-windows-cleanup-x64.zip >> SHA256SUMS)
+          (cd "$work/assets" && sha256sum bun-native-windows-cleanup-x64.zip bun-native-cleanup-helper-win32-x64.exe bun-native-cleanup-bootstrap-win32-x64.dll >> SHA256SUMS)
           cat "$work/assets/SHA256SUMS"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$work"/assets/*
           { echo '## Release host archives'; echo; echo '```'; cat "$work/assets/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

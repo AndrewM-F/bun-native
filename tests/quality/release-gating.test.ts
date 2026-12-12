@@ -259,4 +259,10 @@ test('release cleanup assets require the exact qualified Windows build provenanc
   expect(script).toContain('--signer-workflow .github/workflows/native-platforms.yml')
   expect(script).toContain('--source-ref refs/heads/main --source-digest "$COMMIT"')
   expect(release.jobs.release?.needs).toContain('windows-cleanup-provenance')
+  const attach = release.jobs['release-hosts']
+  expect(attach?.needs).toContain('windows-cleanup-provenance')
+  const attachment = (attach?.steps ?? []).map((step) => step.run ?? '').join('\n')
+  expect(attachment).toContain('windows-cleanup-archive.py')
+  expect(attachment).toContain('bun-native-cleanup-helper-win32-x64.exe')
+  expect(attachment).toContain('bun-native-cleanup-bootstrap-win32-x64.dll')
 })
