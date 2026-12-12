@@ -289,6 +289,32 @@ jobs:
               @{exit=$deleteExit; remains=$deleteRemains} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-delete-on-close.json")
               Remove-Item Env:BN_PIN_EXE, Env:BN_PIN_HASH -ErrorAction SilentlyContinue
               if ($deleteExit -ne 0 -or $deleteRemains) { $requiredFailures += "$($case.label) delete-on-close staged helper" }
+              # Test the stronger CreateNew bootstrap with one handle held
+              # continuously across writing, hash verification and execution.
+              $writePinnedExe = Join-Path $caseRoot ('write-pinned-' + [guid]::NewGuid() + '.exe')
+              $env:BN_PIN_EXE = $writePinnedExe
+              $env:BN_PIN_SOURCE = $nodePath
+              $env:BN_PIN_HASH = (Get-FileHash -Algorithm SHA256 $nodePath).Hash
+              $writeScript = @(
+                '$ErrorActionPreference = ''Stop''',
+                '$stream = [IO.FileStream]::new($env:BN_PIN_EXE, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read, 4096, [IO.FileOptions]::DeleteOnClose)',
+                'try {',
+                '  $source = [IO.File]::OpenRead($env:BN_PIN_SOURCE)',
+                '  try { $source.CopyTo($stream) } finally { $source.Dispose() }',
+                '  $stream.Flush($true); $stream.Position = 0',
+                '  if ((Get-FileHash -Algorithm SHA256 -InputStream $stream).Hash -cne $env:BN_PIN_HASH) { exit 3 }',
+                '  & $env:BN_PIN_EXE --version | Out-Null',
+                '  if ($LASTEXITCODE -ne 0) { exit 4 }',
+                '} finally { $stream.Dispose() }'
+              ) -join "`n"
+              $writeEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($writeScript))
+              $writeLegacy = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32/WindowsPowerShell/v1.0/powershell.exe'
+              & $writeLegacy -NoProfile -NonInteractive -EncodedCommand $writeEncoded 2> (Join-Path $env:REFS_CONTROL "$($case.label)-write-pinned.stderr.txt")
+              $writeExit = $LASTEXITCODE
+              $writeRemains = Test-Path -LiteralPath $writePinnedExe
+              @{exit=$writeExit; remains=$writeRemains} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-write-pinned.json")
+              Remove-Item Env:BN_PIN_EXE, Env:BN_PIN_SOURCE, Env:BN_PIN_HASH -ErrorAction SilentlyContinue
+              if ($writeExit -ne 0 -or $writeRemains) { $requiredFailures += "$($case.label) continuously pinned writable helper" }
               foreach ($runtime in $runtimes) {
                 $dir = Join-Path $caseRoot $runtime.label
                 $env:BN_REFS_ROOT = $dir
