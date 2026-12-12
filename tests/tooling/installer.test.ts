@@ -2,7 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Readable } from 'node:stream'
 
 // These cases spawn the installed launchers and write real integration files.
@@ -88,9 +88,9 @@ test('recovery uses its owned-tree remover only for staging and unreferenced rel
   await writeFile(join(root, 'data', 'keep'), 'data')
   const seen: string[] = []
   const removed = await recover(root, {
-    removeTree: async (path) => {
+    removeTree: async (path, force) => {
       seen.push(path)
-      await rm(path, { recursive: true, force: true })
+      await rm(path, { recursive: true, force })
     },
   })
   expect(removed).toEqual(['staging/partial', 'versions/orphan'])
@@ -98,6 +98,32 @@ test('recovery uses its owned-tree remover only for staging and unreferenced rel
     [join(root, 'staging', 'partial'), join(root, 'versions', 'orphan')].sort()
   )
   expect(await readFile(join(root, 'data', 'keep'), 'utf8')).toBe('data')
+})
+
+test('a failed install removes its staging directory with the selected remover', async () => {
+  const root = join(await temporary(), 'install')
+  const update = await release('one', 1)
+  const seen: Array<{ path: string; force: boolean }> = []
+  await expect(
+    install(
+      root,
+      verifyUpdate(update.bytes, update.signature, signed, requirements),
+      directorySource(update.payload),
+      {
+        onPhase: (phase) => {
+          if (phase === 'downloaded') throw new Error('injected failure')
+        },
+        removeTree: async (path, force) => {
+          seen.push({ path, force })
+          await rm(path, { recursive: true, force })
+        },
+      }
+    )
+  ).rejects.toThrow('injected failure')
+  expect(seen).toHaveLength(1)
+  expect(dirname(seen[0]!.path)).toBe(join(root, 'staging'))
+  expect(seen[0]!.force).toBe(true)
+  expect(await readdir(join(root, 'staging'))).toEqual([])
 })
 
 test.skipIf(!posix)(
@@ -251,7 +277,19 @@ test('uninstall removes releases and integrations but keeps user data unless pur
   await installTwo(root)
   await installed(root, 'two')
   expect(await readFile(join(dataDirectory(root), 'settings.json'), 'utf8')).toBe('{"keep":true}\n')
-  expect(await uninstall(root, { purgeData: true })).toEqual({ removed: [], data: 'removed' })
+  const calls: Array<{ path: string; force: boolean }> = []
+  expect(
+    await uninstall(root, {
+      purgeData: true,
+      removeTree: async (path, force) => {
+        calls.push({ path, force })
+        await rm(path, { recursive: true, force })
+      },
+    })
+  ).toEqual({ removed: [], data: 'removed' })
+  expect(calls).toContainEqual({ path: join(root, 'versions'), force: false })
+  expect(calls).toContainEqual({ path: join(root, 'data'), force: true })
+  expect(calls).toContainEqual({ path: root, force: true })
   expect(existsSync(root)).toBe(false)
   await rejects(uninstall(root), 'state')
   await installTwo(root)
