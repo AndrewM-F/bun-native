@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.37.28](https://github.com/AndrewM-F/bun-native/compare/v0.37.27...v0.37.28) (2026-12-12)
+
+
+### Bug Fixes
+
+* **accessibility:** disable unmeasured split divider ([#945](https://github.com/AndrewM-F/bun-native/issues/945)) ([3ab0bf7](https://github.com/AndrewM-F/bun-native/commit/3ab0bf75b28197060adab54c425087b52fcb3795))
+
+
+### Tests
+
+* **native:** trace stalled batch dispatch ([#947](https://github.com/AndrewM-F/bun-native/issues/947)) ([313ed1e](https://github.com/AndrewM-F/bun-native/commit/313ed1ed6a7e7920cd5f7ea4fed5efab514c804f))
+* **perf:** calibrate owned process resource sampling ([#943](https://github.com/AndrewM-F/bun-native/issues/943)) ([283937e](https://github.com/AndrewM-F/bun-native/commit/283937e51cba995d0ab5e9aa5ecade680fe000b5))
+
 ## [0.37.27](https://github.com/AndrewM-F/bun-native/compare/v0.37.26...v0.37.27) (2026-12-11)
 
 
