@@ -17,6 +17,8 @@ LIMITS = {
 def unpack(archive: Path, output: Path, source: str) -> None:
     if not re.fullmatch(r"[0-9a-f]{40}", source):
         raise ValueError("expected a full source commit")
+    if not 0 < archive.stat().st_size <= 10 * 1024 * 1024:
+        raise ValueError("invalid cleanup archive size")
     with zipfile.ZipFile(archive) as bundle:
         entries = bundle.infolist()
         if len(entries) != len(LIMITS) or {entry.filename for entry in entries} != set(
