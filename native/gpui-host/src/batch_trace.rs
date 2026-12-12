@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 // Diagnostic branch only: retain a full workload without per-event file I/O.
-const MAX_RECORDS: usize = 20_000;
+const MAX_RECORDS: usize = 40_000;
 static TRACE: OnceLock<Option<Trace>> = OnceLock::new();
 
 struct Trace {

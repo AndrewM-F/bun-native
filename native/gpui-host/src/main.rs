@@ -14,7 +14,7 @@ mod state;
 mod style;
 mod view;
 
-use bun_native_protocol::{ErrorCode, Event};
+use bun_native_protocol::{Command, ErrorCode, Event};
 use channel::Incoming;
 use gpui::{App, QuitMode};
 use session::Session;
@@ -86,13 +86,37 @@ fn main() {
                 let mut commands_in_turn = 0;
                 let mut budget_exhausted = false;
                 while let Ok((incoming, suspended)) = command_receive::receive(&commands).await {
+                    let batch = match &incoming {
+                        Incoming::Command(command) => match command.command() {
+                            Command::Batch { id, window_id, .. } => Some((*id, *window_id)),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some((id, window_id)) = batch {
+                        batch_trace::point(
+                            if suspended {
+                                "receive_suspended"
+                            } else {
+                                "receive_ready"
+                            },
+                            id,
+                            window_id,
+                        );
+                    }
                     if suspended {
                         // A pending receive returned control to the executor.
                         turn_started = executor.now();
                         commands_in_turn = 0;
                     } else if budget_exhausted {
                         // Ready receives do not yield to native input or paint.
+                        if let Some((id, window_id)) = batch {
+                            batch_trace::point("yield_started", id, window_id);
+                        }
                         executor.timer(COMMAND_YIELD_DELAY).await;
+                        if let Some((id, window_id)) = batch {
+                            batch_trace::point("yield_finished", id, window_id);
+                        }
                         turn_started = executor.now();
                         commands_in_turn = 0;
                     }
