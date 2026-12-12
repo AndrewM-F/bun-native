@@ -266,3 +266,22 @@ test('release cleanup assets require the exact qualified Windows build provenanc
   expect(attachment).toContain('bun-native-cleanup-helper-win32-x64.exe')
   expect(attachment).toContain('bun-native-cleanup-bootstrap-win32-x64.dll')
 })
+
+test('release assets are taken from the tag commit even when main advanced', () => {
+  const release = workflow('release.yml')
+  const job = release.jobs['release-hosts']
+  expect(job?.permissions).toEqual({ actions: 'read', attestations: 'read', contents: 'write' })
+  const step = (job?.steps ?? []).find((entry) =>
+    entry.name?.includes('Download, verify and attach every release host archive')
+  )
+  const script = step?.run ?? ''
+  expect(script).toContain('commits/$TAG')
+  expect(script).toContain('bun scripts/quality/release-validation.ts "$RELEASE_SHA" "$COMMIT"')
+  expect(script).toContain('head_sha=$COMMIT&event=push&status=completed&per_page=1')
+  expect(script).toContain('--name linux-host-provenance-X64')
+  expect(script).toContain('--signer-workflow .github/workflows/native-linux.yml')
+  expect(script).toContain('--signer-workflow .github/workflows/native-platforms.yml')
+  expect(script).toContain('Tagged Linux release host differs from its attested archive')
+  expect(script).toContain('windows-cleanup-archive.py')
+  expect(script).toContain('"$COMMIT"')
+})
