@@ -1,4 +1,4 @@
-// Prototype transport exercised by the native Windows contract, not a public API.
+// Handle-relative cleanup transport for prebuilt Windows assets.
 import { randomUUID } from 'node:crypto'
 import { dirname, join, win32 } from 'node:path'
 

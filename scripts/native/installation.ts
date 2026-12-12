@@ -12,8 +12,11 @@ import {
   type FileHandle,
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import workspace from '../../package.json'
 import { fileDigest, type FileDigest } from './artifact.ts'
 import { packagePath } from './paths.ts'
+import { cleanupOwnedTree } from './windows-cleanup.ts'
+import { cleanupAssetsForRelease } from './windows-cleanup-assets.ts'
 import {
   assertKeySetSuccessor,
   assertReleaseTrusted,
@@ -277,7 +280,24 @@ async function writeState(root: string, state: InstallationState): Promise<void>
 
 /** Remove uncommitted staging, temporary state and unreferenced release directories. */
 type RemoveTree = (path: string, force: boolean) => Promise<void>
-const removeTree: RemoveTree = (path, force) => rm(path, { recursive: true, force })
+let cleanupAssets: ReturnType<typeof cleanupAssetsForRelease> | undefined
+const removeTree: RemoveTree = async (path, force) => {
+  try {
+    await rm(path, { recursive: true, force })
+  } catch (error) {
+    if (process.platform !== 'win32' || process.arch !== 'x64' || code(error) !== 'EFAULT')
+      throw error
+    const pending = (cleanupAssets ??= cleanupAssetsForRelease(workspace.version))
+    let assets: Awaited<typeof pending>
+    try {
+      assets = await pending
+    } catch (failure) {
+      if (cleanupAssets === pending) cleanupAssets = undefined
+      throw failure
+    }
+    await cleanupOwnedTree(path, force, assets.helper, assets.bootstrap)
+  }
+}
 
 async function sweep(
   root: string,

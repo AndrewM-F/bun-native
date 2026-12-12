@@ -1,5 +1,9 @@
 import { expect, test } from 'bun:test'
-import { cleanupRequest, cleanupResult, reportCleanup } from './windows-cleanup-client.ts'
+import {
+  cleanupRequest,
+  cleanupResult,
+  reportCleanup,
+} from '../../scripts/native/windows-cleanup.ts'
 
 test('cleanup frames retain raw UTF-16 and reject unsafe targets', () => {
   const target = 'C:\\owned\\\ud800 & name'
