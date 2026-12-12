@@ -121,7 +121,9 @@ public static class CleanupBootstrap
                     using (Process child = Process.Start(info)) {
                         if (child == null) throw new InvalidOperationException("helper did not start");
                         child.StandardInput.BaseStream.Write(request, 0, request.Length);
-                        child.StandardInput.Close();
+                        // The request is binary. Closing the StreamWriter can
+                        // emit an encoding preamble after the raw frame.
+                        child.StandardInput.BaseStream.Close();
                         if (!child.WaitForExit(30000)) { child.Kill(); child.WaitForExit(); throw new TimeoutException("cleanup helper timed out"); }
                         string output = child.StandardOutput.ReadToEnd();
                         string error = child.StandardError.ReadToEnd();
