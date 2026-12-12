@@ -1,7 +1,9 @@
 //! Bounded I/O workers keep pipe reads and writes off the native UI thread.
 
 use async_channel::{Receiver, Sender};
-use bun_native_protocol::{CommandReader, Event, EventSequence, EventWriter, ValidCommand};
+use bun_native_protocol::{
+    Command, CommandReader, Event, EventSequence, EventWriter, ValidCommand,
+};
 use gpui::App;
 use std::cell::Cell;
 use std::io;
@@ -143,6 +145,11 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
                 Ok(None) => Incoming::Disconnected,
                 Err(_) => Incoming::InvalidFrame,
             };
+            if let Incoming::Command(command) = &incoming
+                && let Command::Batch { id, window_id, .. } = command.command()
+            {
+                crate::batch_trace::point("reader_received", *id, *window_id);
+            }
             let terminal = !matches!(incoming, Incoming::Command(_));
             if commands.send_blocking(incoming).is_err() || terminal {
                 break;

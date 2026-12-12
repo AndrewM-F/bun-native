@@ -13,6 +13,10 @@ on:
         description: Capture a stalled macOS x64 open for diagnosis
         type: boolean
         default: false
+      macos-batch-trace:
+        description: Capture opt-in macOS x64 batch dispatch milestones
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -216,13 +220,28 @@ jobs:
           BUN_NATIVE_STARTUP_TRACE: '1'
           BUN_NATIVE_STARTUP_LOG: '1'
           BUN_NATIVE_MACOS_OPEN_SAMPLE: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-open-sample && '1' || '0' }}
+          BUN_NATIVE_BATCH_TRACE_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-batch-trace && '1' || '0' }}
         run: |
+          if ($env:BUN_NATIVE_BATCH_TRACE_REQUESTED -eq '1') {
+            $env:BUN_NATIVE_BATCH_TRACE = Join-Path $env:NATIVE_EVIDENCE 'batch-trace.jsonl'
+          }
           python3 scripts/quality/native-platform-smoke.py `
             --output (Join-Path $env:NATIVE_EVIDENCE 'development') `
             --mode development --host-profile release --require-metal-device -- bun tests/native/platform-smoke.ts
           if ($LASTEXITCODE -ne 0) { throw 'Development native paint/lifecycle was not verified' }
           python3 scripts/quality/verify-startup-trace.py (Join-Path $env:NATIVE_EVIDENCE 'development/native.jsonl')
           if ($LASTEXITCODE -ne 0) { throw 'Development startup diagnostics were not verified' }
+          if ($env:BUN_NATIVE_BATCH_TRACE_REQUESTED -eq '1') {
+            $records = @(Get-Content -LiteralPath $env:BUN_NATIVE_BATCH_TRACE | ForEach-Object { $_ | ConvertFrom-Json -ErrorAction Stop })
+            if (@($records | Where-Object { $_.phase -eq 'record_limit' }).Count) { throw 'Batch diagnostic record limit reached' }
+            $received = @($records | Where-Object { $_.phase -eq 'reader_received' })
+            if (!$received.Count) { throw 'Batch reader marker missing' }
+            $first = $received[0]
+            $matching = @($records | Where-Object { $_.request_id -eq $first.request_id -and $_.window_id -eq $first.window_id -and $_.nonce -eq $first.nonce -and $_.pid -eq $first.pid })
+            foreach ($phase in @('batch_dispatch', 'batch_prepared', 'batch_applied', 'batch_reply_send_returned')) {
+              if (!@($matching | Where-Object { $_.phase -eq $phase }).Count) { throw "Batch diagnostic marker missing: $phase" }
+            }
+          }
       - name: Compile and inspect the exact native fixture through Bun AOT
         run: |
           $package = Join-Path $env:NATIVE_EVIDENCE 'aot-package'
