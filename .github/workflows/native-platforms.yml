@@ -389,13 +389,27 @@ jobs:
               $updateManifest = Join-Path $root 'install-update.json'
               & $env:BN_NATIVE_UPDATER manifest $payload --product dev.bun-native.cleanup --version 1.0.0 --sequence 1 --unsigned-experimental --out $updateManifest | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
               if ($LASTEXITCODE -ne 0) { throw "$($case.label) update manifest creation failed" }
+              $bundleRoot = Join-Path $root 'bundles'
+              New-Item -ItemType Directory $bundleRoot | Out-Null
+              $bundleBuilder = Join-Path $root 'bundle-builder.ts'
+              $releaseUpdateSource = (Resolve-Path 'scripts/release-update.ts').Path.Replace('\', '/')
+              (Get-Content -Raw tests/native/windows-cleanup-build.fixture).Replace('__RELEASE_UPDATE_SOURCE__', $releaseUpdateSource) | Set-Content -Encoding utf8 $bundleBuilder
+              bun --no-install $bundleBuilder $updateManifest $payload $bundleRoot $env:BN_CLEANUP_HELPER $env:BN_CLEANUP_BOOTSTRAP | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) self-contained update bundle failed" }
+              $bundled = Join-Path $bundleRoot 'dev.bun-native.cleanup-1.0.0-win32-x64'
+              $bundledUpdater = Join-Path $bundled 'bun-native-update.exe'
+              if (!(Test-Path -LiteralPath $bundledUpdater)) { throw "$($case.label) bundle updater missing" }
               $installRoot = Join-Path $root 'real-install'
               $stale = Join-Path $installRoot 'staging/partial'
               New-Item -ItemType Directory $stale -Force | Out-Null
               [IO.File]::WriteAllText((Join-Path $stale 'owned.txt'), 'owned')
-              & $env:BN_NATIVE_UPDATER install $updateManifest --payload $payload --root $installRoot --unsigned-experimental | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              & $bundledUpdater install (Join-Path $bundled 'update.json') --payload (Join-Path $bundled 'payload') --root $installRoot --unsigned-experimental | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $stale) -or !(Test-Path -LiteralPath (Join-Path $installRoot 'state.json'))) { throw "$($case.label) real AOT updater install failed" }
-              & $env:BN_NATIVE_UPDATER uninstall --root $installRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              $userData = Join-Path $installRoot 'data/keep.txt'
+              [IO.File]::WriteAllText($userData, 'keep')
+              & $bundledUpdater uninstall --root $installRoot | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $userData) -or [IO.File]::ReadAllText($userData) -ne 'keep') { throw "$($case.label) uninstall did not preserve data" }
+              & $bundledUpdater uninstall --root $installRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $installRoot)) { throw "$($case.label) installed AOT updater uninstall failed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null

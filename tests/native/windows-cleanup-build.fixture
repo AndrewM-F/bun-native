@@ -1,0 +1,10 @@
+import { readFile } from 'node:fs/promises'
+import { main } from '__RELEASE_UPDATE_SOURCE__'
+
+const [manifest, payload, output, helper, bootstrap] = process.argv.slice(2)
+if (!manifest || !payload || !output || !helper || !bootstrap)
+  throw new Error('missing cleanup bundle fixture input')
+await main(['bundle', manifest, '--payload', payload, '--out', output, '--self-contained'], async () => ({
+  helper: await readFile(helper),
+  bootstrap: await readFile(bootstrap),
+}))
