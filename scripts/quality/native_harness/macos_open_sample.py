@@ -11,19 +11,41 @@ from . import native_fault_macos as fault
 
 
 def pending_open(events):
-    """Return the last open request only while its native call has not returned."""
-    pending = None
+    """Find a flushed, unanswered open, including before native dispatch."""
+    pending, transport = None, False
     for event in events:
-        if event.get("source") != "native":
-            continue
+        source = event.get("source")
         phase = event.get("phase")
-        if phase == "open_window_enter":
-            pending = (event.get("pid"), event.get("request_id"))
-        elif phase == "open_window_returned" and pending == (
-            event.get("pid"),
-            event.get("request_id"),
-        ):
-            pending = None
+        request = event.get("request_id")
+        if source == "transport":
+            if phase == "stdin_flushed" and event.get("command") == "open":
+                host_pid = event.get("host_pid")
+                if (
+                    type(host_pid) is int
+                    and host_pid > 0
+                    and type(request) is int
+                    and request > 0
+                ):
+                    pending, transport = (host_pid, request), True
+            elif (
+                phase == "response_received"
+                and pending
+                == (
+                    event.get("host_pid"),
+                    request,
+                )
+                or phase in ("transport_failed", "transport_finished")
+            ):
+                pending, transport = None, False
+        elif source == "native":
+            if phase == "open_window_enter" and pending is None:
+                pending, transport = (event.get("pid"), request), False
+            elif (
+                phase == "open_window_returned"
+                and not transport
+                and pending == (event.get("pid"), request)
+            ):
+                pending = None
     return pending
 
 
@@ -50,6 +72,12 @@ def watch(app, host, output, nonce, stop):
             latest = fault.host_row(app, host, observed)
             if any(latest[key] != row[key] for key in ("pid", "started", "executable")):
                 raise RuntimeError("Owned host identity changed before sampling")
+            phase = "recheck_pending"
+            if (
+                pending_open(diagnostics.DRIVER.read_events(event_log, nonce, 0))
+                != pending
+            ):
+                continue
             phase = "sample"
             result = subprocess.run(
                 ["/usr/bin/sample", str(row["pid"]), "1"],
