@@ -81,7 +81,7 @@ static NSDictionary *snapshot(pid_t requested, pid_t competitor) {
     if (deadline.timeIntervalSinceNow < 0) { [timer invalidate]; return; }
     if (![[NSFileManager defaultManager] fileExistsAtPath:self.activationPath]) return;
     [self.window makeKeyAndOrderFront:nil];
-    [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps];
+    [NSRunningApplication.currentApplication activateWithOptions:NSApplicationActivateAllWindows];
     if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == getpid()) [timer invalidate];
   }];
   NSError *error = nil;
