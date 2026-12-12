@@ -125,9 +125,40 @@ jobs:
             --source-ref refs/heads/main --source-digest "$COMMIT" | tee "$RUNNER_TEMP/verification.json"
           { echo '## Linux host provenance'; echo; echo '```json'; cat "$RUNNER_TEMP/verification.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+  windows-cleanup-provenance:
+    name: Verify Windows cleanup provenance
+    needs: qualified
+    if: needs.qualified.outputs.release == 'true' && inputs['probe-npm-publishers'] != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      attestations: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install checksum-pinned Bun compiler
+        run: node scripts/install-bun.mjs --destination "$RUNNER_TEMP/bun-native-bun"
+      - name: Download the qualified Windows cleanup archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ needs.qualified.outputs.validation-run }}
+        run: gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-cleanup-x64 --dir "$RUNNER_TEMP/windows-cleanup"
+      - name: Verify exact source and hosted builder provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.qualified.outputs.commit }}
+        run: |
+          set -euo pipefail
+          bun scripts/quality/linux-provenance.ts verify "$RUNNER_TEMP/windows-cleanup/windows-cleanup-x64.zip" \
+            --repo "$GITHUB_REPOSITORY" --signer-workflow .github/workflows/native-platforms.yml \
+            --source-ref refs/heads/main --source-digest "$COMMIT" | tee "$RUNNER_TEMP/windows-cleanup-verification.json"
+
   release:
     name: Release
-    needs: [qualified, linux-provenance]
+    needs: [qualified, linux-provenance, windows-cleanup-provenance]
     # Release Please manages version metadata. A version release is not native
     # window, packaging, signing or Bun AOT acceptance; those have separate gates.
     if: needs.qualified.outputs.release == 'true' && inputs['probe-npm-publishers'] != true
@@ -156,7 +187,7 @@ jobs:
     # successful Validation. Linux x64 is the archive whose keyless provenance the
     # linux-provenance job verified. Windows is deferred (ADR 0021).
     name: Attach release host archives
-    needs: [qualified, linux-provenance, release]
+    needs: [qualified, linux-provenance, windows-cleanup-provenance, release]
     if: needs.qualified.outputs.release == 'true' && needs.release.outputs.release_created == 'true' && inputs['probe-npm-publishers'] != true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -187,7 +218,11 @@ jobs:
             fi
             cp "$archive" "$work/assets/bun-native-host-$target.tar.gz"
           done
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name windows-cleanup-x64 --dir "$work/windows-cleanup"
+          cp "$work/windows-cleanup/windows-cleanup-x64.zip" "$work/assets/bun-native-windows-cleanup-x64.zip"
+          cp "$work/windows-cleanup/windows-cleanup-x64.sigstore.json" "$work/assets/bun-native-windows-cleanup-x64.sigstore.json"
           (cd "$work/assets" && sha256sum bun-native-host-*.tar.gz > SHA256SUMS)
+          (cd "$work/assets" && sha256sum bun-native-windows-cleanup-x64.zip >> SHA256SUMS)
           cat "$work/assets/SHA256SUMS"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "$work"/assets/*
           { echo '## Release host archives'; echo; echo '```'; cat "$work/assets/SHA256SUMS"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

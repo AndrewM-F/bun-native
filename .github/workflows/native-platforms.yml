@@ -397,9 +397,11 @@ jobs:
         if: steps.cleanup-provenance.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.cleanup-provenance.outputs.bundle-path }}
         run: |
           bun scripts/quality/linux-provenance.ts verify (Join-Path $env:RUNNER_TEMP 'windows-cleanup-x64.zip') --repo $env:GITHUB_REPOSITORY --signer-workflow .github/workflows/native-platforms.yml --source-ref $env:GITHUB_REF --source-digest $env:GITHUB_SHA | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE 'cleanup-provenance.json')
           if ($LASTEXITCODE -ne 0) { throw 'Cleanup provenance verification failed' }
+          Copy-Item $env:BUNDLE (Join-Path $env:RUNNER_TEMP 'windows-cleanup-x64.sigstore.json')
       - name: Upload qualified cleanup binaries
         if: steps.cleanup-provenance.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -407,7 +409,7 @@ jobs:
           name: windows-cleanup-x64
           path: |
             ${{ runner.temp }}/windows-cleanup-x64.zip
-            ${{ steps.cleanup-provenance.outputs.bundle-path }}
+            ${{ runner.temp }}/windows-cleanup-x64.sigstore.json
           if-no-files-found: error
           retention-days: 30
       - name: Detach isolated volume
