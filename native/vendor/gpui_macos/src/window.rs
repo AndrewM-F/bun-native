@@ -673,6 +673,10 @@ struct MacWindowState {
     cursor_style: CursorStyle,
     cursor_visible: Arc<AtomicBool>,
     frame_source: FrameSource,
+    // Diagnostic-only CVDisplayLink queue-drain control; see upstream GPUI #389.
+    diagnostic_skip_next: bool,
+    diagnostic_draws: u64,
+    diagnostic_skips: u64,
     renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
@@ -1193,6 +1197,9 @@ impl MacWindow {
                     cursor_style: CursorStyle::Arrow,
                     cursor_visible,
                     frame_source,
+                    diagnostic_skip_next: false,
+                    diagnostic_draws: 0,
+                    diagnostic_skips: 0,
                     renderer,
                     request_frame_callback: None,
                     event_callback: None,
@@ -1467,6 +1474,10 @@ impl MacWindow {
 impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
+        if let Some(dir) = std::env::var_os("BN_DIAGNOSTIC_SKIP_RECORDS") {
+            let path = std::path::PathBuf::from(dir).join(format!("{}.txt", std::process::id()));
+            let _ = std::fs::write(path, format!("draws={} skipped_ticks={}\n", this.diagnostic_draws, this.diagnostic_skips));
+        }
         // `accesskit_macos::SubclassingAdapter::for_window` strong-retains the
         // window's content view, and that content view keeps the `GPUIView` it
         // hosts alive. Together with the `Rc<Mutex<MacWindowState>>` parked in
@@ -2262,10 +2273,14 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
-        if std::env::var_os("BN_DIAGNOSTIC_DRAW_POOL").is_some() {
-            autoreleasepool(|_| this.renderer.draw(scene));
-        } else {
-            this.renderer.draw(scene);
+        let started = std::time::Instant::now();
+        this.renderer.draw(scene);
+        this.diagnostic_draws += 1;
+        if std::env::var_os("BN_DIAGNOSTIC_SKIP_LONG_DRAW").is_some()
+            && matches!(&this.frame_source, FrameSource::DisplayLink(_))
+            && started.elapsed() >= std::time::Duration::from_millis(8)
+        {
+            this.diagnostic_skip_next = true;
         }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
@@ -3745,6 +3760,11 @@ extern "C" fn step(view: *mut c_void) {
     let view = view as *mut AnyObject;
     let window_state = unsafe { get_window_state(&*view) };
     let mut lock = window_state.lock();
+    if lock.diagnostic_skip_next {
+        lock.diagnostic_skip_next = false;
+        lock.diagnostic_skips += 1;
+        return;
+    }
 
     if let Some(mut callback) = lock.request_frame_callback.take() {
         let signal = match &lock.frame_source {
