@@ -306,6 +306,10 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "$($case.label) strict missing target did not return ENOENT" }
               & $env:BN_EMBEDDED_FIXTURE $embeddedTarget force | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
               if ($LASTEXITCODE -ne 0) { throw "$($case.label) forced missing target did not succeed" }
+              New-Item -ItemType Directory $embeddedTarget | Out-Null
+              [IO.File]::WriteAllText((Join-Path $embeddedTarget 'owned.txt'), 'owned')
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget strict | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $embeddedTarget)) { throw "$($case.label) strict AOT cleanup failed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
@@ -313,6 +317,8 @@ jobs:
               [IO.File]::SetAttributes($file, [IO.FileAttributes]::ReadOnly)
               $handle = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
               try {
+                & $env:BN_EMBEDDED_FIXTURE $heldRoot strict-busy | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+                if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $file)) { throw "$($case.label) AOT held-file error was not preserved" }
                 $result = & $env:BN_CLEANUP_HELPER remove force $heldRoot | ConvertFrom-Json
                 $code = $LASTEXITCODE
                 $present = Test-Path -LiteralPath $file
