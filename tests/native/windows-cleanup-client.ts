@@ -3,7 +3,14 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join, win32 } from 'node:path'
 
 export function cleanupRequest(target: string, force: boolean): Buffer {
-  if (!win32.isAbsolute(target) || target.includes('\0') || target.length > 32_767)
+  const root = win32.parse(target).root
+  if (
+    !win32.isAbsolute(target) ||
+    root === '\\' ||
+    win32.resolve(target).toLowerCase() === root.toLowerCase() ||
+    target.includes('\0') ||
+    target.length > 32_767
+  )
     throw new Error('invalid cleanup target')
   const header = Buffer.alloc(13)
   header.write('BNCLEAN1', 0, 'ascii')

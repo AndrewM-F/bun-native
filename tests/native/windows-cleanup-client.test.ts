@@ -9,7 +9,15 @@ test('cleanup frames retain raw UTF-16 and reject unsafe targets', () => {
   expect(frame.readUInt32LE(9)).toBe(target.length)
   expect(frame.subarray(13)).toEqual(Buffer.from(target, 'utf16le'))
   expect(cleanupRequest('C:\\owned', false)[8]).toBe(0)
-  for (const path of ['', 'relative', 'C:\\bad\0name', `C:\\${'x'.repeat(32_768)}`])
+  for (const path of [
+    '',
+    'relative',
+    '\\rooted-only',
+    'C:\\',
+    'C:\\sub\\..',
+    'C:\\bad\0name',
+    `C:\\${'x'.repeat(32_768)}`,
+  ])
     expect(() => cleanupRequest(path, true)).toThrow('invalid cleanup target')
 })
 
