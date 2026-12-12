@@ -130,7 +130,7 @@ if (process.env['BUN_NATIVE_STARTUP_TRACE'] === '1') {
     assert(
       logs.some(
         (record) =>
-          record['target'] === 'gpui_platform_linux::x11::window' &&
+          record['target'] === 'gpui_platform_linux::linux::x11::window' &&
           String(record['message']).startsWith('Using ')
       )
     )

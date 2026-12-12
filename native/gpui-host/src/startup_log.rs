@@ -11,6 +11,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 const MAX_RECORDS: usize = 64;
+// Prevent verbose GPU loader callbacks from exhausting the shared record budget.
+const MAX_DEBUG_RECORDS_PER_TARGET: usize = 8;
 const MAX_RECORD_BYTES: usize = 2048;
 const MAX_TOTAL_BYTES: usize = 65_536;
 const MAX_MESSAGE_BYTES: usize = 512;
@@ -18,7 +20,7 @@ const MAX_MESSAGE_BYTES: usize = 512;
 /// outside its display link's update), which a pixel read cannot tell apart
 /// from a frame that was never painted.
 const TARGETS: [&str; 5] = [
-    "gpui_platform_linux::x11::window",
+    "gpui_platform_linux::linux::x11::window",
     "gpui_renderer_wgpu::wgpu_context",
     "gpui_renderer_wgpu::wgpu_renderer",
     "gpui_platform_apple::metal_renderer",
@@ -101,6 +103,7 @@ pub(crate) fn install_from_environment() {
             .emit(json!({
                 "phase": "logger_installed", "targets": TARGETS,
                 "maximum_level": "DEBUG", "debug_targets": DEBUG_TARGETS, "max_records": MAX_RECORDS,
+                "max_debug_records_per_target": MAX_DEBUG_RECORDS_PER_TARGET,
                 "drag_only": drag_only,
                 "max_record_bytes": MAX_RECORD_BYTES, "max_total_bytes": MAX_TOTAL_BYTES,
                 "max_message_bytes": MAX_MESSAGE_BYTES,
@@ -151,6 +154,7 @@ struct Output<W> {
     records: usize,
     bytes: usize,
     drag_only: bool,
+    debug_records: [usize; DEBUG_TARGETS.len()],
 }
 
 impl<W: Write> Output<W> {
@@ -162,6 +166,7 @@ impl<W: Write> Output<W> {
             records: 0,
             bytes: 0,
             drag_only,
+            debug_records: [0; DEBUG_TARGETS.len()],
         }
     }
 
@@ -171,6 +176,16 @@ impl<W: Write> Output<W> {
             || (self.drag_only && record.target() != "bun_native::drag_entry")
         {
             return Ok(());
+        }
+        if record.level() == Level::Debug
+            && let Some(index) = DEBUG_TARGETS
+                .iter()
+                .position(|target| *target == record.target())
+        {
+            if self.debug_records[index] >= MAX_DEBUG_RECORDS_PER_TARGET {
+                return Ok(());
+            }
+            self.debug_records[index] += 1;
         }
         let mut message = BoundedMessage::default();
         let formatting = write!(message, "{}", record.args());
