@@ -3,6 +3,7 @@
 import copy
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from scripts.quality.native_harness import streaming_list as SOAK
 
@@ -70,6 +71,25 @@ def report(framework="Solid", mode="development", digest="23f90d78"):
 
 
 class StreamingListSummaryTest(unittest.TestCase):
+    def test_expected_exit_between_polls_is_not_a_premature_exit(self):
+        app = Mock()
+        app.poll.side_effect = [None, 0]
+        sample = Mock()
+        with patch.object(SOAK.time, "sleep"):
+            SOAK.wait_for_fixture_exit(app, sample)
+        self.assertEqual(app.poll.call_count, 2)
+        self.assertEqual(sample.call_count, 2)
+
+    def test_expected_exit_wait_still_times_out(self):
+        app = Mock()
+        app.poll.return_value = None
+        with (
+            patch.object(SOAK.time, "monotonic", side_effect=[0, 0, 11]),
+            patch.object(SOAK.time, "sleep"),
+            self.assertRaisesRegex(RuntimeError, "Timed out waiting for fixture exit"),
+        ):
+            SOAK.wait_for_fixture_exit(app, Mock())
+
     def test_distribution_uses_nearest_rank_and_nulls_when_empty(self):
         self.assertEqual(
             SOAK.distribution(range(1, 101)),
