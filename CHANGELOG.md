@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.38.5](https://github.com/AndrewM-F/bun-native/compare/v0.38.4...v0.38.5) (2026-12-12)
+
+
+### Bug Fixes
+
+* **test:** ignore incomplete terminal paint records ([#977](https://github.com/AndrewM-F/bun-native/issues/977)) ([2e0b18c](https://github.com/AndrewM-F/bun-native/commit/2e0b18c78d5e906996afff04394af202978f42b8))
+
+
+### Tests
+
+* **macos:** observe owned window after paint timeout ([#976](https://github.com/AndrewM-F/bun-native/issues/976)) ([dfb38c6](https://github.com/AndrewM-F/bun-native/commit/dfb38c68e6e16b61b86c7d8f95adfb343929f07e))
+
 ## [0.38.4](https://github.com/AndrewM-F/bun-native/compare/v0.38.3...v0.38.4) (2026-12-12)
 
 
