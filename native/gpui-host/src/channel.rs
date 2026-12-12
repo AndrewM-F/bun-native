@@ -2,7 +2,8 @@
 
 use async_channel::{Receiver, Sender};
 use bun_native_protocol::{
-    Command, CommandReader, Event, EventSequence, EventWriter, ValidCommand,
+    Command, CommandReader, Event, EventSequence, EventWriter, ProtocolError, RequestId,
+    ValidCommand, WindowId,
 };
 use gpui::App;
 use std::cell::Cell;
@@ -165,7 +166,7 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
                 Outgoing::Event(event) => (event, None),
                 Outgoing::Finish(event, completion) => (event, Some(completion)),
             };
-            if writer.write(&mut output, &event).is_err() {
+            if write_event(&mut writer, &mut output, &event, crate::batch_trace::point).is_err() {
                 let _ = failures.try_send(Incoming::Disconnected);
                 break;
             }
@@ -182,6 +183,35 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
             sequence: Rc::new(Cell::new(0)),
         },
     )
+}
+
+/// Trace only batch acknowledgements while preserving the writer's result.
+fn write_event(
+    writer: &mut EventWriter,
+    output: &mut impl io::Write,
+    event: &Event,
+    trace: impl Fn(&'static str, RequestId, WindowId),
+) -> Result<(), ProtocolError> {
+    let batch = match event {
+        Event::Applied { id, window_id, .. } => Some((*id, *window_id)),
+        _ => None,
+    };
+    if let Some((id, window_id)) = batch {
+        trace("writer_enter", id, window_id);
+    }
+    let result = writer.write(output, event);
+    if let Some((id, window_id)) = batch {
+        trace(
+            if result.is_ok() {
+                "writer_flushed"
+            } else {
+                "writer_failed"
+            },
+            id,
+            window_id,
+        );
+    }
+    result
 }
 
 #[cfg(test)]
@@ -202,6 +232,61 @@ mod tests {
         Event::Ack {
             id: RequestId::try_from(id).unwrap(),
         }
+    }
+
+    #[test]
+    fn batch_writer_traces_success_and_write_or_flush_failure() {
+        use std::cell::RefCell;
+        use std::io::Write;
+
+        struct Fails {
+            fail_flush: bool,
+        }
+        impl Write for Fails {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.fail_flush {
+                    Ok(bytes.len())
+                } else {
+                    Err(io::Error::other("write failed"))
+                }
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::other("flush failed"))
+            }
+        }
+        let id = RequestId::try_from(3).unwrap();
+        let window = WindowId::try_from(1).unwrap();
+        let event = Event::Applied {
+            id,
+            window_id: window,
+            tree_revision: 1,
+        };
+        let records = RefCell::new(Vec::new());
+        let trace = |phase, request, target| records.borrow_mut().push((phase, request, target));
+        let mut bytes = Vec::new();
+        write_event(&mut EventWriter::default(), &mut bytes, &event, trace).unwrap();
+        assert_eq!(
+            records.take(),
+            vec![("writer_enter", id, window), ("writer_flushed", id, window)]
+        );
+        assert_eq!(bytes.last(), Some(&b'\n'));
+        for fail_flush in [false, true] {
+            assert!(
+                write_event(
+                    &mut EventWriter::default(),
+                    &mut Fails { fail_flush },
+                    &event,
+                    trace
+                )
+                .is_err()
+            );
+            assert_eq!(
+                records.take(),
+                vec![("writer_enter", id, window), ("writer_failed", id, window)]
+            );
+        }
+        write_event(&mut EventWriter::default(), &mut Vec::new(), &ack(7), trace).unwrap();
+        assert!(records.take().is_empty());
     }
 
     #[test]
