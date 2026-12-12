@@ -8,7 +8,8 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-const MAX_RECORDS: usize = 256;
+// Diagnostic branch only: retain a full workload without per-event file I/O.
+const MAX_RECORDS: usize = 20_000;
 static TRACE: OnceLock<Option<Trace>> = OnceLock::new();
 
 struct Trace {
@@ -18,8 +19,15 @@ struct Trace {
 }
 struct State {
     file: File,
-    records: usize,
+    records: Vec<Record>,
     failed: bool,
+}
+
+struct Record {
+    phase: &'static str,
+    id: RequestId,
+    window_id: WindowId,
+    elapsed_ns: u128,
 }
 
 impl Trace {
@@ -40,7 +48,7 @@ impl Trace {
             nonce,
             inner: Mutex::new(State {
                 file,
-                records: 0,
+                records: Vec::with_capacity(MAX_RECORDS),
                 failed: false,
             }),
         })
@@ -49,19 +57,34 @@ impl Trace {
         let Ok(mut state) = self.inner.lock() else {
             return;
         };
-        if state.failed || state.records >= MAX_RECORDS {
+        if state.failed || state.records.len() >= MAX_RECORDS {
             return;
         }
-        state.records += 1;
-        let phase = if state.records == MAX_RECORDS {
+        let phase = if state.records.len() + 1 == MAX_RECORDS {
             "record_limit"
         } else {
             phase
         };
-        let record = json!({"stage":"batch-diagnostic", "nonce":self.nonce, "pid":std::process::id(), "clock":"host_monotonic_relative", "elapsed_ns":self.started.elapsed().as_nanos().to_string(), "index":state.records, "phase":phase, "request_id":id, "window_id":window_id});
-        if writeln!(state.file, "{record}").is_err() {
-            state.failed = true;
-            eprintln!("Bun Native batch diagnostic unavailable");
+        state.records.push(Record {
+            phase,
+            id,
+            window_id,
+            elapsed_ns: self.started.elapsed().as_nanos(),
+        });
+    }
+
+    fn write(&self) {
+        let Ok(mut state) = self.inner.lock() else {
+            return;
+        };
+        let records = std::mem::take(&mut state.records);
+        for (index, item) in records.into_iter().enumerate() {
+            let record = json!({"stage":"batch-diagnostic", "nonce":self.nonce, "pid":std::process::id(), "clock":"host_monotonic_relative", "elapsed_ns":item.elapsed_ns.to_string(), "index":index + 1, "phase":item.phase, "request_id":item.id, "window_id":item.window_id});
+            if writeln!(state.file, "{record}").is_err() {
+                state.failed = true;
+                eprintln!("Bun Native batch diagnostic unavailable");
+                break;
+            }
         }
     }
 }
@@ -89,6 +112,12 @@ pub(crate) fn install_from_environment() {
 pub(crate) fn point(phase: &'static str, id: RequestId, window_id: WindowId) {
     if let Some(Some(trace)) = TRACE.get() {
         trace.point(phase, id, window_id);
+    }
+}
+
+pub(crate) fn write() {
+    if let Some(Some(trace)) = TRACE.get() {
+        trace.write();
     }
 }
 
@@ -125,6 +154,7 @@ mod tests {
         for _ in 0..MAX_RECORDS {
             trace.point("batch_dispatch", id, window);
         }
+        trace.write();
         drop(trace);
         let data = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();

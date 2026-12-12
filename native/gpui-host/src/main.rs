@@ -132,6 +132,7 @@ fn main() {
                     budget_exhausted = commands_in_turn >= COMMANDS_PER_TURN
                         || executor.now() - turn_started >= COMMAND_TIME_BUDGET;
                 }
+                crate::batch_trace::write();
                 phases::write();
             })
             .detach();
