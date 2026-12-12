@@ -3,6 +3,11 @@
 ## [0.38.1](https://github.com/AndrewM-F/bun-native/compare/v0.38.0...v0.38.1) (2026-12-12)
 
 
+### Bug Fixes
+
+* **updater:** compile standalone update and launcher tools with Bun AOT ([#960](https://github.com/AndrewM-F/bun-native/pull/960)) ([0ee52e0](https://github.com/AndrewM-F/bun-native/commit/0ee52e00430f0b698cdb7dfc1a50424ff86d60b9))
+
+
 ### Maintenance
 
 * **ci:** upgrade mount benchmark setup-python ([#959](https://github.com/AndrewM-F/bun-native/issues/959)) ([7bb6c15](https://github.com/AndrewM-F/bun-native/commit/7bb6c15db55442833835cb1148f327617433db47))
