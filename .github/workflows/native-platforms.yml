@@ -211,8 +211,14 @@ jobs:
           install: 'false'
       - name: Build prototype and run local policy tests
         run: |
-          bun test tests/native/windows-cleanup-client.test.ts
-          if ($LASTEXITCODE -ne 0) { throw 'Cleanup client tests failed' }
+          $unit = Join-Path $env:RUNNER_TEMP 'cleanup-client-unit'
+          New-Item -ItemType Directory $unit | Out-Null
+          Copy-Item tests/native/windows-cleanup-client*.ts $unit
+          Push-Location $unit
+          try {
+            bun test windows-cleanup-client.test.ts
+            if ($LASTEXITCODE -ne 0) { throw 'Cleanup client tests failed' }
+          } finally { Pop-Location }
           cargo test --locked -p bun-native-windows-services cleanup_ -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Cleanup policy tests failed' }
           cargo build --locked --release -p bun-native-windows-services --example cleanup_helper
