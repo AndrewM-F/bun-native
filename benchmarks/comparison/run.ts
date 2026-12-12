@@ -29,6 +29,7 @@ import {
 import toolchain from '../../toolchain.json'
 import { kernel32, ProcessTreeSampler, windowsLoad } from './windows-processes.ts'
 import { setComparisonOutcome } from './outcome.ts'
+import { recordLoad } from './load-evidence.ts'
 
 const ADAPTERS = ['core', 'solid', 'react'] as const
 const MODES = ['development', 'aot'] as const
@@ -563,7 +564,7 @@ async function runInput(build: Built, name: string, trial: number) {
   const path = join(inputDirectory, `${name}.json`)
   const evidence = join(inputDirectory, name)
   const nonce = crypto.randomUUID()
-  loads[name] = loadAverage()
+  recordLoad(join(output, 'load-before-launch.jsonl'), loads, name, loadAverage)
   const argv = [
     'python3',
     INPUT_DRIVER,
@@ -639,7 +640,7 @@ async function run(build: Built, name: string, trial: number, warmup: boolean) {
   assert.deepEqual(await digest(build.argv.at(-1)!), build.artifact, 'Artifact changed')
   const path = join(launchesDirectory, `${name}.json`)
   const nonce = crypto.randomUUID()
-  loads[name] = loadAverage()
+  recordLoad(join(output, 'load-before-launch.jsonl'), loads, name, loadAverage)
   const processResult = await launch(
     name,
     [...build.argv, ...workloadArguments(path, nonce, build.mode, false)],

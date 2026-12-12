@@ -31,7 +31,13 @@ The methodology, equivalence rules and statistics are in
 
 The controller requires the checksum-pinned Bun, absolute `--host` and `--output`
 paths, `--host-profile dev` or `release`, and an output directory that does not
-exist yet. On Linux, run it inside the private display session:
+exist yet.
+
+Each pre-launch load observation is also appended to `load-before-launch.jsonl`
+before the timed process starts. This file survives an interrupted controller;
+an incomplete run still cannot be exported or treated as a passing comparison.
+
+On Linux, run it inside the private display session:
 
 ```sh
 cargo build --locked --release -p bun-native-host
