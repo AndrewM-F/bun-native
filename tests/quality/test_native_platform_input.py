@@ -251,6 +251,20 @@ class MacInputTests(unittest.TestCase):
                 if error is RuntimeError:
                     self.assertNotIsInstance(raised.exception, INPUT.InputUnavailable)
 
+    def test_observe_status_preserves_not_ready_reason_without_input_authority(self):
+        self.driver(
+            self.result({"status": "ready", "application": "app-1"}),
+            self.result(
+                {"status": "not-ready", "reason": "No owned onscreen native window yet"}
+            ),
+        )
+        mac = INPUT.MacInput(1, "/host")
+        self.assertEqual(
+            mac.observe_status("Fixture"),
+            {"status": "not-ready", "reason": "No owned onscreen native window yet"},
+        )
+        self.assertIsNone(mac.state)
+
     def test_observe_requires_a_stable_application_identity(self):
         self.driver(
             self.result({"status": "ready", "application": "app-1"}),

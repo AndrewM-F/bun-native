@@ -717,15 +717,28 @@ class MacPaintFailureObservationTests(unittest.TestCase):
         self, make, sleep
     ):
         app = mock.Mock(pid=42)
-        make.return_value.observe.side_effect = [None, {"status": "ready"}, None]
+        make.return_value.observe_status.side_effect = [
+            {"status": "not-ready", "reason": "No owned onscreen native window yet"},
+            {"status": "ready"},
+            {"status": "not-ready", "reason": "No matching native child yet"},
+        ]
         result = SMOKE.sample_macos_paint_visibility(app, Path("/host"), 2)
         make.assert_called_once_with(42, Path("/host"))
-        self.assertEqual(make.return_value.observe.call_count, 3)
-        make.return_value.observe.assert_called_with("Bun Native platform smoke 2")
+        self.assertEqual(make.return_value.observe_status.call_count, 3)
+        make.return_value.observe_status.assert_called_with(
+            "Bun Native platform smoke 2"
+        )
         self.assertEqual(sleep.call_count, 2)
         self.assertEqual(
             result["samples"],
-            [{"status": "not-ready"}, {"status": "ready"}, {"status": "not-ready"}],
+            [
+                {
+                    "status": "not-ready",
+                    "reason": "No owned onscreen native window yet",
+                },
+                {"status": "ready"},
+                {"status": "not-ready", "reason": "No matching native child yet"},
+            ],
         )
         make.return_value.close.assert_called_once()
 

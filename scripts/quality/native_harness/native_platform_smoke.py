@@ -324,9 +324,8 @@ def sample_macos_paint_visibility(app, host, cycle):
     try:
         observer = OS_INPUT.MacInput(app.pid, host)
         for index in range(3):
-            observation = observer.observe(f"Bun Native platform smoke {cycle}")
             samples.append(
-                observation if observation is not None else {"status": "not-ready"}
+                observer.observe_status(f"Bun Native platform smoke {cycle}")
             )
             if index < 2:
                 time.sleep(0.1)
