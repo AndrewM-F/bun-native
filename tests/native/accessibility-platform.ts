@@ -525,6 +525,45 @@ try {
     resizes: resizes.map(({ ratio, source }) => ({ ratio, source })),
   })
 
+  // After a layout change, the platform range and the resize action must
+  // agree on the new pane space, not the previous frame's measurement.
+  if (mac) {
+    const checked: Array<{ width: number; ratio: number }> = []
+    for (const [width, ratio] of [
+      [360, 0.5],
+      [600, 0.4],
+      [360, 0.5],
+      [600, 0.4],
+    ] as const) {
+      const minimum = MIN_PANE / (width - DIVIDER)
+      const previous = resizes.length
+      await window.batch((batch) =>
+        batch.set(nodes.split, {
+          kind: 'split',
+          ratio,
+          min_size: MIN_PANE,
+          accessible_label: 'Sidebar',
+          style: { width, height: 180, flex_shrink: 0 },
+        })
+      )
+      await poll(`divider width ${width}`, (tree) => {
+        const current = find(tree, 'separator', 'Sidebar')
+        return (
+          typeof current?.minimum === 'number' &&
+          Math.abs(current.minimum - minimum * 100) < 1e-3 &&
+          typeof current.maximum === 'number' &&
+          Math.abs(current.maximum - (1 - minimum) * 100) < 1e-3
+        )
+      })
+      await must('separator', 'Sidebar', 'number', '1')
+      await waitFor(() => resizes.length > previous, `AT resize after width ${width}`)
+      assert.equal(resizes.length, previous + 1, 'one resize per assistive request')
+      near(resizes[previous]!.ratio, minimum, 'AT resize uses current pane size', 1e-9)
+      checked.push({ width, ratio: resizes[previous]!.ratio })
+    }
+    record('resizedAssistiveDivider', checked)
+  }
+
   // A modal dialog opened by an AT press: the platform sees it named and
   // nothing beneath it; closing it brings the content back.
   await must('push-button', 'Open dialog', 'press')
