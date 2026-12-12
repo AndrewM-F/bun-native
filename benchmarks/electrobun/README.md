@@ -66,3 +66,12 @@ failures and screenshots; they require a hosted macOS runner and paths within it
 temporary directory. Capture timing includes observer
 overhead and is not physical display presentation. Matching the displayed fixture
 does not establish complete workload equivalence or a market-wide ranking.
+
+For a separate sampler-impact control, dispatch with `visible-pairs=0` and
+`resource-overhead=true`. Four randomized sampled/unsampled pairs per system
+retain the launch order, per-run evidence and descriptive timing differences.
+The sampler reports CPU deltas and sampled summed RSS for the verified owned
+process tree. Summed RSS can double-count shared pages; sampling can miss peaks
+and short-lived children. WebKit XPC helpers are not attributed. The control
+measures capture and verification timing, not physical presentation, and does
+not establish a product ranking.
