@@ -17,7 +17,7 @@ use crate::wide::terminated;
 use std::ffi::{OsStr, OsString, c_void};
 use std::io;
 use std::mem::{offset_of, size_of};
-use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::windows::ffi::OsStringExt as _;
 use std::os::windows::io::{
     AsHandle as _, AsRawHandle as _, BorrowedHandle, FromRawHandle as _, OwnedHandle,
 };

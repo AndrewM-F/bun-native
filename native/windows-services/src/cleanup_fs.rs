@@ -1,6 +1,8 @@
 //! Handle-relative removal of owned Windows trees.
 
 use super::*;
+use std::os::windows::ffi::OsStrExt as _;
+use std::os::windows::io::{AsHandle as _, AsRawHandle as _};
 
 fn open_cleanup(
     parent: BorrowedHandle<'_>,
@@ -234,6 +236,7 @@ pub fn remove_owned_tree(path: &Path, force: bool) -> io::Result<()> {
 mod cleanup_restore_tests {
     use super::*;
     use crate::cleanup_policy::DeleteEntry;
+    use std::os::windows::io::AsHandle as _;
 
     struct FailAfterClear<'a>(CleanupDelete<'a>);
     impl DeleteEntry for FailAfterClear<'_> {
