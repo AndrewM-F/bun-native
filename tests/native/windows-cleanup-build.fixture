@@ -1,10 +1,18 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { main } from '__RELEASE_UPDATE_SOURCE__'
 
 const [manifest, payload, output, helper, bootstrap] = process.argv.slice(2)
 if (!manifest || !payload || !output || !helper || !bootstrap)
   throw new Error('missing cleanup bundle fixture input')
-await main(['bundle', manifest, '--payload', payload, '--out', output, '--self-contained'], async () => ({
+const args = ['bundle', manifest, '--payload', payload, '--out', output, '--self-contained']
+try {
+  await main(args, async () => { throw new Error('injected asset download failure') })
+  throw new Error('failed asset download was accepted')
+} catch (error) {
+  if (!(error instanceof Error) || error.message !== 'injected asset download failure') throw error
+}
+if ((await readdir(output)).length) throw new Error('failed download left a partial bundle')
+await main(args, async () => ({
   helper: await readFile(helper),
   bootstrap: await readFile(bootstrap),
 }))
