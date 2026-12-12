@@ -7,7 +7,6 @@ import { fileDigest } from '../../scripts/native/artifact.ts'
 import { compileApplication } from '../../scripts/native/compile.ts'
 import { inspectBunExecutable } from '../../scripts/native/inspect.ts'
 import { inspectBunRuntime } from '../../scripts/native/inspect-runtime.ts'
-import { main as updateMain } from '../../scripts/release-update.ts'
 import { cleanup, repository, temporary } from './update-fixture.ts'
 
 afterEach(cleanup)
@@ -246,8 +245,10 @@ test('the compiled verifying launcher starts the current release and refuses a m
   const work = await temporary()
   const root = join(work, 'install')
   const launcher = join(work, `launcher${suffix}`)
-  if (windows) await updateMain(['launcher', '--out', launcher], testCleanupAssets)
-  else ok('launcher', '--out', launcher)
+  if (windows) {
+    const { main } = await import('../../scripts/release-update.ts')
+    await main(['launcher', '--out', launcher], testCleanupAssets)
+  } else ok('launcher', '--out', launcher)
   expect(cli('launcher', '--out', launcher).err).toContain('already exists')
   const payload = await executableBuild('one')
   const manifest = join(work, 'one.json')
@@ -425,13 +426,14 @@ test('a self-contained bundle installs, integrates and starts without Bun or the
     keySet,
   ]
   if (windows) {
+    const { main } = await import('../../scripts/release-update.ts')
     await expect(
-      updateMain(bundleArgs, async () => {
+      main(bundleArgs, async () => {
         throw new Error('asset download failed')
       })
     ).rejects.toThrow('asset download failed')
     expect(await readdir(bundles)).toEqual([])
-    await updateMain(bundleArgs, testCleanupAssets)
+    await main(bundleArgs, testCleanupAssets)
   } else ok(...bundleArgs)
   const [name] = await readdir(bundles)
   const bundle = join(bundles, name!)

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {
+  cleanupAssetsForRelease,
   embeddedCleanupAssets,
   releaseCleanupAssets,
 } from '../../scripts/native/windows-cleanup-assets.ts'
@@ -54,4 +55,10 @@ test('cleanup assets are bounded, release-scoped and checked against exact diges
   } finally {
     server.stop(true)
   }
+})
+
+test('release cleanup rejects an invalid version before fetching', async () => {
+  await expect(cleanupAssetsForRelease('invalid')).rejects.toThrow(
+    'invalid cleanup release version'
+  )
 })

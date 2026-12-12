@@ -13,7 +13,6 @@ import { join } from 'node:path'
 import { crc32, deflateRawSync, gunzipSync, gzipSync, inflateRawSync } from 'node:zlib'
 import toolchain from '../../toolchain.json'
 import { fileDigest } from '../../scripts/native/artifact.ts'
-import { main as updateMain } from '../../scripts/release-update.ts'
 import { createBundle } from '../../scripts/native/installer.ts'
 import {
   createInstaller,
@@ -474,12 +473,13 @@ test('an installer image installs and starts through its own script and launcher
     '--key-set',
     join(work, 'keys.json'),
   ]
-  if (windows)
-    await updateMain(bundleArgs, async () => ({
+  if (windows) {
+    const { main } = await import('../../scripts/release-update.ts')
+    await main(bundleArgs, async () => ({
       helper: Buffer.from('fixture helper'),
       bootstrap: Buffer.from('fixture bootstrap'),
     }))
-  else update(...bundleArgs)
+  } else update(...bundleArgs)
   const [bundle] = await readdir(bundles)
   const installers = join(work, 'installers')
   await mkdir(installers)
