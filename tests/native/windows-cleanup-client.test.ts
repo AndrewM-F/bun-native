@@ -1,5 +1,6 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, spyOn, test } from 'bun:test'
 import {
+  cleanupOwnedTree,
   cleanupRequest,
   cleanupResult,
   reportCleanup,
@@ -75,5 +76,86 @@ test.if(process.platform === 'win32')('loaded system module is independent of Sy
   } finally {
     if (original === undefined) delete process.env['SystemRoot']
     else process.env['SystemRoot'] = original
+  }
+})
+
+test('cleanup transport bounds output and passes assets as data', async () => {
+  const report = spyOn(process.report, 'getReport').mockReturnValue({
+    sharedObjects: ['C:\\Windows\\System32\\ntdll.dll'],
+  } as never)
+  let payload = ''
+  let killed = 0
+  let output = '{"status":"removed"}'
+  const stream = (value: string) =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(value))
+        controller.close()
+      },
+    })
+  const spawn = spyOn(Bun, 'spawn').mockImplementation((() => ({
+    stdin: { write: (value: string) => (payload = value), end() {} },
+    stdout: stream(output),
+    stderr: stream(''),
+    exited: Promise.resolve(0),
+    kill: () => killed++,
+  })) as never)
+  try {
+    await cleanupOwnedTree('C:\\owned\\tree', true, Buffer.from('helper'), Buffer.from('assembly'))
+    const sent = JSON.parse(payload) as Record<string, string>
+    expect(Buffer.from(sent['helper']!, 'base64').toString()).toBe('helper')
+    expect(Buffer.from(sent['assembly']!, 'base64').toString()).toBe('assembly')
+    expect(Buffer.from(sent['request']!, 'base64').subarray(0, 8).toString()).toBe('BNCLEAN1')
+    expect(spawn.mock.calls[0]![0][0]).toBe(
+      'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+    )
+    output = 'x'.repeat(8193)
+    await expect(
+      cleanupOwnedTree('C:\\owned\\tree', true, Buffer.from('helper'), Buffer.from('assembly'))
+    ).rejects.toThrow('cleanup output exceeded bound')
+    await expect(
+      cleanupOwnedTree('C:\\owned\\tree', true, Buffer.alloc(0), Buffer.from('x'))
+    ).rejects.toThrow('invalid cleanup assets')
+    expect(killed).toBe(2)
+  } finally {
+    spawn.mockRestore()
+    report.mockRestore()
+  }
+})
+
+test('cleanup timeout terminates a stalled bootstrap', async () => {
+  jest.useFakeTimers()
+  const report = spyOn(process.report, 'getReport').mockReturnValue({
+    sharedObjects: ['C:\\Windows\\System32\\ntdll.dll'],
+  } as never)
+  let finish!: (code: number) => void
+  const exited = new Promise<number>((resolve) => (finish = resolve))
+  let killed = 0
+  const stream = () =>
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close()
+      },
+    })
+  const spawn = spyOn(Bun, 'spawn').mockImplementation((() => ({
+    stdin: { write() {}, end() {} },
+    stdout: stream(),
+    stderr: stream(),
+    exited,
+    kill: () => {
+      killed++
+      finish(1)
+    },
+  })) as never)
+  try {
+    const pending = cleanupOwnedTree('C:\\owned\\tree', true, Buffer.from('h'), Buffer.from('b'))
+    const rejection = expect(pending).rejects.toThrow('invalid cleanup result')
+    jest.advanceTimersByTime(35_000)
+    await rejection
+    expect(killed).toBe(2)
+  } finally {
+    spawn.mockRestore()
+    report.mockRestore()
+    jest.useRealTimers()
   }
 })

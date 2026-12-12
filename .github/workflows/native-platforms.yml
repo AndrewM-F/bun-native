@@ -852,9 +852,19 @@ jobs:
           } else {
             & ./scripts/signing/windows-identity.ps1 -Mode provision -Work $work
           }
+      - name: Build Windows cleanup assets for signed template
+        id: signed-cleanup-assets
+        if: ${{ matrix.shard == 1 && runner.os == 'Windows' && (!cancelled() && steps.signing-identity.outcome == 'success') }}
+        run: |
+          cargo build --locked --release -p bun-native-windows-services --example cleanup_helper
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup helper build failed' }
+          $csc = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $bootstrap = Join-Path $env:RUNNER_TEMP 'signed-template-cleanup-bootstrap.dll'
+          & $csc /nologo /warnaserror /optimize+ /target:library "/out:$bootstrap" (Resolve-Path 'tests/native/windows-cleanup-bootstrap.cs').Path
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup bootstrap build failed' }
       - name: Sign, bundle and package the template AOT application (#249)
         id: signed-template
-        if: ${{ matrix.shard == 1 && (!cancelled() && steps.signing-identity.outcome == 'success') }}
+        if: ${{ matrix.shard == 1 && (!cancelled() && steps.signing-identity.outcome == 'success') && (runner.os != 'Windows' || steps.signed-cleanup-assets.outcome == 'success') }}
         timeout-minutes: 12
         run: |
           $work = Join-Path $env:RUNNER_TEMP 'signed-template'
@@ -888,7 +898,13 @@ jobs:
           Invoke-Logged manifest-2.log bun scripts/release-update.ts manifest $build --product $product --version 1.0.2 --sequence 2 --signed --out $second
           Invoke-Logged sign-update-1.log bun scripts/release-update.ts sign $first --private-key $key --keyed
           Invoke-Logged sign-update-2.log bun scripts/release-update.ts sign $second --private-key $key --keyed
-          Invoke-Logged bundle.log bun scripts/release-update.ts bundle $first --payload $build --out $bundles --self-contained --key-set $keys
+          if ($IsWindows) {
+            $helper = (Resolve-Path 'target/release/examples/cleanup_helper.exe').Path
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'signed-template-cleanup-bootstrap.dll'
+            Invoke-Logged bundle.log bun tests/native/windows-cleanup-signed-bundle.ts $first $build $bundles $keys $helper $bootstrap
+          } else {
+            Invoke-Logged bundle.log bun scripts/release-update.ts bundle $first --payload $build --out $bundles --self-contained --key-set $keys
+          }
           $bundle = @(Get-ChildItem -Directory -LiteralPath $bundles)[0].FullName
           Invoke-Logged sign-bundle.json bun scripts/release-package.ts sign $bundle @signing
           $format = if ($IsMacOS) { 'dmg' } else { 'zip' }
