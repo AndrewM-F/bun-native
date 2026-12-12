@@ -1,0 +1,39 @@
+name: Windows guard layout control
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-guard-layout-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  control:
+    name: Source-matched guard and layout controls
+    if: vars.CI_BILLING_PAUSED == 'false'
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Build and compare matched controls
+        shell: pwsh
+        run: |
+          python benchmarks/protocol/guard-layout-control.py "$env:RUNNER_TEMP/guard-layout"
+          if ($LASTEXITCODE -ne 0) { throw 'Guard layout control failed' }
+      - name: Retain control evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-guard-layout
+          path: ${{ runner.temp }}/guard-layout/*.json
+          if-no-files-found: warn
+          retention-days: 30
