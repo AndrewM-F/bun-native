@@ -65,7 +65,7 @@ It returns the absolute `executable`, the release `directory`, the `data` direct
 
 ## Verified launcher and application health
 
-`release-update.ts launch --root R [-- args]` runs this contract and then starts the application. `release-update.ts launcher --out PATH` compiles the same code (`scripts/native/verified-launcher.ts`) with `bun build --compile` into a standalone executable for the build machine's platform. `integrate --verified-launcher PATH` installs it as `bin/<product>` (`bin/<product>.exe` on Windows) in place of the pointer script. The menu entries start it, and the macOS `.app` wrapper delegates to it, because the launcher derives the installation root from its own location. On every start the launcher does the following:
+`release-update.ts launch --root R [-- args]` runs this contract and then starts the application. `release-update.ts launcher --out PATH` compiles the same code (`scripts/native/verified-launcher.ts`) with `bun compile --trim` into a standalone AOT executable for the build machine's platform. `integrate --verified-launcher PATH` installs it as `bin/<product>` (`bin/<product>.exe` on Windows) in place of the pointer script. The menu entries start it, and the macOS `.app` wrapper delegates to it, because the launcher derives the installation root from its own location. On every start the launcher does the following:
 
 1. It resolves the release with `launch`. That counts a pending start, or rolls back an unconfirmed release and says so on stderr.
 2. It applies the key set persisted by the last accepted rotation, or the `--key-set` bootstrap set from the CLI.

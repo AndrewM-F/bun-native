@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import toolchain from '../../toolchain.json'
 import { fileDigest } from '../../scripts/native/artifact.ts'
 import { compileApplication } from '../../scripts/native/compile.ts'
+import { inspectBunExecutable } from '../../scripts/native/inspect.ts'
+import { inspectBunRuntime } from '../../scripts/native/inspect-runtime.ts'
 import { cleanup, repository, temporary } from './update-fixture.ts'
 
 afterEach(cleanup)
@@ -358,6 +360,11 @@ test('a self-contained bundle installs, integrates and starts without Bun or the
     ].sort()
   )
   expect(await readFile(join(bundle, 'README.txt'), 'utf8')).toContain('--key-set keys.json')
+  for (const executable of [`bun-native-update${suffix}`, `launcher${suffix}`]) {
+    const bytes = await readFile(join(bundle, executable))
+    expect(inspectBunExecutable(bytes).hasCompiledProgram).toBe(true)
+    expect(inspectBunRuntime(bytes)).toMatchObject({ jit: 'unused', interpreter: 'unused' })
+  }
 
   // Run from inside the bundle with no Bun on PATH, as on a clean machine.
   const root = join(work, 'install')

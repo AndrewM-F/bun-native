@@ -54,7 +54,7 @@ Newly generated launchers create a unique lease before starting the application 
 
 `bundle` creates a new `<product>-<version>-<os>-<architecture>` directory inside an existing output directory and refuses one that already exists. It contains `update.json`, `update.json.sig` when the manifest is signed, `payload/` and a `README.txt` that labels the package unsigned at the OS level. Each payload file is checked against the manifest as it is copied. An `ed25519` manifest without a signature, or an unsigned manifest with one, is rejected. The signature is copied, not verified. Archive the directory with the platform's `tar` or zip tool.
 
-`bundle --self-contained` also compiles the update tool into `bun-native-update` and the verifying launcher into `launcher` (each with `.exe` on Windows). Both are standalone executables for the build machine, so the release target must match it. With `--key-set keys.json`, the bootstrap key set is copied in too. The README then gives commands that need neither Bun nor this repository on the target:
+`bundle --self-contained` also compiles the update tool into `bun-native-update` and the verifying launcher into `launcher` (each with `.exe` on Windows). Both are standalone Bun AOT executables for the build machine, so the release target must match it. The builder inspects each executable and rejects one that lacks the compiled program or retains the JIT or interpreter. With `--key-set keys.json`, the bootstrap key set is copied in too. The README then gives commands that need neither Bun nor this repository on the target:
 
 ```sh
 ./bun-native-update install update.json --payload payload --root ~/Apps/example --key-set keys.json
