@@ -89,7 +89,7 @@ static NSDictionary *sample(pid_t root, NSString *rootStart, const char *rootIma
     pid_t pid = (pid_t)rows[i].info.pbi_pid;
     if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &task, sizeof(task)) != (int)sizeof(task) ||
         proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &verify, sizeof(verify)) != (int)sizeof(verify) ||
-        ![identity(&verify) isEqualToString:identity(&rows[i].info)] || verify.pbi_ppid != rows[i].info.pbi_ppid) { free(rows); return nil; }
+        ![identity(&verify) isEqualToString:identity(&rows[i].info)] || verify.pbi_ppid != rows[i].info.pbi_ppid || verify.pbi_uid != getuid()) { free(rows); return nil; }
     NSString *user = counter(task.pti_total_user, base), *system = counter(task.pti_total_system, base);
     if (!user || !system) { free(rows); return nil; }
     if (pid == host) hostOwned = true;
@@ -98,7 +98,7 @@ static NSDictionary *sample(pid_t root, NSString *rootStart, const char *rootIma
                             @"rssBytes": @(task.pti_resident_size), @"userNs": user, @"systemNs": system }];
   }
   free(rows);
-  if (!hostOwned) return nil;
+  if (!hostOwned || !image_matches(root, rootImage) || !image_matches(host, hostImage)) return nil;
   uint64_t after = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
   return @{ @"phase": phase, @"monotonicNs": [NSString stringWithFormat:@"%llu", (unsigned long long)after],
             @"scanDurationNs": [NSString stringWithFormat:@"%llu", (unsigned long long)(after-before)], @"processes": processes };

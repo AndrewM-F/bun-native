@@ -77,6 +77,35 @@ def main():
             root_identity, child_identity = ident(process.pid), ident(child)
             if child_identity["parent"] != process.pid:
                 raise RuntimeError("Calibration child is not owned")
+            # A reused start identity or unexpected executable must fail closed
+            # before the helper emits a ready marker or any process samples.
+            for label, root_created, host_image in (
+                ("wrong-start", "0:0", child_identity["image"]),
+                ("wrong-image", root_identity["created"], str(args.helper.resolve())),
+            ):
+                paths = [
+                    root / f"{label}-{name}"
+                    for name in ("log", "ready", "trigger", "ack", "stop", "meta")
+                ]
+                attempt = subprocess.run(
+                    [
+                        str(args.helper),
+                        str(process.pid),
+                        root_created,
+                        root_identity["image"],
+                        str(child),
+                        child_identity["created"],
+                        host_image,
+                        *(str(p) for p in paths),
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                    timeout=5,
+                    check=False,
+                )
+                if attempt.returncode == 0 or paths[1].exists():
+                    raise RuntimeError(f"Sampler accepted {label} identity")
+
             log, ready, trigger, ack, stop, meta = [
                 root / name
                 for name in (

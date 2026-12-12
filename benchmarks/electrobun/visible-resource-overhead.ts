@@ -155,7 +155,7 @@ writeFileSync(
       completed: observations.length,
       summaries,
       scope:
-        'Randomized paired hosted-VM controls, descriptive only. Timing is capture/verification, not physical presentation. Sampled process-tree RSS is a lower bound; short-lived children and WebKit XPC helpers may be missed.',
+        'Randomized paired hosted-VM controls, descriptive only. Timing is capture/verification, not physical presentation. Peak is sampled summed RSS: peaks can be missed and shared pages double-counted; short-lived children and WebKit XPC helpers may be missed.',
     },
     null,
     2
