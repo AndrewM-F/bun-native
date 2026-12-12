@@ -276,11 +276,18 @@ async function writeState(root: string, state: InstallationState): Promise<void>
 }
 
 /** Remove uncommitted staging, temporary state and unreferenced release directories. */
-async function sweep(root: string, state: InstallationState | null): Promise<string[]> {
+type RemoveTree = (path: string) => Promise<void>
+const removeTree: RemoveTree = (path) => rm(path, { recursive: true, force: true })
+
+async function sweep(
+  root: string,
+  state: InstallationState | null,
+  remove: RemoveTree = removeTree
+): Promise<string[]> {
   const removed: string[] = []
   const keep = new Set([state?.current.directory, state?.previous?.directory])
   for (const name of await readdir(join(root, 'staging'))) {
-    await rm(join(root, 'staging', name), { recursive: true, force: true })
+    await remove(join(root, 'staging', name))
     removed.push(`staging/${name}`)
   }
   for (const name of await readdir(join(root, 'versions')))
@@ -290,7 +297,7 @@ async function sweep(root: string, state: InstallationState | null): Promise<str
         throw error
       })
       if (leases.length) continue
-      await rm(join(root, 'versions', name), { recursive: true, force: true })
+      await remove(join(root, 'versions', name))
       removed.push(`versions/${name}`)
     }
   for (const name of await readdir(root))
@@ -343,10 +350,13 @@ export async function acquireReleaseLease(
 }
 
 /** Discard interrupted installation work. Committed releases and data are untouched. */
-export async function recover(root: string): Promise<string[]> {
+export async function recover(
+  root: string,
+  options: { removeTree?: RemoveTree } = {}
+): Promise<string[]> {
   return locked(root, async (directory) => {
     await rm(join(directory, 'uninstalling'), { force: true })
-    return sweep(directory, await readState(directory))
+    return sweep(directory, await readState(directory), options.removeTree)
   })
 }
 

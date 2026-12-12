@@ -1,0 +1,15 @@
+// The workflow replaces this placeholder with the actual installation source path.
+import { recover } from '__INSTALLATION_SOURCE__'
+import helperPath from './cleanup-helper.exe' with { type: 'file' }
+import bootstrapPath from './cleanup-bootstrap.dll' with { type: 'file' }
+import { cleanupOwnedTree } from './windows-cleanup-client.ts'
+
+const root = process.argv[2]
+if (!root) throw new Error('missing installation root')
+const helper = Buffer.from(await Bun.file(helperPath).arrayBuffer())
+const bootstrap = Buffer.from(await Bun.file(bootstrapPath).arrayBuffer())
+const removed = await recover(root, {
+  removeTree: (path: string) => cleanupOwnedTree(path, true, helper, bootstrap),
+})
+if (!removed.includes('staging/partial')) throw new Error('staging cleanup was not exercised')
+console.log(JSON.stringify({ removed }))

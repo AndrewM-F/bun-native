@@ -80,6 +80,26 @@ test('the current pointer follows install and rollback and is repaired by recove
   expect(await pointer()).toBe(`${state.previous!.directory}\n`)
 })
 
+test('recovery uses its owned-tree remover only for staging and unreferenced releases', async () => {
+  const root = join(await temporary(), 'install')
+  await mkdir(join(root, 'staging', 'partial'), { recursive: true })
+  await mkdir(join(root, 'versions', 'orphan'), { recursive: true })
+  await mkdir(join(root, 'data'), { recursive: true })
+  await writeFile(join(root, 'data', 'keep'), 'data')
+  const seen: string[] = []
+  const removed = await recover(root, {
+    removeTree: async (path) => {
+      seen.push(path)
+      await rm(path, { recursive: true, force: true })
+    },
+  })
+  expect(removed).toEqual(['staging/partial', 'versions/orphan'])
+  expect(seen.sort()).toEqual(
+    [join(root, 'staging', 'partial'), join(root, 'versions', 'orphan')].sort()
+  )
+  expect(await readFile(join(root, 'data', 'keep'), 'utf8')).toBe('data')
+})
+
 test.skipIf(!posix)(
   'the generated POSIX launcher runs the current release with the data directory',
   async () => {
