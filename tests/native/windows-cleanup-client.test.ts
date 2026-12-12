@@ -3,6 +3,7 @@ import {
   cleanupRequest,
   cleanupResult,
   reportCleanup,
+  windowsPowerShellPath,
 } from '../../scripts/native/windows-cleanup.ts'
 
 test('cleanup frames retain raw UTF-16 and reject unsafe targets', () => {
@@ -47,4 +48,32 @@ test('transport diagnostics do not mask native error codes', () => {
     expect.objectContaining({ code: 'ENOENT' })
   )
   expect(() => reportCleanup(1, '', 'bootstrap exception', false)).toThrow('bootstrap exception')
+})
+
+test('PowerShell path comes from one OS-loaded system module', () => {
+  const module = 'D:\\Windows\\System32\\ntdll.dll'
+  expect(windowsPowerShellPath({ sharedObjects: [module] })).toBe(
+    'D:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+  )
+  for (const report of [
+    {},
+    { sharedObjects: [] },
+    { sharedObjects: [module, module] },
+    { sharedObjects: ['C:\\elsewhere\\ntdll.dll'] },
+    { sharedObjects: ['relative\\System32\\ntdll.dll'] },
+    { sharedObjects: ['C:\\Windows\\System32\\..\\System32\\ntdll.dll'] },
+  ])
+    expect(() => windowsPowerShellPath(report)).toThrow('Windows system directory unavailable')
+})
+
+test.if(process.platform === 'win32')('loaded system module is independent of SystemRoot', () => {
+  const before = windowsPowerShellPath(process.report.getReport())
+  const original = process.env['SystemRoot']
+  try {
+    process.env['SystemRoot'] = 'C:\\untrusted'
+    expect(windowsPowerShellPath(process.report.getReport())).toBe(before)
+  } finally {
+    if (original === undefined) delete process.env['SystemRoot']
+    else process.env['SystemRoot'] = original
+  }
 })

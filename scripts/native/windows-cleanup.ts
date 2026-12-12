@@ -2,6 +2,30 @@
 import { randomUUID } from 'node:crypto'
 import { dirname, join, win32 } from 'node:path'
 
+// NTDLL is a Windows KnownDLL loaded by the OS, not an inherited path.
+// Fail closed if the runtime cannot report one unambiguous system module.
+export function windowsPowerShellPath(report: unknown): string {
+  if (!report || typeof report !== 'object' || !('sharedObjects' in report))
+    throw new Error('Windows system directory unavailable')
+  const modules = report.sharedObjects
+  if (!Array.isArray(modules)) throw new Error('Windows system directory unavailable')
+  const matches = modules.filter(
+    (item): item is string =>
+      typeof item === 'string' && win32.basename(item).toLowerCase() === 'ntdll.dll'
+  )
+  if (matches.length !== 1) throw new Error('Windows system directory unavailable')
+  const module = matches[0]!
+  const system = win32.dirname(module)
+  if (
+    !/^[a-z]:\\/i.test(module) ||
+    module.includes('\0') ||
+    win32.normalize(module).toLowerCase() !== module.toLowerCase() ||
+    win32.basename(system).toLowerCase() !== 'system32'
+  )
+    throw new Error('Windows system directory unavailable')
+  return win32.join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+}
+
 export function cleanupRequest(target: string, force: boolean): Buffer {
   const root = win32.parse(target).root
   if (
@@ -108,10 +132,8 @@ export async function cleanupOwnedTree(
     bootstrap.length > 1024 * 1024
   )
     throw new Error('invalid cleanup assets')
-  const systemRoot = process.env['SystemRoot']
-  if (!systemRoot || !win32.isAbsolute(systemRoot)) throw new Error('SystemRoot unavailable')
   const staged = join(dirname(target), `cleanup-${randomUUID()}.exe`)
-  const powershell = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const powershell = windowsPowerShellPath(process.report.getReport())
   const child = Bun.spawn(
     [
       powershell,
