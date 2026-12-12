@@ -1,0 +1,89 @@
+// Hosted Windows contract for a future private native cleanup helper.
+// Only a caller-owned directory may be removed; external sentinels are never deletion targets.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, resolve, relative } from 'node:path'
+
+const root = process.env.BN_CLEANUP_ROOT
+const helper = process.env.BN_CLEANUP_HELPER
+assert(root && helper && isAbsolute(root) && isAbsolute(helper))
+const base = resolve(root),
+  sentinel = join(base, 'outside'),
+  tests = join(base, 'targets')
+assert(!existsSync(base), 'Control root must be newly owned')
+mkdirSync(sentinel, { recursive: true })
+mkdirSync(tests)
+writeFileSync(join(sentinel, 'keep.txt'), 'keep')
+const remove = (name, force) => {
+  const target = join(tests, name),
+    rel = relative(tests, target)
+  assert(rel && !rel.startsWith('..') && !isAbsolute(rel))
+  const result = spawnSync(helper, ['remove', force ? 'force' : 'strict', target], {
+    encoding: 'utf8',
+    timeout: 10000,
+  })
+  assert.equal(result.signal, null, 'helper failed to finish')
+  const body = JSON.parse(result.stdout)
+  assert.equal(result.status === 0, body.status === 'removed' || body.status === 'missing-ignored')
+  return body
+}
+for (const [name, create] of [
+  ['empty', () => {}],
+  [
+    'nested',
+    (target) => {
+      mkdirSync(join(target, 'inner'))
+      writeFileSync(join(target, 'inner', 'file'), 'x')
+    },
+  ],
+  [
+    'readonly',
+    (target) => {
+      const p = join(target, 'read-only')
+      writeFileSync(p, 'x')
+      chmodSync(p, 0o444)
+    },
+  ],
+  ['junction', (target) => symlinkSync(sentinel, join(target, 'link'), 'junction')],
+  ['unicode', (target) => writeFileSync(join(target, 'café-東京-🧪'), 'x')],
+]) {
+  const target = join(tests, name)
+  mkdirSync(target)
+  create(target)
+  assert.equal(remove(name, true).status, 'removed', name)
+  assert.equal(existsSync(target), false, name)
+  assert.equal(readFileSync(join(sentinel, 'keep.txt'), 'utf8'), 'keep', name)
+}
+const invalidUnicode = join(tests, 'unpaired-surrogate')
+mkdirSync(invalidUnicode)
+const created = spawnSync(helper, ['fixture-unpaired', 'create', invalidUnicode], {
+  encoding: 'utf8',
+  timeout: 10000,
+})
+assert.equal(created.status, 0, 'native UTF-16 fixture creation')
+assert.equal(remove('unpaired-surrogate', true).status, 'removed')
+assert.equal(existsSync(invalidUnicode), false)
+const rootLink = join(tests, 'root-junction')
+symlinkSync(sentinel, rootLink, 'junction')
+assert.equal(remove('root-junction', true).status, 'removed')
+assert.equal(existsSync(rootLink), false)
+assert.equal(readFileSync(join(sentinel, 'keep.txt'), 'utf8'), 'keep')
+assert.equal(remove('missing-force', true).status, 'missing-ignored')
+const missing = remove('missing-strict', false)
+assert.equal(missing.status, 'error')
+assert.equal(missing.code, 'ENOENT')
+console.log(
+  JSON.stringify({
+    status: 'passed',
+    cases: [
+      'empty',
+      'nested',
+      'readonly',
+      'junction',
+      'unicode',
+      'missing-force',
+      'missing-strict',
+    ],
+  })
+)

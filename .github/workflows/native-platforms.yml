@@ -27,6 +27,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      windows-cleanup-probe:
+        description: Test the owned native cleanup prototype on NTFS and ReFS
+        type: boolean
+        default: false
       baseline-lock-control:
         description: Compare historical and current SIGTERM wait-lock behavior
         type: boolean
@@ -64,6 +68,105 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  windows-cleanup-probe:
+    name: Windows native cleanup contract
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-cleanup-probe
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          install: 'false'
+      - name: Build prototype and run local policy tests
+        run: |
+          cargo test --locked -p bun-native-windows-services cleanup_ -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup policy tests failed' }
+          cargo build --locked -p bun-native-windows-services --example cleanup_helper
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup helper build failed' }
+          "BN_CLEANUP_HELPER=$((Resolve-Path 'target/debug/examples/cleanup_helper.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $out = Join-Path $env:RUNNER_TEMP 'native-cleanup-evidence'
+          New-Item -ItemType Directory $out | Out-Null
+          "BN_CLEANUP_EVIDENCE=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Create isolated ReFS volume
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP ("native-cleanup-" + [guid]::NewGuid() + '.vhd')
+          if ($vhd -match '["\r\n]') { throw 'Unsafe VHD path' }
+          $hostDrive = [IO.Path]::GetPathRoot($vhd).Substring(0, 1)
+          if ((Get-Volume -DriveLetter $hostDrive).SizeRemaining -lt 10GB) { throw 'Insufficient scratch space' }
+          "BN_CLEANUP_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $commands = Join-Path $env:RUNNER_TEMP 'native-cleanup-vhd.txt'
+          @("create vdisk file=`"$vhd`" maximum=8192 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk') | Set-Content -Encoding ascii $commands
+          & diskpart.exe /s $commands | Out-File (Join-Path $env:BN_CLEANUP_EVIDENCE 'vhd.log')
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $vhd)) { throw 'VHD creation failed' }
+          $image = Get-DiskImage -ImagePath $vhd
+          $disks = @($image | Get-Disk)
+          if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 8GB -or $disks[0].PartitionStyle -ne 'RAW' -or $disks[0].BusType.ToString() -notin @('File Backed Virtual', 'FileBackedVirtual', 'Virtual')) { throw 'Attached image is not the expected empty virtual disk' }
+          $disk = Initialize-Disk -Number $disks[0].Number -PartitionStyle GPT -PassThru
+          $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+          if (-not $partition.DriveLetter) { throw 'Missing drive letter' }
+          $volume = Format-Volume -DriveLetter $partition.DriveLetter -FileSystem ReFS -NewFileSystemLabel 'BNCleanup' -Confirm:$false -Force
+          if ($volume.FileSystem -ne 'ReFS') { throw 'Expected ReFS' }
+          "BN_CLEANUP_REFS=$($partition.DriveLetter):\" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Exercise owned trees and replacement races
+        run: |
+          $cases = @(@{label='ntfs'; root=$env:RUNNER_TEMP; fs='NTFS'}, @{label='refs'; root=$env:BN_CLEANUP_REFS; fs='ReFS'})
+          foreach ($case in $cases) {
+            $root = Join-Path $case.root ('native-cleanup-' + [guid]::NewGuid())
+            New-Item -ItemType Directory $root | Out-Null
+            try {
+              $drive = [IO.Path]::GetPathRoot($root).Substring(0, 1)
+              if ((Get-Volume -DriveLetter $drive).FileSystem -ne $case.fs) { throw 'Unexpected filesystem' }
+              $env:BN_CLEANUP_ROOT = Join-Path $root 'contract'
+              node tests/native/windows-cleanup-contract.mjs | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-contract.json")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) contract failed" }
+              $env:BN_REFS_RACE_ROOT = Join-Path $root 'race'
+              node tests/native/windows-cleanup-race.mjs | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-race.json")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) junction race failed" }
+              $env:BN_CLEANUP_TEST_ROOT = Join-Path $root 'restore'
+              New-Item -ItemType Directory $env:BN_CLEANUP_TEST_ROOT | Out-Null
+              cargo test --locked -p bun-native-windows-services cleanup_force_restore_on_owned_volume -- --ignored --nocapture | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-restore.txt")
+              if ($LASTEXITCODE -ne 0 -or -not (Select-String -Quiet -Path (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-restore.txt") -Pattern 'owned read-only attribute restored')) { throw "$($case.label) restore control failed or did not run" }
+              $heldRoot = Join-Path $root 'held'
+              New-Item -ItemType Directory $heldRoot | Out-Null
+              $file = Join-Path $heldRoot 'readonly.txt'
+              [IO.File]::WriteAllText($file, 'owned')
+              [IO.File]::SetAttributes($file, [IO.FileAttributes]::ReadOnly)
+              $handle = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+              try {
+                $result = & $env:BN_CLEANUP_HELPER remove force $heldRoot | ConvertFrom-Json
+                $code = $LASTEXITCODE
+                $present = Test-Path -LiteralPath $file
+                $readonly = $present -and (([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReadOnly) -ne 0)
+                @{exit=$code; result=$result; present=$present; readonly=$readonly} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-held.json")
+                if ($code -eq 0 -or !$present -or !$readonly) { throw "$($case.label) held file control failed" }
+              } finally { $handle.Dispose() }
+            } finally {
+              node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $root
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $root)) { throw 'Owned cleanup fixture remained' }
+            }
+          }
+      - name: Detach isolated volume
+        if: ${{ always() }}
+        run: |
+          if ($env:BN_CLEANUP_VHD -and (Test-Path -LiteralPath $env:BN_CLEANUP_VHD)) {
+            $image = Get-DiskImage -ImagePath $env:BN_CLEANUP_VHD
+            if ($image.Attached) { $image | Dismount-DiskImage }
+            if ((Get-DiskImage -ImagePath $env:BN_CLEANUP_VHD).Attached) { throw 'VHD remained attached' }
+            Remove-Item -LiteralPath $env:BN_CLEANUP_VHD -Force
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: windows-native-cleanup-${{ github.sha }}
+          path: ${{ runner.temp }}/native-cleanup-evidence/
+          if-no-files-found: warn
+          retention-days: 30
   baseline-signal-lock-control:
     name: Linux SIGTERM wait-lock control
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.baseline-lock-control
@@ -215,7 +318,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.windows-cleanup-probe && !inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
