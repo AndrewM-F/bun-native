@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.39.0](https://github.com/AndrewM-F/bun-native/compare/v0.38.5...v0.39.0) (2026-12-12)
+
+
+### Features
+
+* **diagnostics:** separate host phase traces by process ([#988](https://github.com/AndrewM-F/bun-native/issues/988)) ([70cffb2](https://github.com/AndrewM-F/bun-native/commit/70cffb28036e78a80b03eba029de21f2e6f7c20e))
+
+
+### Bug Fixes
+
+* **benchmark:** retain load observations after interruption ([#985](https://github.com/AndrewM-F/bun-native/issues/985)) ([5cdf8f2](https://github.com/AndrewM-F/bun-native/commit/5cdf8f29a6b7b2473299a769352ffd44253bc3ed))
+
 ## [0.38.5](https://github.com/AndrewM-F/bun-native/compare/v0.38.4...v0.38.5) (2026-12-12)
 
 
