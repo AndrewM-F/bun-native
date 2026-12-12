@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { latestFrame } from '../native/workspace-terminal.ts'
+import { latestFrame } from '../native/workspace-terminal-evidence.ts'
 
 test('terminal evidence ignores an unfinished append while rejecting malformed complete records', () => {
   const directory = mkdtempSync(join(tmpdir(), 'bun-native-terminal-evidence-'))

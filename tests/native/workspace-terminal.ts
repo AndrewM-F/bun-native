@@ -23,8 +23,9 @@
  */
 import type { NativeWindow } from '@bun-native/core'
 import assert from 'node:assert/strict'
-import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { latestFrame, type Bounds, type Frame } from './workspace-terminal-evidence.ts'
 import type { TerminalSession } from '../../examples/shared/terminal.ts'
 import { MacWindow } from './macos-window-input.ts'
 
@@ -76,25 +77,6 @@ const COMMAND = "printf 'pty-%s\\n' $((6*7))"
 const OUTPUT = 'pty-42'
 const BLOCKING = 'sleep 30'
 
-type Element = {
-  kind: string
-  text?: string
-  placeholder?: string
-  disabled?: boolean
-  value?: string
-  style?: { color?: number; background?: number }
-}
-type RenderedNode = { node_id: number; element: Element; children: number[] }
-type Bounds = [number, number, number, number]
-type Layout = {
-  status: string
-  viewport: [number, number]
-  scale_factor: number
-  focused_node_id?: number | null
-  nodes?: { node_id: number; bounds: Bounds; ancestor_clip: Bounds }[]
-}
-type Frame = { revision: number; nodes: RenderedNode[]; layout: Layout }
-
 async function run(command: string[]): Promise<string> {
   const child = Bun.spawn(command, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' })
   const [stdout, stderr, code] = await Promise.all([
@@ -122,30 +104,6 @@ async function waitFor<T>(
       )
     await Bun.sleep(20)
   }
-}
-
-/** The newest painted tree and the newest painted geometry for the window. */
-export function latestFrame(log: string, nonce: string): Frame | undefined {
-  let rendered: { tree_revision: number; nodes?: RenderedNode[] } | undefined
-  let layout: Layout | undefined
-  const text = readFileSync(log, 'utf8')
-  // The host may be appending the last JSONL record while this poll reads it.
-  for (const line of text.slice(0, text.lastIndexOf('\n') + 1).split('\n')) {
-    if (!line) continue
-    const record = JSON.parse(line) as {
-      nonce?: string
-      type?: string
-      stage?: string
-      tree_revision?: number
-      nodes?: RenderedNode[]
-      layout?: Layout
-    }
-    if (record.nonce !== nonce || record.stage !== 'native-paint') continue
-    if (record.type === 'rendered') rendered = record as typeof rendered
-    if (record.type === 'layout') layout = record.layout
-  }
-  if (!rendered?.nodes || layout?.status !== 'complete') return undefined
-  return { revision: rendered.tree_revision, nodes: rendered.nodes, layout }
 }
 
 function bounds(frame: Frame, node: number): Bounds | undefined {
