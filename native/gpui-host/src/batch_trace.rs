@@ -14,6 +14,7 @@ static TRACE: OnceLock<Option<Trace>> = OnceLock::new();
 
 struct Trace {
     started: Instant,
+    wall_started_ns: u128,
     nonce: String,
     inner: Mutex<State>,
 }
@@ -45,6 +46,10 @@ impl Trace {
         let file = OpenOptions::new().write(true).create_new(true).open(path)?;
         Ok(Self {
             started: Instant::now(),
+            wall_started_ns: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
             nonce,
             inner: Mutex::new(State {
                 file,
@@ -79,7 +84,7 @@ impl Trace {
         };
         let records = std::mem::take(&mut state.records);
         for (index, item) in records.into_iter().enumerate() {
-            let record = json!({"stage":"batch-diagnostic", "nonce":self.nonce, "pid":std::process::id(), "clock":"host_monotonic_relative", "elapsed_ns":item.elapsed_ns.to_string(), "index":index + 1, "phase":item.phase, "request_id":item.id, "window_id":item.window_id});
+            let record = json!({"stage":"batch-diagnostic", "nonce":self.nonce, "pid":std::process::id(), "clock":"host_monotonic_relative", "elapsed_ns":item.elapsed_ns.to_string(), "wall_started_ns":self.wall_started_ns.to_string(), "index":index + 1, "phase":item.phase, "request_id":item.id, "window_id":item.window_id});
             if writeln!(state.file, "{record}").is_err() {
                 state.failed = true;
                 eprintln!("Bun Native batch diagnostic unavailable");

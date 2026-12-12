@@ -17,6 +17,8 @@ jobs:
       - name: Build the release host
         run: |
           mkdir -p "$RUNNER_TEMP/phase-diagnostic/transport" "$RUNNER_TEMP/phase-diagnostic/host" "$RUNNER_TEMP/phase-diagnostic/batch"
+          cargo fetch --locked
+          python3 .github/scripts/diagnostic-patch-apple.py
           cargo build --locked --release -p bun-native-host --bin bun-native-host
           shasum -a 256 target/release/bun-native-host > "$RUNNER_TEMP/phase-diagnostic/host.sha256"
           sw_vers > "$RUNNER_TEMP/phase-diagnostic/os.txt"
@@ -25,10 +27,10 @@ jobs:
         timeout-minutes: 75
         run: |
           set -euo pipefail
-          for entry in trace-1; do
+          for entry in control-1 trace-1 trace-2 control-2; do
             if [[ "$entry" == trace-* ]]; then
-              export BN_DIAGNOSTIC_SAMPLE_DIR="$RUNNER_TEMP/phase-diagnostic/samples"
-              mkdir -p "$BN_DIAGNOSTIC_SAMPLE_DIR"
+              export BN_DIAGNOSTIC_GPU_DIR="$RUNNER_TEMP/phase-diagnostic/gpu/$entry"
+              mkdir -p "$BN_DIAGNOSTIC_GPU_DIR"
               export BUN_NATIVE_STARTUP_TRACE=1
               export BN_DIAGNOSTIC_BUFFER_TRANSPORT=1
               export BUN_NATIVE_STARTUP_TRACE_RECORDS=50000
@@ -37,7 +39,7 @@ jobs:
               export BN_DIAGNOSTIC_BATCH_DIRECTORY="$RUNNER_TEMP/phase-diagnostic/batch/$entry"
               mkdir -p "$BN_DIAGNOSTIC_BATCH_DIRECTORY"
             else
-              unset BN_DIAGNOSTIC_BUFFER_TRANSPORT BUN_NATIVE_STARTUP_TRACE BUN_NATIVE_STARTUP_TRACE_RECORDS BUN_NATIVE_STARTUP_TRACE_LOG BUN_NATIVE_PHASE_TRACE BN_DIAGNOSTIC_BATCH_DIRECTORY
+              unset BN_DIAGNOSTIC_GPU_DIR BN_DIAGNOSTIC_BUFFER_TRANSPORT BUN_NATIVE_STARTUP_TRACE BUN_NATIVE_STARTUP_TRACE_RECORDS BUN_NATIVE_STARTUP_TRACE_LOG BUN_NATIVE_PHASE_TRACE BN_DIAGNOSTIC_BATCH_DIRECTORY
             fi
             bun benchmarks/comparison/run.ts --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
               --host-profile release --output "$RUNNER_TEMP/phase-diagnostic/$entry" \
@@ -47,7 +49,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: macos-queued-host-samples
+          name: macos-drawable-timing-diagnostic
           path: |
             ${{ runner.temp }}/phase-diagnostic/
             !${{ runner.temp }}/phase-diagnostic/*/core/*/application

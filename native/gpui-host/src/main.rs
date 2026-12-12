@@ -7,8 +7,6 @@ mod frame_pacing;
 mod host_startup;
 mod input;
 mod phases;
-#[cfg(target_os = "macos")]
-mod sample_watch;
 mod services;
 mod session;
 mod startup_log;
@@ -45,8 +43,6 @@ fn main() {
     startup_log::install_from_environment();
     phases::install_from_environment();
     batch_trace::install_from_environment();
-    #[cfg(target_os = "macos")]
-    sample_watch::start();
     let (commands, events) = channel::connect();
     let evidence = evidence::Evidence::from_environment();
     if let Some(trace) = &mut host_startup {
@@ -98,8 +94,6 @@ fn main() {
                         _ => None,
                     };
                     if let Some((id, window_id)) = batch {
-                        #[cfg(target_os = "macos")]
-                        sample_watch::end(id.get());
                         batch_trace::point(
                             if suspended {
                                 "receive_suspended"
