@@ -18,6 +18,8 @@ def pending_open(events):
         phase = event.get("phase")
         request = event.get("request_id")
         if source == "transport":
+            if phase in ("transport_failed", "transport_finished"):
+                return None
             if phase == "stdin_flushed" and event.get("command") == "open":
                 host_pid = event.get("host_pid")
                 if (
@@ -27,14 +29,9 @@ def pending_open(events):
                     and request > 0
                 ):
                     pending, transport = (host_pid, request), True
-            elif (
-                phase == "response_received"
-                and pending
-                == (
-                    event.get("host_pid"),
-                    request,
-                )
-                or phase in ("transport_failed", "transport_finished")
+            elif phase == "response_received" and pending == (
+                event.get("host_pid"),
+                request,
             ):
                 pending, transport = None, False
         elif source == "native":

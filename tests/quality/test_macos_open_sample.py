@@ -59,6 +59,12 @@ class OpenSampleTests(unittest.TestCase):
                 [flush, {"source": "transport", "phase": "transport_failed"}]
             )
         )
+        for terminal in ("transport_failed", "transport_finished"):
+            self.assertIsNone(
+                sample.pending_open(
+                    [flush, {"source": "transport", "phase": terminal}, enter]
+                )
+            )
         self.assertIsNone(sample.pending_open([{**flush, "host_pid": True}]))
         self.assertIsNone(sample.pending_open([{**flush, "command": "close"}]))
 
