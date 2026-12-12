@@ -192,7 +192,8 @@ a production latency budget.
 ## Phase and render attribution (#297)
 
 `BUN_NATIVE_PHASE_TRACE=/new/file.json` enables a separate, bounded UI-thread
-phase trace in the host. It is off by default; disabled hooks perform one
+phase trace in the host. Use `{pid}` in the path to give each fresh host its own
+file; existing files are never overwritten. It is off by default; disabled hooks perform one
 thread-local check and no clock read, allocation or I/O. When enabled, each
 acknowledged batch records its prepare (validation and candidate graph clone),
 apply (`NativeView.apply`) and reply-enqueue durations plus the number of root
