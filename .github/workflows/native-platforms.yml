@@ -284,9 +284,11 @@ jobs:
               if (!(Test-Path -LiteralPath $legacy -PathType Leaf)) { throw 'Windows PowerShell unavailable' }
               & $legacy -NoProfile -NonInteractive -File tests/native/windows-cleanup-bootstrap-control.ps1 -Assembly $env:BN_CLEANUP_BOOTSTRAP -TestAssembly $env:BN_CLEANUP_BOOTSTRAP_TEST -Helper $env:BN_CLEANUP_HELPER -Root (Join-Path $root 'bootstrap') | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-bootstrap.txt")
               if ($LASTEXITCODE -ne 0) { throw "$($case.label) bootstrap identity control failed" }
-              $embeddedTarget = Join-Path $root 'embedded-target'
+              $embeddedTarget = Join-Path $root 'embedded [A] & café'
               New-Item -ItemType Directory $embeddedTarget | Out-Null
-              [IO.File]::WriteAllText((Join-Path $embeddedTarget 'owned.txt'), 'owned')
+              $embeddedFile = Join-Path $embeddedTarget 'owned.txt'
+              [IO.File]::WriteAllText($embeddedFile, 'owned')
+              [IO.File]::SetAttributes($embeddedFile, [IO.FileAttributes]::ReadOnly)
               & $env:BN_EMBEDDED_FIXTURE $embeddedTarget | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $embeddedTarget)) { throw "$($case.label) embedded AOT cleanup failed" }
               $heldRoot = Join-Path $root 'held'
