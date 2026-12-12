@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.40.0](https://github.com/AndrewM-F/bun-native/compare/v0.39.0...v0.40.0) (2026-12-12)
+
+
+### Features
+
+* **benchmark:** observe application click before native paint ([#1009](https://github.com/AndrewM-F/bun-native/issues/1009)) ([b5974b6](https://github.com/AndrewM-F/bun-native/commit/b5974b6765e36bd4e806643ea3f4a39938d2540b))
+
 ## [0.39.0](https://github.com/AndrewM-F/bun-native/compare/v0.38.5...v0.39.0) (2026-12-12)
 
 
