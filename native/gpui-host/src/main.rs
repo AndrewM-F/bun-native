@@ -49,7 +49,21 @@ fn main() {
         trace.point(1);
     }
     #[cfg(target_os = "macos")]
-    frame_pacing::configure();
+    let application = {
+        // Device discovery and platform setup are independent; join before
+        // selecting the frame source or allowing GPUI to open a window.
+        let (platform, device) = std::thread::scope(|scope| {
+            let device = scope.spawn(bun_native_macos_surface::system_metal_device_name);
+            let platform = gpui_platform::current_platform(false);
+            (
+                platform,
+                device.join().expect("Metal device discovery panicked"),
+            )
+        });
+        frame_pacing::configure(device.as_deref());
+        gpui::Application::with_platform(platform)
+    };
+    #[cfg(not(target_os = "macos"))]
     let application = gpui_platform::application();
     if let Some(trace) = &mut host_startup {
         trace.point(2);
