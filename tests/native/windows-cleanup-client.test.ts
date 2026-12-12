@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { cleanupRequest, cleanupResult } from './windows-cleanup-client.ts'
+import { cleanupRequest, cleanupResult, reportCleanup } from './windows-cleanup-client.ts'
 
 test('cleanup frames retain raw UTF-16 and reject unsafe targets', () => {
   const target = 'C:\\owned\\\ud800 & name'
@@ -28,4 +28,11 @@ test('cleanup results require matching status and preserve native error codes', 
     [1, '{"status":"error","code":"unexpected"}'],
   ] as const)
     expect(() => cleanupResult(status, value, true)).toThrow('invalid cleanup result')
+})
+
+test('transport diagnostics do not mask native error codes', () => {
+  expect(() => reportCleanup(1, '{"status":"error","code":"ENOENT"}', 'progress', false)).toThrow(
+    expect.objectContaining({ code: 'ENOENT' })
+  )
+  expect(() => reportCleanup(1, '', 'bootstrap exception', false)).toThrow('bootstrap exception')
 })

@@ -39,8 +39,24 @@ export function cleanupResult(status: number, output: string, force: boolean): v
   throw new Error('invalid cleanup result')
 }
 
+export function reportCleanup(
+  status: number,
+  output: string,
+  errors: string,
+  force: boolean
+): void {
+  try {
+    cleanupResult(status, output, force)
+  } catch (error) {
+    if (errors && !(error instanceof Error && 'code' in error))
+      throw new Error(`cleanup bootstrap failed: ${errors}`, { cause: error })
+    throw error
+  }
+}
+
 const script = String.raw`
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 $payload = [Console]::In.ReadToEnd() | ConvertFrom-Json
 $assembly = [Reflection.Assembly]::Load([Convert]::FromBase64String($payload.assembly))
 $type = $assembly.GetType('CleanupBootstrap', $true)
@@ -116,12 +132,7 @@ export async function cleanupOwnedTree(
       bounded(child.stdout, 8192),
       bounded(child.stderr, 8192),
     ])
-    try {
-      cleanupResult(status, output, force)
-    } catch (error) {
-      if (errors) throw new Error(`cleanup bootstrap failed: ${errors}`, { cause: error })
-      throw error
-    }
+    reportCleanup(status, output, errors, force)
     if (await Bun.file(staged).exists()) throw new Error('staged helper remains')
   } finally {
     clearTimeout(timeout)
