@@ -710,5 +710,49 @@ class PlatformProcessExitRaceTests(unittest.TestCase):
             )
 
 
+class MacPaintFailureObservationTests(unittest.TestCase):
+    @mock.patch.object(SMOKE.time, "sleep")
+    @mock.patch.object(SMOKE.OS_INPUT, "MacInput")
+    def test_observes_only_the_owned_window_a_bounded_number_of_times(
+        self, make, sleep
+    ):
+        app = mock.Mock(pid=42)
+        make.return_value.observe_status.side_effect = [
+            {"status": "not-ready", "reason": "No owned onscreen native window yet"},
+            {"status": "ready"},
+            {"status": "not-ready", "reason": "No matching native child yet"},
+        ]
+        result = SMOKE.sample_macos_paint_visibility(app, Path("/host"), 2)
+        make.assert_called_once_with(42, Path("/host"))
+        self.assertEqual(make.return_value.observe_status.call_count, 3)
+        make.return_value.observe_status.assert_called_with(
+            "Bun Native platform smoke 2"
+        )
+        self.assertEqual(sleep.call_count, 2)
+        self.assertEqual(
+            result["samples"],
+            [
+                {
+                    "status": "not-ready",
+                    "reason": "No owned onscreen native window yet",
+                },
+                {"status": "ready"},
+                {"status": "not-ready", "reason": "No matching native child yet"},
+            ],
+        )
+        make.return_value.close.assert_called_once()
+
+    @mock.patch.object(
+        SMOKE.OS_INPUT, "MacInput", side_effect=RuntimeError("unavailable")
+    )
+    def test_failed_observer_is_reported_as_unavailable(self, _make):
+        result = SMOKE.sample_macos_paint_visibility(
+            mock.Mock(pid=42), Path("/host"), 1
+        )
+        self.assertEqual(
+            result, {"status": "unavailable", "samples": [], "error": "unavailable"}
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

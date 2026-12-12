@@ -17,6 +17,10 @@ on:
         description: Capture opt-in macOS x64 batch dispatch milestones
         type: boolean
         default: false
+      macos-paint-observer-control:
+        description: Validate failure-only owned window observation on macOS x64
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -214,6 +218,15 @@ jobs:
             target/release/deps
             target/release/.fingerprint
           key: ${{ steps.toolchain.outputs.target-cache-key }}
+      - name: Build the bounded macOS window observer
+        run: |
+          $helper = Join-Path $env:NATIVE_EVIDENCE 'native-platform-macos'
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics -framework ApplicationServices `
+            scripts/quality/native-platform-macos.m -o $helper
+          if ($LASTEXITCODE -ne 0) { throw 'The macOS window observer did not compile' }
+          "BUN_NATIVE_PLATFORM_HELPER=$helper" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $helper |
+            Format-List | Out-File (Join-Path $env:NATIVE_EVIDENCE 'os-helper-sha256.txt')
       - name: Development actual native paint and lifecycle
         timeout-minutes: 3
         env:
@@ -242,6 +255,23 @@ jobs:
               if (!@($matching | Where-Object { $_.phase -eq $phase }).Count) { throw "Batch diagnostic marker missing: $phase" }
             }
           }
+      - name: Verify paint-timeout observation preserves failure
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-paint-observer-control }}
+        timeout-minutes: 3
+        run: |
+          $control = Join-Path $env:NATIVE_EVIDENCE 'paint-observer-control'
+          python3 scripts/quality/native-platform-smoke.py `
+            --output $control --mode development --host-profile release `
+            --negative-paint-check --require-metal-device -- bun tests/native/platform-smoke.ts
+          if ($LASTEXITCODE -eq 0) { throw 'Deliberately incorrect paint unexpectedly passed' }
+          $result = Get-Content -Raw (Join-Path $control 'result.json') | ConvertFrom-Json
+          if ($result.status -ne 'failed' -or $result.error.type -ne 'NativePaintMismatch' -or `
+              $result.paintFailureWindowObservations.status -ne 'observed' -or `
+              @($result.paintFailureWindowObservations.samples).Count -ne 3) {
+            throw 'The original paint failure or bounded window observations are missing'
+          }
+          # The deliberate failure was verified above; do not propagate its exit code.
+          $global:LASTEXITCODE = 0
       - name: Compile and inspect the exact native fixture through Bun AOT
         run: |
           $package = Join-Path $env:NATIVE_EVIDENCE 'aot-package'

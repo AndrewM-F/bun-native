@@ -318,6 +318,24 @@ def exercise_input(
     observation["phase"] = "complete"
 
 
+def sample_macos_paint_visibility(app, host, cycle):
+    """Observe only the fixture's owned window after a failed paint deadline."""
+    samples = []
+    try:
+        observer = OS_INPUT.MacInput(app.pid, host)
+        for index in range(3):
+            samples.append(
+                observer.observe_status(f"Bun Native platform smoke {cycle}")
+            )
+            if index < 2:
+                time.sleep(0.1)
+        observer.close()
+        return {"status": "observed", "samples": samples}
+    except Exception as error:  # noqa: BLE001
+        # This diagnostic cannot turn a missing paint into a pass or hide it.
+        return {"status": "unavailable", "samples": samples, "error": str(error)[:512]}
+
+
 def wait_for_observation(predicate, app, started, description, timeout=10, paint=False):
     """Wait for the exact observation, including a final check after child exit.
 
@@ -437,6 +455,7 @@ def main():
     open_sampler = None
     stop_open_sampler = threading.Event()
     input_driver = None
+    cycle = 0
     input_errors = (OS_INPUT.InputUnavailable,)
     helper_fingerprint = None
     started = time.monotonic()
@@ -606,6 +625,16 @@ def main():
     except Exception as error:
         LOGGER.exception("Native platform smoke failed")
         report["error"] = {"type": type(error).__name__, "message": str(error)}
+        if (
+            isinstance(error, NativePaintMismatch)
+            and platform.system() == "Darwin"
+            and os.environ.get("BUN_NATIVE_PLATFORM_HELPER")
+            and app is not None
+            and cycle
+        ):
+            report["paintFailureWindowObservations"] = sample_macos_paint_visibility(
+                app, host, cycle
+            )
     finally:
         stop_open_sampler.set()
         if open_sampler is not None:

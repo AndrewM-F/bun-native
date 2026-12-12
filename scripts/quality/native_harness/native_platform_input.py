@@ -146,13 +146,18 @@ class MacInput:
             )
         return value
 
-    def observe(self, title):
+    def observe_status(self, title):
+        """Retain the bounded not-ready reason without changing input authority."""
         self.title = title
         value = self._call("observe")
+        if value["status"] == "ready" and value.get("application") != self.application:
+            raise RuntimeError("Owned macOS application identity changed")
+        return value
+
+    def observe(self, title):
+        value = self.observe_status(title)
         if value["status"] == "not-ready":
             return None
-        if value.get("application") != self.application:
-            raise RuntimeError("Owned macOS application identity changed")
         self.state = value
         return value
 
