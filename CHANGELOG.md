@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.38.3](https://github.com/AndrewM-F/bun-native/compare/v0.38.2...v0.38.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* **ci:** isolate native apt sources ([#967](https://github.com/AndrewM-F/bun-native/issues/967)) ([eb322ae](https://github.com/AndrewM-F/bun-native/commit/eb322ae67125bdf8eb368d938376fe008da52be9))
+* **release:** select artifacts from tagged validation ([#969](https://github.com/AndrewM-F/bun-native/issues/969)) ([0cb552f](https://github.com/AndrewM-F/bun-native/commit/0cb552f2044b6de850a084c74d91b8802611d94e))
+* **test:** observe IME focus before mounting input ([#968](https://github.com/AndrewM-F/bun-native/issues/968)) ([3a84f42](https://github.com/AndrewM-F/bun-native/commit/3a84f423869ef95bdb5642a35a9a988a2a463d53))
+
 ## [0.38.2](https://github.com/AndrewM-F/bun-native/compare/v0.38.1...v0.38.2) (2026-12-12)
 
 
