@@ -25,7 +25,7 @@ jobs:
         timeout-minutes: 75
         run: |
           set -euo pipefail
-          for entry in control-1 trace-1 trace-2 control-2; do
+          for entry in control-retention; do
             if [[ "$entry" == trace-* ]]; then
               export BUN_NATIVE_STARTUP_TRACE=1
               export BN_DIAGNOSTIC_BUFFER_TRANSPORT=1
@@ -39,13 +39,13 @@ jobs:
             fi
             bun benchmarks/comparison/run.ts --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
               --host-profile release --output "$RUNNER_TEMP/phase-diagnostic/$entry" \
-              --adapters core --trials 3 --input-trials 0
+              --adapters core --trials 30 --input-trials 0
           done
       - name: Retain raw reports and bounded traces
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: macos-ack-host-phase-diagnostic
+          name: macos-core-retention-cohort
           path: |
             ${{ runner.temp }}/phase-diagnostic/
             !${{ runner.temp }}/phase-diagnostic/*/core/*/application
