@@ -132,11 +132,25 @@ fn offer(
     }
 }
 
+// Diagnostic branch only. CFRunLoopWakeUp is thread-safe and does not execute
+// commands; GPUI retains ownership of foreground scheduling and fairness.
+#[cfg(target_os = "macos")]
+fn diagnostic_wake_main_run_loop() {
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFRunLoopGetMain() -> *const std::ffi::c_void;
+        fn CFRunLoopWakeUp(run_loop: *const std::ffi::c_void);
+    }
+    unsafe { CFRunLoopWakeUp(CFRunLoopGetMain()) }
+}
+
 pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
     let (commands, receiver) = async_channel::bounded(64);
     let (sender, events) = sync_channel(EVENT_CAPACITY);
     let failures = commands.clone();
     std::thread::spawn(move || {
+        #[cfg(target_os = "macos")]
+        let wake_main = std::env::var_os("BN_DIAGNOSTIC_WAKE_MAIN").is_some();
         let stdin = io::stdin();
         let mut input = stdin.lock();
         let mut reader = CommandReader::default();
@@ -152,7 +166,12 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
                 crate::batch_trace::point("reader_received", *id, *window_id);
             }
             let terminal = !matches!(incoming, Incoming::Command(_));
-            if commands.send_blocking(incoming).is_err() || terminal {
+            let sent = commands.send_blocking(incoming);
+            #[cfg(target_os = "macos")]
+            if wake_main && sent.is_ok() {
+                diagnostic_wake_main_run_loop();
+            }
+            if sent.is_err() || terminal {
                 break;
             }
         }

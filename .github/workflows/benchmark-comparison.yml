@@ -21,15 +21,15 @@ jobs:
           shasum -a 256 target/release/bun-native-host > "$RUNNER_TEMP/ack-diagnostic/host.sha256"
           sw_vers > "$RUNNER_TEMP/ack-diagnostic/os.txt"
           system_profiler SPDisplaysDataType SPHardwareDataType > "$RUNNER_TEMP/ack-diagnostic/hardware.txt"
-      - name: Run alternating control and App Nap workloads
+      - name: Run alternating control and main run-loop wake workloads
         timeout-minutes: 75
         run: |
           set -euo pipefail
           for entry in control-1 candidate-1 candidate-2 control-2; do
             if [[ "$entry" == candidate-* ]]; then
-              export BN_DIAGNOSTIC_PREVENT_APP_NAP=1
+              export BN_DIAGNOSTIC_WAKE_MAIN=1
             else
-              unset BN_DIAGNOSTIC_PREVENT_APP_NAP
+              unset BN_DIAGNOSTIC_WAKE_MAIN
             fi
             bun benchmarks/comparison/run.ts --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
               --host-profile release --output "$RUNNER_TEMP/ack-diagnostic/$entry" \
@@ -39,7 +39,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: macos-app-nap-diagnostic
+          name: macos-main-wake-diagnostic
           path: |
             ${{ runner.temp }}/ack-diagnostic/
             !${{ runner.temp }}/ack-diagnostic/*/core/*/application

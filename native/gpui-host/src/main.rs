@@ -82,10 +82,6 @@ fn main() {
             }
             cx.spawn(async move |cx| {
                 let executor = cx.background_executor().clone();
-                // Diagnostic branch only: compare identical hosts with and without App Nap.
-                #[cfg(target_os = "macos")]
-                let _diagnostic_activity = std::env::var_os("BN_DIAGNOSTIC_PREVENT_APP_NAP")
-                    .map(|_| executor.prevent_app_nap("Bun Native scheduling diagnostic"));
                 let mut turn_started = executor.now();
                 let mut commands_in_turn = 0;
                 let mut budget_exhausted = false;
