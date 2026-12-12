@@ -69,7 +69,7 @@ jobs:
     name: Current Bun recursive removal on NTFS and ReFS
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.refs-current
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
@@ -89,7 +89,9 @@ jobs:
           "REFS_CONTROL=$root" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           $runs = @(
             @{label='baseline'; id='47292513975'; head='b5b206e3db4bb91e3f0e2e66b4117ae25394db4a'; artifact='windows-canary-source-baseline-runtime'},
-            @{label='candidate'; id='48884040902'; head='10c10ee82d420620147951ec460e91a002fea188'; artifact='windows-current-refs-source-runtime'}
+            @{label='candidate'; id='48884040902'; head='10c10ee82d420620147951ec460e91a002fea188'; artifact='windows-current-refs-source-runtime'},
+            @{label='trimbase'; id='47385824927'; head='dc2ad78781b415d3f8de4e9fbbb5aaaab3aa3776'; artifact='windows-canary-trim-base-runtime'},
+            @{label='trimcandidate'; id='48899050101'; head='fa6e1689f4b00131d02326372d7ade290f9f22c6'; artifact='windows-current-refs-trim-runtime'}
           )
           foreach ($run in $runs) {
             $info = gh run view $run.id --json status,conclusion,event,headSha,workflowName | ConvertFrom-Json
@@ -109,6 +111,16 @@ jobs:
           $base = (Get-ChildItem (Join-Path $root 'baseline') -Recurse -Filter canary-build-adjustments.json).FullName
           $candidate = (Get-ChildItem (Join-Path $root 'candidate') -Recurse -Filter canary-build-adjustments.json).FullName
           if ((Get-FileHash -Algorithm SHA256 $base).Hash -cne (Get-FileHash -Algorithm SHA256 $candidate).Hash) { throw 'Source build adjustments differ' }
+          $trimBase = Join-Path $root 'trimbase'
+          $trimCandidate = Join-Path $root 'trimcandidate'
+          foreach ($filename in @('canary-build-adjustments.json', 'canary-native-trim-adjustments.json')) {
+            $left = @(Get-ChildItem $trimBase -Recurse -File -Filter $filename)
+            $right = @(Get-ChildItem $trimCandidate -Recurse -File -Filter $filename)
+            if ($left.Count -ne 1 -or $right.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 $left[0].FullName).Hash -cne (Get-FileHash -Algorithm SHA256 $right[0].FullName).Hash) { throw "Trimmable $filename identity mismatch" }
+          }
+          $trimRefs = @(Get-ChildItem $trimCandidate -Recurse -File -Filter canary-refs-adjustments.json)
+          $normalRefs = @(Get-ChildItem (Join-Path $root 'candidate') -Recurse -File -Filter canary-refs-adjustments.json)
+          if ($trimRefs.Count -ne 1 -or $normalRefs.Count -ne 1 -or (Get-FileHash -Algorithm SHA256 $trimRefs[0].FullName).Hash -cne (Get-FileHash -Algorithm SHA256 $normalRefs[0].FullName).Hash) { throw 'Trimmable candidate patch identity mismatch' }
           $refs = @(Get-ChildItem (Join-Path $root 'candidate') -Recurse -Filter canary-refs-adjustments.json)
           if ($refs.Count -ne 1) { throw 'Missing candidate source adjustment identity' }
           $manifest = Get-Content -Raw $refs[0].FullName | ConvertFrom-Json
@@ -119,18 +131,18 @@ jobs:
           bun --revision | Out-File (Join-Path $root 'bun-revision.txt')
           node --version | Out-File (Join-Path $root 'node-version.txt')
           Get-ComputerInfo | Select-Object OsName,OsVersion,OsBuildNumber,CsProcessors | ConvertTo-Json -Depth 5 | Out-File (Join-Path $root 'environment.json')
-          $compilers = @(@{label='distributed'; exe=(Get-Command bun -CommandType Application).Source}, @{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN})
+          $compilers = @(@{label='distributed'; exe=(Get-Command bun -CommandType Application).Source}, @{label='baseline'; exe=$env:BASELINE_BUN}, @{label='candidate'; exe=$env:CANDIDATE_BUN}, @{label='trimbase'; exe=$env:TRIMBASE_BUN}, @{label='trimcandidate'; exe=$env:TRIMCANDIDATE_BUN})
           foreach ($compiler in $compilers) {
-            $dirName = if ($compiler.label -eq 'distributed') { 'aot-distributed' } else { "compiled-$($compiler.label)" }
+            $dirName = if ($compiler.label -in @('distributed', 'trimbase', 'trimcandidate')) { "aot-$($compiler.label)" } else { "compiled-$($compiler.label)" }
             $dir = Join-Path $root $dirName
             New-Item -ItemType Directory $dir | Out-Null
             $out = Join-Path $dir 'control.exe'
-            if ($compiler.label -eq 'distributed') {
+            if ($compiler.label -in @('distributed', 'trimbase', 'trimcandidate')) {
               & $compiler.exe -e 'import { compileApplication } from "./scripts/native/compile.ts"; console.log(JSON.stringify(compileApplication("tests/native/windows-refs-current.mjs", process.argv[1], process.cwd(), true)))' $out |
                 Out-File -Encoding utf8 (Join-Path $dir 'inspection.json')
-              if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) { throw 'Distributed JIT-free AOT compilation failed' }
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $out)) { throw "$($compiler.label) JIT-free AOT compilation failed" }
               $info = Get-Content -Raw (Join-Path $dir 'inspection.json') | ConvertFrom-Json
-              if (!$info.inspection.hasCompiledProgram -or $info.runtimeFeatures.jit -ne 'unused' -or $info.runtimeFeatures.interpreter -ne 'unused') { throw 'Distributed AOT inspection failed' }
+              if (!$info.inspection.hasCompiledProgram -or $info.runtimeFeatures.jit -ne 'unused' -or $info.runtimeFeatures.interpreter -ne 'unused') { throw "$($compiler.label) AOT inspection failed" }
             } else {
               # These source builds have no trim table. Keep this separately
               # labeled JIT-present compiled-program control; it is not the
@@ -166,7 +178,7 @@ jobs:
         run: |
           $requiredFailures = @()
           $cases = @(@{label='ntfs'; root=$env:RUNNER_TEMP; filesystem='NTFS'}, @{label='refs'; root=$env:REFS_TEST_ROOT; filesystem='ReFS'})
-          $runtimes = @(@{label='bun'; exe=(Get-Command bun -CommandType Application).Source; compiled=$false}, @{label='bun-aot'; exe=(Join-Path $env:REFS_CONTROL 'aot-distributed/control.exe'); compiled=$true}, @{label='baseline'; exe=$env:BASELINE_BUN; compiled=$false}, @{label='baseline-compiled-jit'; exe=(Join-Path $env:REFS_CONTROL 'compiled-baseline/control.exe'); compiled=$true}, @{label='candidate'; exe=$env:CANDIDATE_BUN; compiled=$false}, @{label='candidate-compiled-jit'; exe=(Join-Path $env:REFS_CONTROL 'compiled-candidate/control.exe'); compiled=$true}, @{label='node'; exe=(Get-Command node -CommandType Application).Source; compiled=$false})
+          $runtimes = @(@{label='bun'; exe=(Get-Command bun -CommandType Application).Source; compiled=$false}, @{label='bun-aot'; exe=(Join-Path $env:REFS_CONTROL 'aot-distributed/control.exe'); compiled=$true}, @{label='baseline'; exe=$env:BASELINE_BUN; compiled=$false}, @{label='baseline-compiled-jit'; exe=(Join-Path $env:REFS_CONTROL 'compiled-baseline/control.exe'); compiled=$true}, @{label='candidate'; exe=$env:CANDIDATE_BUN; compiled=$false}, @{label='candidate-compiled-jit'; exe=(Join-Path $env:REFS_CONTROL 'compiled-candidate/control.exe'); compiled=$true}, @{label='trimbase'; exe=$env:TRIMBASE_BUN; compiled=$false}, @{label='trimbase-aot'; exe=(Join-Path $env:REFS_CONTROL 'aot-trimbase/control.exe'); compiled=$true}, @{label='trimcandidate'; exe=$env:TRIMCANDIDATE_BUN; compiled=$false}, @{label='trimcandidate-aot'; exe=(Join-Path $env:REFS_CONTROL 'aot-trimcandidate/control.exe'); compiled=$true}, @{label='node'; exe=(Get-Command node -CommandType Application).Source; compiled=$false})
           foreach ($case in $cases) {
             $caseRoot = Join-Path $case.root ("bun-native-refs-current-" + [guid]::NewGuid())
             New-Item -ItemType Directory $caseRoot | Out-Null
@@ -190,7 +202,7 @@ jobs:
                 $failures = @($report.results | Where-Object { $_.error -or $_.remains -or -not $_.sentinelIntact })
                 $missingFailures = @($report.missingControls | Where-Object { $_.remains -or ($_.force -and $_.error) -or (-not $_.force -and $_.error.code -ne 'ENOENT') })
                 if (($code -eq 0) -ne ($failures.Count -eq 0 -and $missingFailures.Count -eq 0)) { throw 'Control exit code disagrees with outcomes' }
-                if ($runtime.label -in @('node', 'candidate', 'candidate-compiled-jit') -and ($failures.Count -ne 0 -or $missingFailures.Count -ne 0)) { $requiredFailures += "$($case.label) $($runtime.label): $($failures.Count) failures, $($missingFailures.Count) missing-path failures" }
+                if (($case.label -eq 'ntfs' -or $runtime.label -in @('node', 'candidate', 'candidate-compiled-jit', 'trimcandidate', 'trimcandidate-aot')) -and ($failures.Count -ne 0 -or $missingFailures.Count -ne 0)) { $requiredFailures += "$($case.label) $($runtime.label): $($failures.Count) failures, $($missingFailures.Count) missing-path failures" }
                 # A held, read-only file must survive failed recursive removal and retain
                 # its attributes. This does not prove that the legacy attribute-clearing
                 # branch was reached: sharing can reject the initial open instead.
