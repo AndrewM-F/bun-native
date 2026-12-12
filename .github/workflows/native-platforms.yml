@@ -221,6 +221,8 @@ jobs:
           } finally { Pop-Location }
           cargo test --locked -p bun-native-windows-services cleanup_ -- --nocapture
           if ($LASTEXITCODE -ne 0) { throw 'Cleanup policy tests failed' }
+          cargo clippy --locked -p bun-native-windows-services --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'Windows cleanup Clippy failed' }
           cargo build --locked --release -p bun-native-windows-services --example cleanup_helper
           if ($LASTEXITCODE -ne 0) { throw 'Cleanup helper build failed' }
           $csc = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
