@@ -140,6 +140,13 @@ mod tests {
     }
 
     #[test]
+    fn worker_discovers_the_same_default_metal_device() {
+        let main_device = system_metal_device_name();
+        let worker_device = std::thread::spawn(system_metal_device_name).join().unwrap();
+        assert_eq!(worker_device, main_device);
+    }
+
+    #[test]
     fn workers_cannot_gain_native_ui_authority() {
         std::thread::spawn(|| {
             assert_eq!(main_thread().err(), Some(SurfaceError::WrongThread));
