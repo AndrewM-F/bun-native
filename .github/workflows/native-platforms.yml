@@ -80,7 +80,7 @@ jobs:
       - uses: ./.github/actions/native-toolchain
         with:
           rust: 'false'
-          install: 'false'
+          install: 'true'
       - name: Test identities and calibrate CPU counters
         run: |
           mkdir -p "$RUNNER_TEMP/resource-calibration-evidence"
