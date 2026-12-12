@@ -29,7 +29,8 @@ jobs:
           cp target/release/bun-native-host "$RUNNER_TEMP/startup/baseline-host"
           for file in native/gpui-host/src/main.rs native/gpui-host/src/frame_pacing.rs native/macos-surface/src/lib.rs; do cp "$RUNNER_TEMP/candidate/$file" "$file"; done
           cargo build --locked --release -p bun-native-host --bin bun-native-host
-          cp target/release/bun-native-host "$RUNNER_TEMP/startup/candidate-host"
+          # Same-binary A/A control: retain both labels and alternate order.
+          cp "$RUNNER_TEMP/startup/baseline-host" "$RUNNER_TEMP/startup/candidate-host"
           { git rev-parse HEAD; sw_vers; uname -a; sysctl -n machdep.cpu.brand_string; bun --revision; rustc --version; shasum -a 256 "$RUNNER_TEMP/startup/"*-host; } > "$RUNNER_TEMP/startup/environment.txt"
       - name: Compare fresh-process real window launches
         timeout-minutes: 20
