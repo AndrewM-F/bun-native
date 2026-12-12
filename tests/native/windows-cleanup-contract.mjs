@@ -117,6 +117,12 @@ symlinkSync(sentinel, rootLink, 'junction')
 assert.equal(remove('root-junction', true).status, 'removed')
 assert.equal(existsSync(rootLink), false)
 assert.equal(readFileSync(join(sentinel, 'keep.txt'), 'utf8'), 'keep')
+const ancestorVictim = join(sentinel, 'ancestor-victim')
+mkdirSync(ancestorVictim)
+writeFileSync(join(ancestorVictim, 'keep.txt'), 'outside')
+symlinkSync(sentinel, join(tests, 'ancestor-junction'), 'junction')
+assert.equal(remove('ancestor-junction/ancestor-victim', true).status, 'error')
+assert.equal(readFileSync(join(ancestorVictim, 'keep.txt'), 'utf8'), 'outside')
 assert.equal(remove('missing-force', true).status, 'missing-ignored')
 assert.equal(remove('missing-parent/child', true).status, 'missing-ignored')
 const missingParent = remove('missing-parent/child', false)
@@ -138,6 +144,7 @@ console.log(
       'root-readonly-file',
       'unpaired-surrogate',
       'root-junction',
+      'ancestor-junction-refused',
       'missing-parent',
       'wire-literal',
       'wire-unicode',
