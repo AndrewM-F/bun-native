@@ -7,12 +7,17 @@ import { fileDigest } from '../../scripts/native/artifact.ts'
 import { compileApplication } from '../../scripts/native/compile.ts'
 import { inspectBunExecutable } from '../../scripts/native/inspect.ts'
 import { inspectBunRuntime } from '../../scripts/native/inspect-runtime.ts'
+import { main as updateMain } from '../../scripts/release-update.ts'
 import { cleanup, repository, temporary } from './update-fixture.ts'
 
 afterEach(cleanup)
 
 const windows = process.platform === 'win32'
 const suffix = windows ? '.exe' : ''
+const testCleanupAssets = async () => ({
+  helper: Buffer.from('fixture helper'),
+  bootstrap: Buffer.from('fixture bootstrap'),
+})
 
 function cli(...args: string[]) {
   const result = Bun.spawnSync(
@@ -241,7 +246,8 @@ test('the compiled verifying launcher starts the current release and refuses a m
   const work = await temporary()
   const root = join(work, 'install')
   const launcher = join(work, `launcher${suffix}`)
-  ok('launcher', '--out', launcher)
+  if (windows) await updateMain(['launcher', '--out', launcher], testCleanupAssets)
+  else ok('launcher', '--out', launcher)
   expect(cli('launcher', '--out', launcher).err).toContain('already exists')
   const payload = await executableBuild('one')
   const manifest = join(work, 'one.json')
@@ -407,7 +413,7 @@ test('a self-contained bundle installs, integrates and starts without Bun or the
   expect(
     cli('bundle', manifest, '--payload', payload, '--out', bundles, '--key-set', keySet).err
   ).toContain('--self-contained')
-  ok(
+  const bundleArgs = [
     'bundle',
     manifest,
     '--payload',
@@ -416,8 +422,17 @@ test('a self-contained bundle installs, integrates and starts without Bun or the
     bundles,
     '--self-contained',
     '--key-set',
-    keySet
-  )
+    keySet,
+  ]
+  if (windows) {
+    await expect(
+      updateMain(bundleArgs, async () => {
+        throw new Error('asset download failed')
+      })
+    ).rejects.toThrow('asset download failed')
+    expect(await readdir(bundles)).toEqual([])
+    await updateMain(bundleArgs, testCleanupAssets)
+  } else ok(...bundleArgs)
   const [name] = await readdir(bundles)
   const bundle = join(bundles, name!)
   expect((await readdir(bundle)).sort()).toEqual(

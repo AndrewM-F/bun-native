@@ -19,3 +19,11 @@ pub mod task_dialog;
 pub mod task_dialog_spec;
 #[cfg(windows)]
 mod wide;
+
+#[cfg(any(windows, test))]
+mod cleanup_names;
+#[cfg(any(windows, test))]
+mod cleanup_policy;
+
+/// Bounded request format for the private Windows cleanup helper.
+pub mod cleanup_wire;

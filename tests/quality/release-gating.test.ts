@@ -10,7 +10,14 @@ type Job = {
   uses?: string
   permissions?: Record<string, string>
   with?: Record<string, unknown>
-  steps?: { name?: string; run?: string; uses?: string; with?: Record<string, unknown> }[]
+  steps?: {
+    id?: string
+    if?: string
+    name?: string
+    run?: string
+    uses?: string
+    with?: Record<string, unknown>
+  }[]
 }
 type Workflow = { on: Record<string, unknown>; jobs: Record<string, Job> }
 
@@ -116,7 +123,7 @@ test('stable releases wait for the exact main head to pass its own Validation (#
   expect(qualified).toContain('actions/workflows/bun-native.yml/runs?head_sha=$target&event=push')
 
   const job = release.jobs.release
-  expect(job?.needs).toEqual(['qualified', 'linux-provenance'])
+  expect(job?.needs).toEqual(['qualified', 'linux-provenance', 'windows-cleanup-provenance'])
   // Sharing the `qualified` gate is the invariant; a manual probe dispatch may
   // only narrow it further, never widen it.
   expect(job?.if).toContain("needs.qualified.outputs.release == 'true'")
@@ -129,7 +136,13 @@ test('a manual npm publisher probe never releases or publishes', () => {
   expect(input?.default).toBe(false)
   // Every job that can publish or publish artifacts must be excluded by the
   // probe input, so the only job that runs is the read-only reporter.
-  for (const name of ['linux-provenance', 'release', 'release-hosts', 'npm']) {
+  for (const name of [
+    'linux-provenance',
+    'windows-cleanup-provenance',
+    'release',
+    'release-hosts',
+    'npm',
+  ]) {
     const condition = release.jobs[name]?.if ?? ''
     expect(condition).toContain("inputs['probe-npm-publishers'] != true")
   }
@@ -219,4 +232,37 @@ test('a release refuses a main head whose Linux host archive lacks verified prov
   expect(checkouts).toHaveLength(1)
   expect(checkouts[0]?.with?.ref).toBeUndefined()
   expect(release.jobs.release?.needs).toContain('linux-provenance')
+})
+
+test('release cleanup assets require the exact qualified Windows build provenance', () => {
+  const validation = workflow('bun-native.yml')
+  expect(validation.jobs['native-platforms']?.permissions).toMatchObject({
+    contents: 'read',
+    'id-token': 'write',
+    attestations: 'write',
+  })
+  const native = workflow('native-platforms.yml').jobs['windows-cleanup-probe']
+  const steps = native?.steps ?? []
+  const attest = steps.find((step) => step.id === 'cleanup-provenance')
+  expect(attest?.uses).toMatch(/^actions\/attest-build-provenance@[0-9a-f]{40}$/)
+  expect(attest?.if).toContain("github.event_name == 'push'")
+  expect(attest?.if).toContain("github.ref == 'refs/heads/main'")
+  expect(steps.find((step) => step.name === 'Verify cleanup build provenance')?.if).toBe(
+    "steps.cleanup-provenance.outcome == 'success'"
+  )
+  const release = workflow('release.yml')
+  const job = release.jobs['windows-cleanup-provenance']
+  expect(job?.needs).toBe('qualified')
+  expect(job?.permissions).toEqual({ actions: 'read', attestations: 'read', contents: 'read' })
+  const script = (job?.steps ?? []).map((step) => step.run ?? '').join('\n')
+  expect(script).toContain('--name windows-cleanup-x64')
+  expect(script).toContain('--signer-workflow .github/workflows/native-platforms.yml')
+  expect(script).toContain('--source-ref refs/heads/main --source-digest "$COMMIT"')
+  expect(release.jobs.release?.needs).toContain('windows-cleanup-provenance')
+  const attach = release.jobs['release-hosts']
+  expect(attach?.needs).toContain('windows-cleanup-provenance')
+  const attachment = (attach?.steps ?? []).map((step) => step.run ?? '').join('\n')
+  expect(attachment).toContain('windows-cleanup-archive.py')
+  expect(attachment).toContain('bun-native-cleanup-helper-win32-x64.exe')
+  expect(attachment).toContain('bun-native-cleanup-bootstrap-win32-x64.dll')
 })

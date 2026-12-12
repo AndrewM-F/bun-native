@@ -56,6 +56,8 @@ Newly generated launchers create a unique lease before starting the application 
 
 `bundle --self-contained` also compiles the update tool into `bun-native-update` and the verifying launcher into `launcher` (each with `.exe` on Windows). Both are standalone Bun AOT executables for the build machine, so the release target must match it. The builder inspects each executable and rejects one that lacks the compiled program or retains the JIT or interpreter. With `--key-set keys.json`, the bootstrap key set is copied in too. The README then gives commands that need neither Bun nor this repository on the target:
 
+On Windows x64, building these tools downloads the version-matched, prebuilt cleanup helper and bootstrap from the Bun Native release and checks them against its `SHA256SUMS`. The release workflow verifies their build provenance before publication. They are embedded in both executables, so cleanup remains offline. If Bun returns `EFAULT` for recursive removal on ReFS, the updater uses the prebuilt helper's handle-relative cleanup; other errors retain their usual behavior. The fallback refuses a target whose parent path traverses a junction or other reparse point. A source-run updater fetches the same release assets only if this fallback is needed. This fallback does not cover Windows arm64.
+
 ```sh
 ./bun-native-update install update.json --payload payload --root ~/Apps/example --key-set keys.json
 ./bun-native-update integrate --root ~/Apps/example --name "Example App" --applications ~/.local/share/applications --verified-launcher launcher

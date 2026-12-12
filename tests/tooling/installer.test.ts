@@ -80,6 +80,35 @@ test('the current pointer follows install and rollback and is repaired by recove
   expect(await pointer()).toBe(`${state.previous!.directory}\n`)
 })
 
+test('recovery removes only staging and unreferenced releases', async () => {
+  const root = join(await temporary(), 'install')
+  await mkdir(join(root, 'staging', 'partial'), { recursive: true })
+  await mkdir(join(root, 'versions', 'orphan'), { recursive: true })
+  await mkdir(join(root, 'data'), { recursive: true })
+  await writeFile(join(root, 'data', 'keep'), 'data')
+  const removed = await recover(root)
+  expect(removed).toEqual(['staging/partial', 'versions/orphan'])
+  expect(await readFile(join(root, 'data', 'keep'), 'utf8')).toBe('data')
+})
+
+test('a failed install removes its staging directory', async () => {
+  const root = join(await temporary(), 'install')
+  const update = await release('one', 1)
+  await expect(
+    install(
+      root,
+      verifyUpdate(update.bytes, update.signature, signed, requirements),
+      directorySource(update.payload),
+      {
+        onPhase: (phase) => {
+          if (phase === 'downloaded') throw new Error('injected failure')
+        },
+      }
+    )
+  ).rejects.toThrow('injected failure')
+  expect(await readdir(join(root, 'staging'))).toEqual([])
+})
+
 test.skipIf(!posix)(
   'the generated POSIX launcher runs the current release with the data directory',
   async () => {

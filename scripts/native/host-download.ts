@@ -75,7 +75,11 @@ export function hostFromArchive(archive: Uint8Array): Buffer {
  * which is streamed into a byte-limited buffer (the install-bun/download.mjs pattern).
  * A stalled release server fails the command instead of hanging it.
  */
-async function download(url: string, limit: number, timeoutMs: number): Promise<Uint8Array> {
+export async function downloadReleaseAsset(
+  url: string,
+  limit: number,
+  timeoutMs: number
+): Promise<Uint8Array> {
   const controller = new AbortController()
   const expired = () => new Error(`Download exceeded ${timeoutMs} ms: ${url}`)
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -156,10 +160,10 @@ export async function installReleaseHost(options: HostInstallOptions): Promise<s
   const asset = releaseHostAsset(target)
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs
   const sums = new TextDecoder().decode(
-    await download(`${base}/SHA256SUMS`, maximumChecksumBytes, timeoutMs)
+    await downloadReleaseAsset(`${base}/SHA256SUMS`, maximumChecksumBytes, timeoutMs)
   )
   const expected = checksumFor(sums, asset)
-  const archive = await download(`${base}/${asset}`, maximumArchiveBytes, timeoutMs)
+  const archive = await downloadReleaseAsset(`${base}/${asset}`, maximumArchiveBytes, timeoutMs)
   const actual = sha256(archive)
   if (actual !== expected)
     throw new Error(`${asset} digest ${actual} does not match SHA256SUMS ${expected}`)
