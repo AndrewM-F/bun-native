@@ -2262,7 +2262,11 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
-        this.renderer.draw(scene);
+        if std::env::var_os("BN_DIAGNOSTIC_DRAW_POOL").is_some() {
+            autoreleasepool(|_| this.renderer.draw(scene));
+        } else {
+            this.renderer.draw(scene);
+        }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
     }

@@ -44,24 +44,3 @@ pub fn presentation_state(handle: WindowHandle<'_>) -> Result<PresentationState,
         key_window: window.isKeyWindow(),
     })
 }
-
-/// Diagnostic branch only: report and optionally set the drawable pool.
-#[allow(unsafe_code)]
-pub fn diagnostic_drawable_count(
-    handle: WindowHandle<'_>,
-    desired: Option<usize>,
-) -> Result<(usize, usize), SurfaceError> {
-    let _main_thread = main_thread()?;
-    let handle = appkit(handle.as_raw())?;
-    // SAFETY: the handle borrows a live AppKit view on the main thread.
-    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-    let layer = view.layer().ok_or(SurfaceError::MissingLayer)?;
-    let layer = layer
-        .downcast_ref::<CAMetalLayer>()
-        .ok_or(SurfaceError::MissingLayer)?;
-    let before = layer.maximumDrawableCount();
-    if let Some(count) = desired {
-        layer.setMaximumDrawableCount(count);
-    }
-    Ok((before, layer.maximumDrawableCount()))
-}
