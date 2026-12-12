@@ -229,6 +229,18 @@ jobs:
           $out = Join-Path $env:RUNNER_TEMP 'native-cleanup-evidence'
           New-Item -ItemType Directory $out | Out-Null
           "BN_CLEANUP_EVIDENCE=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $embedded = Join-Path $env:RUNNER_TEMP 'cleanup-embedded'
+          New-Item -ItemType Directory $embedded | Out-Null
+          Copy-Item tests/native/windows-cleanup-aot.fixture (Join-Path $embedded 'fixture.ts')
+          Copy-Item target/debug/examples/cleanup_helper.exe (Join-Path $embedded 'cleanup-helper.exe')
+          Copy-Item $production (Join-Path $embedded 'cleanup-bootstrap.dll')
+          $fixture = Join-Path $embedded 'fixture.exe'
+          bun --no-install compile --no-script --production --trim (Join-Path $embedded 'fixture.ts') --outfile $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded AOT fixture compilation failed' }
+          $env:BN_EMBEDDED_FIXTURE = $fixture
+          bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_EMBEDDED_FIXTURE); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram || runtime.jit !== "unused" || runtime.interpreter !== "unused") throw new Error("Expected a JIT-free and interpreter-free compiled program");' | Out-File -Encoding utf8 (Join-Path $out 'embedded-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded AOT inspection failed' }
+          "BN_EMBEDDED_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Create isolated ReFS volume
         run: |
           $vhd = Join-Path $env:RUNNER_TEMP ("native-cleanup-" + [guid]::NewGuid() + '.vhd')
@@ -272,6 +284,11 @@ jobs:
               if (!(Test-Path -LiteralPath $legacy -PathType Leaf)) { throw 'Windows PowerShell unavailable' }
               & $legacy -NoProfile -NonInteractive -File tests/native/windows-cleanup-bootstrap-control.ps1 -Assembly $env:BN_CLEANUP_BOOTSTRAP -TestAssembly $env:BN_CLEANUP_BOOTSTRAP_TEST -Helper $env:BN_CLEANUP_HELPER -Root (Join-Path $root 'bootstrap') | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-bootstrap.txt")
               if ($LASTEXITCODE -ne 0) { throw "$($case.label) bootstrap identity control failed" }
+              $embeddedTarget = Join-Path $root 'embedded-target'
+              New-Item -ItemType Directory $embeddedTarget | Out-Null
+              [IO.File]::WriteAllText((Join-Path $embeddedTarget 'owned.txt'), 'owned')
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $embeddedTarget)) { throw "$($case.label) embedded AOT cleanup failed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
