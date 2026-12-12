@@ -137,8 +137,6 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
     let (sender, events) = sync_channel(EVENT_CAPACITY);
     let failures = commands.clone();
     std::thread::spawn(move || {
-        #[cfg(target_os = "macos")]
-        let wake_main = std::env::var_os("BN_DIAGNOSTIC_WAKE_MAIN").is_some();
         let stdin = io::stdin();
         let mut input = stdin.lock();
         let mut reader = CommandReader::default();
@@ -154,12 +152,7 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
                 crate::batch_trace::point("reader_received", *id, *window_id);
             }
             let terminal = !matches!(incoming, Incoming::Command(_));
-            let sent = commands.send_blocking(incoming);
-            #[cfg(target_os = "macos")]
-            if wake_main && sent.is_ok() {
-                bun_native_macos_surface::diagnostic_wake_main_run_loop();
-            }
-            if sent.is_err() || terminal {
+            if commands.send_blocking(incoming).is_err() || terminal {
                 break;
             }
         }

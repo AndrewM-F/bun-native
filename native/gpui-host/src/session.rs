@@ -705,6 +705,16 @@ impl Session {
                 let _ = handle.update(cx, |_, window, _| {
                     let native = raw_window_handle::HasWindowHandle::window_handle(window)
                         .expect("an owned macOS GPUI window exposes its native view");
+                    if let Some(dir) = std::env::var_os("BN_DIAGNOSTIC_LAYER_DIR") {
+                        let desired = std::env::var_os("BN_DIAGNOSTIC_DRAWABLE_COUNT").map(|_| 2);
+                        let result =
+                            bun_native_macos_surface::presentation::diagnostic_drawable_count(
+                                native, desired,
+                            );
+                        let path = std::path::PathBuf::from(dir)
+                            .join(format!("{}.txt", std::process::id()));
+                        let _ = std::fs::write(path, format!("{result:?}\n"));
+                    }
                     if let Err(error) = bun_native_macos_surface::focus_route::route(native) {
                         eprintln!("Bun Native accessibility focus routing unavailable: {error}");
                     }

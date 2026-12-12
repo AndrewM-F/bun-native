@@ -155,10 +155,3 @@ mod tests {
         .unwrap();
     }
 }
-
-/// Diagnostic-only thread-safe wakeup of the main run loop.
-pub fn diagnostic_wake_main_run_loop() {
-    if let Some(main) = objc2_core_foundation::CFRunLoop::main() {
-        main.wake_up();
-    }
-}
