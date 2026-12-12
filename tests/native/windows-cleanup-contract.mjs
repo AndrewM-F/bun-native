@@ -28,6 +28,47 @@ const remove = (name, force) => {
   assert.equal(result.status === 0, body.status === 'removed' || body.status === 'missing-ignored')
   return body
 }
+const frame = (path, force) => {
+  const units = Buffer.from(path, 'utf16le')
+  const header = Buffer.alloc(13)
+  header.write('BNCLEAN1', 0, 'ascii')
+  header[8] = force ? 1 : 0
+  header.writeUInt32LE(units.length / 2, 9)
+  return Buffer.concat([header, units])
+}
+const wireRemove = (name, force) => {
+  const target = join(tests, name)
+  const result = spawnSync(helper, ['--stdin-v1'], {
+    input: frame(target, force),
+    encoding: 'utf8',
+    timeout: 10000,
+  })
+  assert.equal(result.signal, null)
+  const body = JSON.parse(result.stdout)
+  assert.equal(result.status === 0, body.status === 'removed' || body.status === 'missing-ignored')
+  return body
+}
+for (const name of ['wire & literal', 'wire-東京']) {
+  const target = join(tests, name)
+  mkdirSync(target)
+  writeFileSync(join(target, 'file'), 'owned')
+  assert.equal(wireRemove(name, true).status, 'removed')
+  assert.equal(existsSync(target), false)
+}
+assert.equal(wireRemove('wire-missing', true).status, 'missing-ignored')
+assert.equal(wireRemove('wire-missing', false).code, 'ENOENT')
+const request = frame(join(tests, 'invalid-wire'), true)
+for (const bad of [
+  Buffer.alloc(0),
+  request.subarray(0, request.length - 1),
+  Buffer.concat([request, Buffer.from([0])]),
+  Buffer.from('invalid'),
+]) {
+  const result = spawnSync(helper, ['--stdin-v1'], { input: bad, encoding: 'utf8', timeout: 10000 })
+  assert.equal(result.status, 2, 'malformed wire request')
+  assert.equal(readFileSync(join(sentinel, 'keep.txt'), 'utf8'), 'keep')
+}
+
 for (const [name, create] of [
   ['empty', () => {}],
   [
@@ -98,6 +139,10 @@ console.log(
       'unpaired-surrogate',
       'root-junction',
       'missing-parent',
+      'wire-literal',
+      'wire-unicode',
+      'wire-missing',
+      'wire-malformed',
       'missing-force',
       'missing-strict',
     ],

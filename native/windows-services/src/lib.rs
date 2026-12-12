@@ -24,3 +24,6 @@ mod wide;
 mod cleanup_names;
 #[cfg(any(windows, test))]
 mod cleanup_policy;
+
+/// Bounded request format for the private Windows cleanup helper.
+pub mod cleanup_wire;
