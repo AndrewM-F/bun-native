@@ -28,6 +28,10 @@ on:
         description: Same-binary visible input control pairs per system (3 to 20)
         type: string
         default: '3'
+      resource-overhead:
+        description: Compare sampled and unsampled visible-input pairs
+        type: boolean
+        default: false
       visible-stream:
         description: Qualify the optional capture stream in smoke mode only
         type: boolean
@@ -455,6 +459,9 @@ jobs:
         run: |
           [[ "$VISIBLE_PAIRS" =~ ^(0|[3-9]|1[0-9]|20)$ ]] || { echo 'visible-pairs must be 0 or 3 to 20' >&2; exit 1; }
           [[ "$VISIBLE_CONTROLS" =~ ^([3-9]|1[0-9]|20)$ ]] || { echo 'visible-controls must be 3 to 20' >&2; exit 1; }
+          if [[ '${{ inputs.resource-overhead }}' == 'true' && ( "$VISIBLE_PAIRS" != '0' || "$STREAM_CONTROL" == 'true' ) ]]; then
+            echo 'Resource overhead is a separate capture-only run' >&2; exit 1
+          fi
           if [[ "$STREAM_CONTROL" == 'true' && "$VISIBLE_PAIRS" != '0' ]]; then
             echo 'Stream qualification is a separate smoke-only run' >&2; exit 1
           fi
@@ -556,6 +563,19 @@ jobs:
             --helper "$RUNNER_TEMP/eb-smoke/window-helper" \
             --ocr "$RUNNER_TEMP/eb-smoke/text-helper" \
             --pairs "$VISIBLE_PAIRS" --controls "$VISIBLE_CONTROLS"
+      - name: Calibrate visible-input sampler overhead
+        if: inputs['resource-overhead'] == true
+        run: |
+          bun test ./benchmarks/electrobun/visible-resource-plan.test.ts
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation scripts/quality/visible-resource-macos.m -o "$RUNNER_TEMP/eb-smoke/resource-helper"
+          bun benchmarks/electrobun/visible-resource-overhead.ts \
+            --app "$RUNNER_TEMP/eb-inner/workload-baseline.app" \
+            --native-app "$RUNNER_TEMP/eb-smoke/native-build/application" \
+            --native-host "$RUNNER_TEMP/eb-smoke/native-host" \
+            --output "$RUNNER_TEMP/eb-smoke/resource-overhead" \
+            --helper "$RUNNER_TEMP/eb-smoke/window-helper" \
+            --resource-helper "$RUNNER_TEMP/eb-smoke/resource-helper" \
+            --ocr "$RUNNER_TEMP/eb-smoke/text-helper" --pairs 4
       - name: Retain smoke evidence, including failures
         if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -565,6 +585,7 @@ jobs:
             ${{ runner.temp }}/eb-smoke/
             !${{ runner.temp }}/eb-smoke/native-host
             !${{ runner.temp }}/eb-smoke/stream-helper
+            !${{ runner.temp }}/eb-smoke/resource-helper
             !${{ runner.temp }}/eb-smoke/native-build/application
             !${{ runner.temp }}/eb-smoke/native-build/module/
           if-no-files-found: warn

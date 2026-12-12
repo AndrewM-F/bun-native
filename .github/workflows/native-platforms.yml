@@ -27,6 +27,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      visible-resource-control:
+        description: Calibrate the owned visible-input resource sampler only
+        type: boolean
+        default: false
       baseline-lock-control:
         description: Compare historical and current SIGTERM wait-lock behavior
         type: boolean
@@ -64,6 +68,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  visible-resource-control:
+    name: Owned process sampler calibration
+    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.visible-resource-control
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          rust: 'false'
+          install: 'true'
+      - name: Test identities and calibrate CPU counters
+        run: |
+          mkdir -p "$RUNNER_TEMP/resource-calibration-evidence"
+          bun test ./scripts/quality/visible-resource.test.ts
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework Foundation scripts/quality/visible-resource-macos.m -o "$RUNNER_TEMP/visible-resource-sampler"
+          python3 scripts/quality/visible-resource-control.py --helper "$RUNNER_TEMP/visible-resource-sampler" --bun "$(command -v bun)" --analyzer "$GITHUB_WORKSPACE/scripts/quality/visible-resource-analyze.ts" --output "$RUNNER_TEMP/resource-calibration-evidence/calibration.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: visible-resource-calibration-${{ github.sha }}
+          path: ${{ runner.temp }}/resource-calibration-evidence/
+          if-no-files-found: warn
+          retention-days: 30
   baseline-signal-lock-control:
     name: Linux SIGTERM wait-lock control
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.baseline-lock-control
@@ -215,7 +245,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.visible-resource-control && !inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
