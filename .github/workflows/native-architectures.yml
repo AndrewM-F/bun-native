@@ -214,6 +214,15 @@ jobs:
             target/release/deps
             target/release/.fingerprint
           key: ${{ steps.toolchain.outputs.target-cache-key }}
+      - name: Build the bounded macOS window observer
+        run: |
+          $helper = Join-Path $env:NATIVE_EVIDENCE 'native-platform-macos'
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics -framework ApplicationServices `
+            scripts/quality/native-platform-macos.m -o $helper
+          if ($LASTEXITCODE -ne 0) { throw 'The macOS window observer did not compile' }
+          "BUN_NATIVE_PLATFORM_HELPER=$helper" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-FileHash -Algorithm SHA256 $helper |
+            Format-List | Out-File (Join-Path $env:NATIVE_EVIDENCE 'os-helper-sha256.txt')
       - name: Development actual native paint and lifecycle
         timeout-minutes: 3
         env:
