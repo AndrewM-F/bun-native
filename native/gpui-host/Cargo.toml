@@ -15,13 +15,13 @@ gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "66c3bc7
   "wayland",
   "x11",
 ] }
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 async-channel = "=2.5.0"
 base64 = "=0.23.1"
 log = { version = "=0.4.35", features = ["std"] }
 raw-window-handle = "=0.6.2"
 serde_json.workspace = true
-unicode-segmentation = "=1.13.3"
+unicode-segmentation = "=1.14.0"
 # Pure Windows task dialog rules (compiled everywhere) and the Windows-only calls.
 bun-native-windows-services = { path = "../windows-services" }
 
@@ -30,7 +30,7 @@ bun-native-windows-services = { path = "../windows-services" }
 # hasher keys are then its only randomness. CONST_RANDOM_SEED is pinned for
 # reproducible builds (.cargo/config.toml), so unify in `runtime-rng` to keep
 # the keys randomized per process at runtime.
-ahash = { version = "=0.8.15", default-features = false, features = ["runtime-rng"] }
+ahash = { version = "=0.8.16", default-features = false, features = ["runtime-rng"] }
 x11rb = "=0.14.0"
 futures = { version = "=0.3.34", default-features = false, features = ["std"] }
 futures-lite = "=2.7.0"
