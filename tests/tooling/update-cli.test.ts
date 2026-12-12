@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import toolchain from '../../toolchain.json'
 import { fileDigest } from '../../scripts/native/artifact.ts'
 import { compileApplication } from '../../scripts/native/compile.ts'
+import { inspectBunExecutable } from '../../scripts/native/inspect.ts'
+import { inspectBunRuntime } from '../../scripts/native/inspect-runtime.ts'
 import { cleanup, repository, temporary } from './update-fixture.ts'
 
 afterEach(cleanup)
@@ -296,6 +298,78 @@ test('the compiled verifying launcher starts the current release and refuses a m
   expect(refused.stderr.toString()).toContain('label.txt')
 }, 120_000)
 
+test.skipIf(windows)(
+  'the AOT verifying launcher forwards TERM and HUP and releases its lease',
+  async () => {
+    const work = await temporary()
+    const root = join(work, 'install')
+    const launcher = join(work, 'launcher')
+    const payload = await executableBuild('signals')
+    const manifest = join(work, 'signals.json')
+    ok('launcher', '--out', launcher)
+    ok(
+      'manifest',
+      payload,
+      '--product',
+      'dev.bun-native.signals',
+      '--version',
+      '1.0.0',
+      '--sequence',
+      '1',
+      '--unsigned-experimental',
+      '--out',
+      manifest
+    )
+    ok('install', manifest, '--root', root, '--payload', payload, '--unsigned-experimental')
+    const installed = JSON.parse(
+      ok(
+        'integrate',
+        '--root',
+        root,
+        '--name',
+        'Signal App',
+        '--applications',
+        join(work, 'menu'),
+        '--verified-launcher',
+        launcher
+      )
+    ) as { created: string[] }
+    for (const signal of ['SIGTERM', 'SIGHUP'] as const) {
+      const ready = join(work, `${signal}.ready`)
+      const received = join(work, `${signal}.received`)
+      const script = join(work, `${signal}.js`)
+      await writeFile(
+        script,
+        `const fs = require('node:fs');
+      const [signal, ready, received] = process.argv.slice(2);
+      process.on(signal, () => { fs.writeFileSync(received, 'received'); process.exit(0) });
+      fs.writeFileSync(ready, 'ready'); setInterval(() => {}, 1000)`
+      )
+      const child = Bun.spawn([installed.created[0]!, script, signal, ready, received], {
+        stdout: 'ignore',
+        stderr: 'pipe',
+      })
+      try {
+        const deadline = Date.now() + 30_000
+        while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
+          await Bun.sleep(10)
+        expect(existsSync(ready)).toBe(true)
+        child.kill(signal)
+        expect(await Promise.race([child.exited, Bun.sleep(10_000).then(() => 'timeout')])).toBe(0)
+        expect(await readFile(received, 'utf8')).toBe('received')
+        const groups = await readdir(join(root, 'leases'))
+        for (const group of groups) expect(await readdir(join(root, 'leases', group))).toEqual([])
+      } finally {
+        if (child.exitCode === null) {
+          child.kill('SIGKILL')
+          await child.exited
+        }
+      }
+    }
+  },
+  120_000
+)
+
 test('a self-contained bundle installs, integrates and starts without Bun or the repository', async () => {
   const work = await temporary()
   const [privateKey, publicKey] = [join(work, 'key.pem'), join(work, 'key.pub.pem')]
@@ -358,6 +432,11 @@ test('a self-contained bundle installs, integrates and starts without Bun or the
     ].sort()
   )
   expect(await readFile(join(bundle, 'README.txt'), 'utf8')).toContain('--key-set keys.json')
+  for (const executable of [`bun-native-update${suffix}`, `launcher${suffix}`]) {
+    const bytes = await readFile(join(bundle, executable))
+    expect(inspectBunExecutable(bytes).hasCompiledProgram).toBe(true)
+    expect(inspectBunRuntime(bytes)).toMatchObject({ jit: 'unused', interpreter: 'unused' })
+  }
 
   // Run from inside the bundle with no Bun on PATH, as on a clean machine.
   const root = join(work, 'install')

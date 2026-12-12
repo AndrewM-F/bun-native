@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { generateKeyPairSync } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -35,6 +35,8 @@ import {
   type VerifiedUpdate,
 } from './native/update-manifest.ts'
 import { runVerified } from './native/verified-launcher.ts'
+import { inspectBunExecutable } from './native/inspect.ts'
+import { inspectBunRuntime } from './native/inspect-runtime.ts'
 
 const usage = `Experimental Bun Native application updates (see docs/updates.md and docs/update-lifecycle.md)
 
@@ -68,13 +70,30 @@ const optional = async (path: string) => {
 /** Compile one of these scripts into a standalone executable for this machine. */
 function compile(script: string, out: string): void {
   const entry = join(import.meta.dir, script)
-  // A compiled copy of this tool has no sources or Bun to compile with.
-  if (!existsSync(entry)) throw new Error('Building executables needs the Bun Native repository')
+  // Bun's virtual filesystem can report embedded source paths as existing in an
+  // AOT executable. Inspect the running image before attempting to invoke Bun.
+  let compiled = false
+  try {
+    compiled = inspectBunExecutable(process.execPath).hasCompiledProgram
+  } catch {
+    // The Bun compiler itself does not contain a standalone program graph.
+  }
+  if (compiled || !existsSync(entry))
+    throw new Error('Building executables needs the Bun Native repository')
   const built = Bun.spawnSync(
-    [process.execPath, 'build', '--compile', '--minify', entry, '--outfile', out],
+    [process.execPath, 'compile', '--no-script', '--production', '--trim', entry, '--outfile', out],
     { stdout: 'pipe', stderr: 'pipe' }
   )
   if (built.exitCode !== 0) throw new Error(`Building ${script} failed\n${built.stderr.toString()}`)
+  const image = readFileSync(out)
+  const executable = inspectBunExecutable(image)
+  const runtime = inspectBunRuntime(image)
+  if (
+    !executable.hasCompiledProgram ||
+    runtime.jit !== 'unused' ||
+    runtime.interpreter !== 'unused'
+  )
+    throw new Error(`Building ${script} did not produce a JIT-free AOT executable`)
 }
 
 const readKeySetFile = async (path: string) => decodeKeySet(await readFile(path))
