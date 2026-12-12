@@ -768,6 +768,7 @@ impl Session {
     fn batch(&mut self, batch: ValidBatch, cx: &mut App) {
         let started = crate::phases::now();
         let (id, window_id) = (batch.id, batch.window_id);
+        crate::batch_trace::point("batch_dispatch", id, window_id);
         let operation_count = batch.operations().len();
         let Some((handle, state)) = self.window(id, window_id, cx) else {
             return;
@@ -781,6 +782,7 @@ impl Session {
                 return;
             }
         };
+        crate::batch_trace::point("batch_prepared", id, window_id);
         let revision = prepared.tree.revision();
         let panic_in_batch = self.panic_in_batch;
         let result = handle.update(cx, |view, window, cx| {
@@ -790,6 +792,7 @@ impl Session {
             view.apply(prepared.tree, &prepared.requests, window, cx)
         });
         if result.is_ok() {
+            crate::batch_trace::point("batch_applied", id, window_id);
             let applied_at = started.map(|_| std::time::Instant::now());
             self.last_node_id = prepared.last_node_id;
             self.evidence.batch(window_id, revision, &prepared.metrics);
@@ -801,6 +804,7 @@ impl Session {
                 },
                 cx,
             );
+            crate::batch_trace::point("batch_reply_send_returned", id, window_id);
             if let (Some(started), Some(prepared), Some(applied)) =
                 (started, prepared_at, applied_at)
             {

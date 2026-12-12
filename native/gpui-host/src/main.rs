@@ -1,3 +1,4 @@
+mod batch_trace;
 mod channel;
 mod command_receive;
 mod evidence;
@@ -41,6 +42,7 @@ fn main() {
     }
     startup_log::install_from_environment();
     phases::install_from_environment();
+    batch_trace::install_from_environment();
     let (commands, events) = channel::connect();
     let evidence = evidence::Evidence::from_environment();
     if let Some(trace) = &mut host_startup {

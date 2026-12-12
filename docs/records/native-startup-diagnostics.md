@@ -90,6 +90,15 @@ rendering or input implementation. A response may arrive before the application
 observes its stdin flush promise resolve; the test does not impose a false order
 between those two independent observations.
 
+For a stalled batch, set `BUN_NATIVE_BATCH_TRACE` to a new absolute file path
+and supply `BUN_NATIVE_EVIDENCE_NONCE` as above. The host records the validated
+reader receipt, UI dispatch, preparation, application and reply-send return,
+correlated by request and window IDs. Records are capped at 256 with a limit
+marker. A missing reader record does not distinguish a blocked read from failed
+trace setup. This synchronous, opt-in trace can affect timing; the normal smoke
+timeout and assertions remain unchanged. The `native-architectures` manual
+workflow's `macos-batch-trace` input enables and verifies it on macOS x64.
+
 ## Bounds, errors and verification
 
 The transport records at most 256 ordinary records, including one limit marker,
