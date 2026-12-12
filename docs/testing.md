@@ -389,3 +389,11 @@ The historical protocol-v1 Linux release baseline is retained in [the BN0 audit]
 A baseline record includes source and toolchain revisions, complete commands, OS/CPU/GPU/power mode, fixture correctness assertions, sample count, warm-up procedure, cold/warm distinction, raw samples, units, medians and tail latency. Preserve original logs alongside summaries. Comparisons require matched fixture behavior and environment; unsupported metrics have a reason instead of a zero. A reproducible unexplained regression around ten percent triggers investigation, with absolute impact and noise considered. Budgets follow measured correct behavior, not an assumed performance advantage.
 
 Every PR also reviews removed/stale exports, dependencies, duplicate implementations, lifecycle ownership, security boundaries and documentation accuracy. Follow [engineering-quality.md](engineering-quality.md); [#259](https://github.com/AndrewM-F/bun-native/issues/259) expands regression and hygiene automation as the real application grows. A milestone closes only when its native acceptance and audit evidence are complete.
+
+For hosted macOS diagnostics, the `macos-focus-observer` manual input enables a
+PID-scoped AX focus-notification observer during the screen-reader fixture. It
+retains registration status, bounded notification timestamps and a first-Tab
+positive control alongside the unchanged speech assertions. The observer
+records no UI text and can perturb timing. A delivered AX notification does not
+prove what VoiceOver spoke; the existing last-phrase polling can miss intervening
+speech. Unavailable or truncated observer evidence is not a passing control.

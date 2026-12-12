@@ -683,6 +683,9 @@ function spawnFocusObserver(script: string, output: string, ready: string, stop:
     { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }
   )
 }
+let macFocusObserver: ReturnType<typeof Bun.spawn> | undefined
+let macFocusObserverInfo: Record<string, unknown> | undefined
+const macFocusStop = join(evidence, 'mac-focus.stop')
 let focusObserver: ReturnType<typeof spawnFocusObserver> | undefined
 let focusObserverInfo: Record<string, unknown> | undefined
 const focusObserverStop = join(evidence, 'uia-focus-events.stop')
@@ -776,7 +779,52 @@ try {
 
   await waitFor(() => focusTrace().includes('search'), 'initial input focus')
   const pid = mac ? await hostPid() : 0
+  const macFocusRequested = mac && process.env['BUN_NATIVE_SR_MAC_FOCUS_EVENTS'] === '1'
+  if (macFocusRequested) {
+    const ready = join(evidence, 'mac-focus.ready.json')
+    const clockAnchor = { wallMs: Date.now(), elapsedMs: performance.now() - started }
+    try {
+      if (
+        process.env['CI'] !== 'true' ||
+        process.env['RUNNER_ENVIRONMENT'] !== 'github-hosted' ||
+        !axOracle ||
+        !isAbsolute(axOracle)
+      )
+        throw new Error('The focus observer requires the hosted runner and an absolute AX oracle')
+      macFocusObserver = Bun.spawn([axOracle, '--watch-focus', String(pid), ready, macFocusStop], {
+        stdin: 'ignore',
+        stdout: Bun.file(join(evidence, 'mac-focus-events.jsonl')),
+        stderr: Bun.file(join(evidence, 'mac-focus-observer.stderr.log')),
+      })
+      await waitFor(
+        () => existsSync(ready) || macFocusObserver?.exitCode !== null,
+        'owned AX focus observer',
+        5_000
+      )
+      macFocusObserverInfo = existsSync(ready)
+        ? {
+            ...(JSON.parse(readFileSync(ready, 'utf8')) as Record<string, unknown>),
+            clockAnchor,
+            pid,
+          }
+        : { status: 'unavailable', reason: 'observer exited before registration', clockAnchor, pid }
+    } catch (error) {
+      macFocusObserverInfo = {
+        status: 'unavailable',
+        error: String(error).slice(0, 500),
+        clockAnchor,
+        pid,
+      }
+    }
+  }
+  const activationWallStart = macFocusRequested ? Date.now() : 0
   await reader.attach(pid)
+  if (macFocusRequested)
+    macFocusObserverInfo = {
+      ...macFocusObserverInfo,
+      activationStartWallMs: activationWallStart,
+      activationEndWallMs: Date.now(),
+    }
 
   // What VoiceOver asks the application for: its AXFocusedUIElement.
   interface AxFocus {
@@ -971,12 +1019,27 @@ try {
     }
   }
   // Keyboard-only Tab order; the disabled button is skipped and never spoken.
+  const macFocusControlStart = macFocusRequested ? Date.now() : 0
   await step(
     'Tab to button',
     'tab',
     'action',
     per(['Leading action push button.'], { name: 'Leading action', role: ROLE.button })
   )
+  if (macFocusRequested && macFocusObserver) {
+    const controlEndWallMs = Date.now()
+    writeFileSync(macFocusStop, 'stop\n')
+    const exit = await Promise.race([macFocusObserver.exited, Bun.sleep(5_000).then(() => null)])
+    if (exit === null) macFocusObserver.kill()
+    macFocusObserverInfo = {
+      ...macFocusObserverInfo,
+      exit,
+      controlStartWallMs: macFocusControlStart,
+      controlEndWallMs,
+      stopWallMs: Date.now(),
+    }
+    macFocusObserver = undefined
+  }
   await step(
     'Tab to read-only input',
     'tab',
@@ -1177,6 +1240,21 @@ try {
   assert.deepEqual(missed, [], `${reader.name} said every expected phrase`)
   await window.close()
 } finally {
+  if (macFocusObserver) {
+    try {
+      writeFileSync(macFocusStop, 'stop\n')
+      const exit = await Promise.race([macFocusObserver.exited, Bun.sleep(5_000).then(() => null)])
+      if (exit === null) macFocusObserver.kill()
+      macFocusObserverInfo = { ...macFocusObserverInfo, exit, stopWallMs: Date.now() }
+    } catch (error) {
+      try {
+        macFocusObserver.kill()
+      } catch {
+        /* already exited */
+      }
+      macFocusObserverInfo = { ...macFocusObserverInfo, stopError: String(error).slice(0, 500) }
+    }
+  }
   if (focusObserver) {
     try {
       writeFileSync(focusObserverStop, 'stop\n')
@@ -1202,6 +1280,7 @@ try {
         missed,
         axMissed,
         uiaFocusObserver: focusObserverInfo,
+        ...(macFocusObserverInfo ? { macFocusObserver: macFocusObserverInfo } : {}),
         ...(reader instanceof VoiceOver ? { voiceOverTiming: reader.timing() } : {}),
       },
       null,
