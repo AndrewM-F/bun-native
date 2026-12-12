@@ -12,6 +12,7 @@ import { verifyVisibleText } from './visible-text.ts'
 import { awaitUnobstructedStream, awaitVisibleReadiness } from './visible-readiness.ts'
 import { hashCaptureRegion, verifyStreamEvidence } from './stream-evidence.ts'
 import { stopVisibleStream } from './visible-stream-cleanup.ts'
+import { VisibleResourceSampler } from './visible-resource-sampler.ts'
 
 const TITLE = 'Bun Native matched renderer workload'
 const { values } = parseArgs({
@@ -23,6 +24,8 @@ const { values } = parseArgs({
     helper: { type: 'string' },
     ocr: { type: 'string' },
     'stream-helper': { type: 'string' },
+    'resource-helper': { type: 'string' },
+    'resource-control-idle': { type: 'boolean', default: false },
   },
   strict: true,
 })
@@ -53,6 +56,9 @@ const output = ownedPath(values.output, false)
 const helper = ownedPath(values.helper, true)
 const ocr = ownedPath(values.ocr, true)
 const streamHelper = values['stream-helper'] ? ownedPath(values['stream-helper'], true) : undefined
+const resourceHelper = values['resource-helper']
+  ? ownedPath(values['resource-helper'], true)
+  : undefined
 assert(!existsSync(output), 'Output already exists')
 const launcher = reference ? ownedPath(join(app, 'Contents/MacOS/launcher'), true) : app
 const host = reference
@@ -114,6 +120,8 @@ const child = Bun.spawn(
   }
 )
 let streamChild: ReturnType<typeof Bun.spawn> | undefined
+let resourceSampler: VisibleResourceSampler | undefined
+let resourceEvidence: unknown
 const streamStopPath = join(output, 'stream-armed.stop')
 let groupOwned = false
 let result: Record<string, unknown> = { status: 'failed', nonce }
@@ -449,6 +457,27 @@ async function main() {
     const ack = await waitForStreamFile(streamArmPath + '.ack.json', streamChild)
     assert.deepEqual(ack, { status: 'armed' }, 'Stream arm acknowledgement is invalid')
   }
+  if (resourceHelper) {
+    try {
+      resourceSampler = new VisibleResourceSampler(
+        resourceHelper,
+        output,
+        state.application,
+        state.host
+      )
+      await resourceSampler.start()
+    } catch (error) {
+      resourceEvidence = {
+        status: 'incomplete',
+        phase: 'start',
+        error: error instanceof Error ? error.message : String(error),
+      }
+      await resourceSampler?.abort()
+      resourceSampler = undefined
+    }
+  }
+  // Match the sampled control's idle observation interval before the click.
+  if (values['resource-control-idle'] && !resourceHelper) await Bun.sleep(1000)
   const clickStart = performance.now()
   const injection = await helperCall({
     ...request,
@@ -484,6 +513,27 @@ async function main() {
     'Initial',
     regionNormalized
   )
+  if (resourceSampler) {
+    try {
+      const observed = await resourceSampler.finish()
+      resourceEvidence = {
+        status:
+          observed.phases.idle.status === 'observed' &&
+          observed.phases.interaction.status === 'observed'
+            ? 'observed'
+            : 'incomplete',
+        ...observed,
+      }
+    } catch (error) {
+      resourceEvidence = {
+        status: 'incomplete',
+        phase: 'finish',
+        error: error instanceof Error ? error.message : String(error),
+      }
+      await resourceSampler.abort()
+    }
+    resourceSampler = undefined
+  }
   const after = await helperCall({ ...request, action: 'observe' })
   assert.equal(after.status, 'ready')
   assert.deepEqual(after['application'], state['application'])
@@ -620,6 +670,12 @@ try {
 } catch (error) {
   result['error'] = error instanceof Error ? error.message : String(error)
 } finally {
+  if (resourceSampler) {
+    await resourceSampler.abort()
+    resourceEvidence = { status: 'incomplete', phase: 'fixture-failure' }
+  }
+  if (resourceHelper)
+    result['resource'] = resourceEvidence ?? { status: 'incomplete', phase: 'not-started' }
   if (streamChild && streamChild.exitCode === null) {
     // A cleanup request never turns a failed run into a pass.
     result['status'] = 'failed'
