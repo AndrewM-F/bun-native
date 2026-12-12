@@ -355,7 +355,7 @@ jobs:
               New-Item -ItemType Directory $recoveryPartial -Force | Out-Null
               [IO.File]::WriteAllText((Join-Path $recoveryPartial 'owned.txt'), 'owned')
               & $env:BN_RECOVER_FIXTURE $recoveryRoot | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-consumer-native-cleanup.json")
-              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $recoveryPartial)) { throw "$($case.label) AOT recovery with native cleanup failed" }
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $recoveryRoot)) { throw "$($case.label) AOT recovery or uninstall with native cleanup failed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
