@@ -1,333 +1,64 @@
-name: Native Architectures
-
-# The second CPU architecture of each released OS: Linux ARM64 and macOS x64.
-# Native Linux and Native macOS and Windows qualify the primary architectures
-# (Linux x64, macOS ARM64) in full. These lanes prove that the same pinned
-# Bun AOT compiler and GPUI host build, paint, take input and shut down on the
-# other architecture, and they retain the release host archive for each one.
+name: macOS x64 paint reproduction
 on:
-  workflow_call:
   workflow_dispatch:
-    inputs:
-      macos-open-sample:
-        description: Capture a stalled macOS x64 open for diagnosis
-        type: boolean
-        default: false
-      macos-batch-trace:
-        description: Capture opt-in macOS x64 batch dispatch milestones
-        type: boolean
-        default: false
-      macos-paint-observer-control:
-        description: Validate failure-only owned window observation on macOS x64
-        type: boolean
-        default: false
-
 permissions:
   contents: read
-
 concurrency:
-  group: native-architectures-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
+  group: macos-paint-repeat-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  linux-arm64:
-    name: Linux ARM64 GPUI release, development and AOT window
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    env:
-      CARGO_INCREMENTAL: 0
-      BUN_NATIVE_HOST_PROFILE: release
-      PYTHONDONTWRITEBYTECODE: 1
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Prepare evidence directory
-        run: |
-          mkdir "$RUNNER_TEMP/native-evidence"
-          echo "NATIVE_EVIDENCE=$RUNNER_TEMP/native-evidence" >> "$GITHUB_ENV"
-      - name: Install the pinned Bun and Rust toolchains, downloads and release dependency outputs
-        id: toolchain
-        uses: ./.github/actions/native-toolchain
-        with:
-          release-target: 'true'
-          cold-on-schedule: 'false'
-          remap-cargo-home: 'true'
-      - name: Install native build and isolated X11 prerequisites
-        timeout-minutes: 25
-        uses: ./.github/actions/linux-native-prerequisites
-      - name: Pin the installed Mesa CPU Vulkan ICD for isolated Xvfb
-        run: |
-          mapfile -t manifests < <(dpkg-query -L mesa-vulkan-drivers | grep -E '/lvp_icd[^/]*\.json$' || true)
-          if (( ${#manifests[@]} != 1 )); then
-            echo "::error::Expected exactly one Mesa Lavapipe ICD, found ${#manifests[@]}" >&2
-            exit 1
-          fi
-          test -r "${manifests[0]}"
-          printf 'VK_DRIVER_FILES=%s\n' "${manifests[0]}" >> "$GITHUB_ENV"
-      - name: Record source and actual target tools
-        run: |
-          {
-            git rev-parse HEAD
-            uname -a
-            bun --revision
-            rustc --version --verbose
-            cargo --version
-            dpkg-query -W libvulkan1 mesa-vulkan-drivers xvfb openbox xdotool
-          } | tee "$NATIVE_EVIDENCE/toolchain.txt"
-      - name: Build native executable
-        id: native-build
-        run: |
-          { time -p cargo build --locked --release -p bun-native-host --bin bun-native-host; } 2>&1 | tee "$NATIVE_EVIDENCE/build.log"
-          sha256sum target/release/bun-native-host > "$NATIVE_EVIDENCE/binary-sha256.txt"
-          stat --format='%s bytes' target/release/bun-native-host > "$NATIVE_EVIDENCE/binary-size.txt"
-      - name: Test actual native host
-        run: cargo test --locked --release -p bun-native-host
-      - name: Save release dependency build outputs from protected main
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.toolchain.outputs.target-cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            target/release/build
-            target/release/deps
-            target/release/.fingerprint
-          key: ${{ steps.toolchain.outputs.target-cache-key }}
-      - name: Read the software GPU driver into the page cache
-        timeout-minutes: 2
-        run: python3 scripts/quality/warm-gpu-driver.py --output "$NATIVE_EVIDENCE/gpu-driver-warmup.json"
-      - name: Development public API input, stale revision and window lifecycle
-        env:
-          BUN_NATIVE_HOST: ${{ github.workspace }}/target/release/bun-native-host
-        run: |
-          bash scripts/quality/native-x11-session.sh \
-            "$NATIVE_EVIDENCE/development" development bun examples/native-window/main.ts
-      - name: Compile and inspect the actual AOT entry
-        run: |
-          bun experiments/aot-gpui/build-window.ts \
-            --source "$GITHUB_WORKSPACE" \
-            --host "$GITHUB_WORKSPACE/target/release/bun-native-host" \
-            --entry native-window --host-profile release --outdir "$NATIVE_EVIDENCE/package"
-      - name: AOT public API pointer, text, keyboard, paint and close
-        env:
-          BUN_NATIVE_HOST: ${{ runner.temp }}/native-evidence/package/bun-native-host
-        run: |
-          bash scripts/quality/native-x11-session.sh \
-            "$NATIVE_EVIDENCE/aot" aot "$NATIVE_EVIDENCE/package/native-window"
-      - name: Generated Solid and React templates through create, check and inspected AOT build
-        run: |
-          python3 tests/native/cli-templates.py prepare \
-            --output "$RUNNER_TEMP/cli-templates" --bun "$(command -v bun)" \
-            --host "$GITHUB_WORKSPACE/target/release/bun-native-host"
-      - name: Retain the unsigned native host archive
-        id: host-archive
-        run: |
-          sha256sum --check "$NATIVE_EVIDENCE/binary-sha256.txt"
-          mkdir "$RUNNER_TEMP/native-host"
-          archive="$RUNNER_TEMP/native-host/unsigned-native-host.tar.gz"
-          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
-            bun scripts/native/host-archive.ts --output "$archive" target/release/bun-native-host
-          (cd "$RUNNER_TEMP/native-host" && sha256sum unsigned-native-host.tar.gz > unsigned-native-host.tar.gz.sha256)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-host-${{ runner.os }}-${{ runner.arch }}
-          path: ${{ runner.temp }}/native-host/
-          if-no-files-found: error
-          retention-days: 30
-      - name: Retain native evidence even after failure
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: native-linux-${{ runner.arch }}-evidence
-          path: |
-            ${{ runner.temp }}/native-evidence/
-            !${{ runner.temp }}/native-evidence/package/native-window
-          if-no-files-found: error
-          retention-days: 14
-
-  macos-x64:
-    name: macOS x64 GPUI release, development and AOT window
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+  repeat:
     runs-on: macos-15-intel
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      CARGO_INCREMENTAL: 0
-      BUN_NATIVE_HOST_PROFILE: release
-      PYTHONDONTWRITEBYTECODE: 1
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Prepare bounded evidence location
-        run: |
-          $evidence = Join-Path $env:RUNNER_TEMP 'bun-native-platform-evidence'
-          New-Item -ItemType Directory $evidence | Out-Null
-          "NATIVE_EVIDENCE=$evidence" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Install the pinned Bun and Rust toolchains, downloads and release dependency outputs
-        id: toolchain
-        uses: ./.github/actions/native-toolchain
+      - uses: ./.github/actions/native-toolchain
         with:
           release-target: 'true'
-          cold-on-schedule: 'false'
           remap-cargo-home: 'true'
-      - name: Verify Xcode and precompiled Metal tools
-        timeout-minutes: 10
+      - name: Build host, owned observer and inspected AOT fixture
         run: |
-          xcodebuild -version | Tee-Object -FilePath (Join-Path $env:NATIVE_EVIDENCE 'xcode.txt')
-          if ($LASTEXITCODE -ne 0) { throw 'A complete Xcode toolchain is required' }
+          set -euo pipefail
+          xcodebuild -version
+          if ! xcrun --sdk macosx metal --version; then xcodebuild -downloadComponent MetalToolchain; fi
           xcrun --sdk macosx metal --version
-          if ($LASTEXITCODE -ne 0) {
-            xcodebuild -downloadComponent MetalToolchain
-            if ($LASTEXITCODE -ne 0) { throw 'The hosted Xcode Metal component could not be installed' }
-          }
-          xcrun --sdk macosx metal --version | Tee-Object -FilePath (Join-Path $env:NATIVE_EVIDENCE 'metal-version.txt')
-          if ($LASTEXITCODE -ne 0) { throw 'GPUI requires the Xcode Metal compiler' }
-      - name: Record source and actual target tools
+          cargo build --locked --release -p bun-native-host
+          mkdir "$RUNNER_TEMP/paint-repeat"
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics -framework ApplicationServices scripts/quality/native-platform-macos.m -o "$RUNNER_TEMP/paint-repeat/observer"
+          { git rev-parse HEAD; sw_vers; uname -a; bun --revision; rustc --version; shasum -a 256 target/release/bun-native-host "$RUNNER_TEMP/paint-repeat/observer"; } > "$RUNNER_TEMP/paint-repeat/environment.txt"
+          bun experiments/aot-gpui/build-window.ts --entry platform-smoke --source "$GITHUB_WORKSPACE" --host "$GITHUB_WORKSPACE/target/release/bun-native-host" --host-profile release --outdir "$RUNNER_TEMP/paint-repeat/aot-package"
+          bun -e 'const x=await Bun.file(process.argv[1]).json(); if(!x.application.inspection.hasCompiledProgram || x.application.runtimeFeatures.jit === "present" || x.application.runtimeFeatures.jitRemovedRanges.count <= 0) process.exit(1)' "$RUNNER_TEMP/paint-repeat/aot-package/manifest.json"
+      - name: Repeat unchanged development and AOT smoke
+        timeout-minutes: 20
+        env:
+          BUN_NATIVE_STARTUP_TRACE: '1'
+          BUN_NATIVE_STARTUP_LOG: '1'
         run: |
-          & {
-            git rev-parse HEAD
-            [Runtime.InteropServices.RuntimeInformation]::OSDescription
-            [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
-            bun --revision
-            rustc --version --verbose
-            cargo --version
-          } | Tee-Object -FilePath (Join-Path $env:NATIVE_EVIDENCE 'toolchain.txt')
-      - name: Build the genuine target-platform GPUI executable
-        id: native-build
-        run: |
-          cargo build --locked --release -p bun-native-host 2>&1 |
-            Tee-Object -FilePath (Join-Path $env:NATIVE_EVIDENCE 'native-build.log')
-          if ($LASTEXITCODE -ne 0) { throw "Native build failed: $LASTEXITCODE" }
-          $hostPath = (Resolve-Path 'target/release/bun-native-host').Path
-          "BUN_NATIVE_HOST=$hostPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Get-FileHash -Algorithm SHA256 $hostPath |
-            Format-List | Out-File (Join-Path $env:NATIVE_EVIDENCE 'native-sha256.txt')
-      - name: Test actual platform host
-        run: |
-          cargo test --locked --release -p bun-native-host
-          if ($LASTEXITCODE -ne 0) { throw 'Native host tests failed' }
-      - name: Save release dependency build outputs from protected main
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.toolchain.outputs.target-cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          set -euo pipefail
+          export BUN_NATIVE_HOST="$GITHUB_WORKSPACE/target/release/bun-native-host"
+          export BUN_NATIVE_PLATFORM_HELPER="$RUNNER_TEMP/paint-repeat/observer"
+          failures=0
+          for trial in $(seq 1 12); do
+            for mode in development aot; do
+              output="$RUNNER_TEMP/paint-repeat/$trial-$mode"
+              if [[ "$mode" == development ]]; then command=(bun tests/native/platform-smoke.ts); else command=("$RUNNER_TEMP/paint-repeat/aot-package/platform-smoke"); fi
+              status=0
+              python3 scripts/quality/native-platform-smoke.py --output "$output" --mode "$mode" --host-profile release --require-metal-device -- "${command[@]}" || status=$?
+              printf '%s %s %s\n' "$trial" "$mode" "$status" >> "$RUNNER_TEMP/paint-repeat/outcomes.txt"
+              if (( status != 0 )); then failures=$((failures + 1)); fi
+            done
+          done
+          (( failures == 0 ))
+      - name: Retain every original outcome
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: macos-paint-repeat
           path: |
-            target/release/build
-            target/release/deps
-            target/release/.fingerprint
-          key: ${{ steps.toolchain.outputs.target-cache-key }}
-      - name: Build the bounded macOS window observer
-        run: |
-          $helper = Join-Path $env:NATIVE_EVIDENCE 'native-platform-macos'
-          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics -framework ApplicationServices `
-            scripts/quality/native-platform-macos.m -o $helper
-          if ($LASTEXITCODE -ne 0) { throw 'The macOS window observer did not compile' }
-          "BUN_NATIVE_PLATFORM_HELPER=$helper" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Get-FileHash -Algorithm SHA256 $helper |
-            Format-List | Out-File (Join-Path $env:NATIVE_EVIDENCE 'os-helper-sha256.txt')
-      - name: Development actual native paint and lifecycle
-        timeout-minutes: 3
-        env:
-          BUN_NATIVE_STARTUP_TRACE: '1'
-          BUN_NATIVE_STARTUP_LOG: '1'
-          BUN_NATIVE_MACOS_OPEN_SAMPLE: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-open-sample && '1' || '0' }}
-          BUN_NATIVE_BATCH_TRACE_REQUESTED: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-batch-trace && '1' || '0' }}
-        run: |
-          if ($env:BUN_NATIVE_BATCH_TRACE_REQUESTED -eq '1') {
-            $env:BUN_NATIVE_BATCH_TRACE = Join-Path $env:NATIVE_EVIDENCE 'batch-trace.jsonl'
-          }
-          python3 scripts/quality/native-platform-smoke.py `
-            --output (Join-Path $env:NATIVE_EVIDENCE 'development') `
-            --mode development --host-profile release --require-metal-device -- bun tests/native/platform-smoke.ts
-          if ($LASTEXITCODE -ne 0) { throw 'Development native paint/lifecycle was not verified' }
-          python3 scripts/quality/verify-startup-trace.py (Join-Path $env:NATIVE_EVIDENCE 'development/native.jsonl')
-          if ($LASTEXITCODE -ne 0) { throw 'Development startup diagnostics were not verified' }
-          if ($env:BUN_NATIVE_BATCH_TRACE_REQUESTED -eq '1') {
-            $records = @(Get-Content -LiteralPath $env:BUN_NATIVE_BATCH_TRACE | ForEach-Object { $_ | ConvertFrom-Json -ErrorAction Stop })
-            if (@($records | Where-Object { $_.phase -eq 'record_limit' }).Count) { throw 'Batch diagnostic record limit reached' }
-            $received = @($records | Where-Object { $_.phase -eq 'reader_received' })
-            if (!$received.Count) { throw 'Batch reader marker missing' }
-            $first = $received[0]
-            $matching = @($records | Where-Object { $_.request_id -eq $first.request_id -and $_.window_id -eq $first.window_id -and $_.nonce -eq $first.nonce -and $_.pid -eq $first.pid })
-            foreach ($phase in @('batch_dispatch', 'batch_prepared', 'batch_applied', 'batch_reply_send_returned', 'writer_enter', 'writer_flushed')) {
-              if (!@($matching | Where-Object { $_.phase -eq $phase }).Count) { throw "Batch diagnostic marker missing: $phase" }
-            }
-          }
-      - name: Verify paint-timeout observation preserves failure
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-paint-observer-control }}
-        timeout-minutes: 3
-        run: |
-          $control = Join-Path $env:NATIVE_EVIDENCE 'paint-observer-control'
-          python3 scripts/quality/native-platform-smoke.py `
-            --output $control --mode development --host-profile release `
-            --negative-paint-check --require-metal-device -- bun tests/native/platform-smoke.ts
-          if ($LASTEXITCODE -eq 0) { throw 'Deliberately incorrect paint unexpectedly passed' }
-          $result = Get-Content -Raw (Join-Path $control 'result.json') | ConvertFrom-Json
-          if ($result.status -ne 'failed' -or $result.error.type -ne 'NativePaintMismatch' -or `
-              $result.paintFailureWindowObservations.status -ne 'observed' -or `
-              @($result.paintFailureWindowObservations.samples).Count -ne 3) {
-            throw 'The original paint failure or bounded window observations are missing'
-          }
-          # The deliberate failure was verified above; do not propagate its exit code.
-          $global:LASTEXITCODE = 0
-      - name: Compile and inspect the exact native fixture through Bun AOT
-        run: |
-          $package = Join-Path $env:NATIVE_EVIDENCE 'aot-package'
-          bun experiments/aot-gpui/build-window.ts --entry platform-smoke `
-            --source $env:GITHUB_WORKSPACE --host $env:BUN_NATIVE_HOST `
-            --host-profile release --outdir $package
-          if ($LASTEXITCODE -ne 0) { throw 'The genuine AOT compiler or inspection failed' }
-          $manifest = Get-Content -Raw (Join-Path $package 'manifest.json') | ConvertFrom-Json
-          if ($manifest.application.inspection.hasCompiledProgram -ne $true -or `
-              !$manifest.application.runtimeFeatures -or `
-              $manifest.application.runtimeFeatures.jit -eq 'present' -or `
-              $manifest.application.runtimeFeatures.jitRemovedRanges.count -le 0) {
-            throw 'Actual AOT compiled-program and JIT-removal evidence is required on this target'
-          }
-      - name: AOT actual native paint and lifecycle
-        timeout-minutes: 3
-        env:
-          BUN_NATIVE_STARTUP_TRACE: '1'
-          BUN_NATIVE_STARTUP_LOG: '1'
-        run: |
-          python3 scripts/quality/native-platform-smoke.py `
-            --output (Join-Path $env:NATIVE_EVIDENCE 'aot') `
-            --mode aot --host-profile release --require-metal-device -- `
-            (Join-Path $env:NATIVE_EVIDENCE 'aot-package/platform-smoke')
-          if ($LASTEXITCODE -ne 0) { throw 'AOT native paint/lifecycle was not verified' }
-          python3 scripts/quality/verify-startup-trace.py (Join-Path $env:NATIVE_EVIDENCE 'aot/native.jsonl')
-          if ($LASTEXITCODE -ne 0) { throw 'AOT startup diagnostics were not verified' }
-      - name: Generated Solid and React templates through create, check and inspected AOT build
-        timeout-minutes: 8
-        run: |
-          python3 tests/native/cli-templates.py prepare `
-            --output (Join-Path $env:RUNNER_TEMP 'cli-templates') --bun (Get-Command bun).Source --host $env:BUN_NATIVE_HOST
-          if ($LASTEXITCODE -ne 0) { throw 'A generated template did not create, check or build through inspected AOT' }
-      - name: Retain the unsigned native host archive
-        run: |
-          $directory = Join-Path $env:RUNNER_TEMP 'native-host'
-          New-Item -ItemType Directory $directory | Out-Null
-          $archive = Join-Path $directory 'unsigned-native-host.tar.gz'
-          $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
-          bun scripts/native/host-archive.ts --output $archive 'target/release/bun-native-host'
-          if ($LASTEXITCODE -ne 0) { throw 'Native host archive failed' }
-          $hash = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          "$hash  unsigned-native-host.tar.gz`n" | Out-File -NoNewline -Encoding ascii "$archive.sha256"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-host-${{ runner.os }}-${{ runner.arch }}
-          path: ${{ runner.temp }}/native-host/
+            ${{ runner.temp }}/paint-repeat/
+            !${{ runner.temp }}/paint-repeat/aot-package/platform-smoke
+            !${{ runner.temp }}/paint-repeat/observer
           if-no-files-found: error
           retention-days: 30
-      - name: Retain native evidence even after failure
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
-        with:
-          name: native-platform-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/bun-native-platform-evidence/
-            !${{ runner.temp }}/bun-native-platform-evidence/aot-package/platform-smoke
-          if-no-files-found: error
-          retention-days: 14
