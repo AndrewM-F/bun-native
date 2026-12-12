@@ -103,8 +103,9 @@ fn exact_targets_and_level_filter_before_formatting() {
     let sink = Sink::default();
     let mut output = Output::new(sink.clone(), "test-nonce".into(), false);
     for (target, level) in [
-        ("gpui_linux::linux::x11::window::other", Level::Info),
-        ("gpui_linux::linux::x11", Level::Error),
+        ("gpui_platform_linux::x11::window::other", Level::Info),
+        ("gpui_platform_linux::x11", Level::Error),
+        ("gpui_linux::linux::x11::window", Level::Info),
         ("unrelated", Level::Error),
         (TARGETS[0], Level::Debug),
         (TARGETS[1], Level::Trace),

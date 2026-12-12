@@ -433,7 +433,7 @@ async function qualify(app: NativeApplication) {
   const startup = records<StartupLog>('startup-log', 'stage')
   const adapter = startup.find(
     (entry) =>
-      entry.target === 'gpui_wgpu::wgpu_context' &&
+      entry.target === 'gpui_renderer_wgpu::wgpu_context' &&
       String(entry.message).startsWith('Selected GPU (passed configuration test):')
   )
   assert.match(String(adapter?.message), /\(Vulkan\)$/, 'the selected adapter is Vulkan')
