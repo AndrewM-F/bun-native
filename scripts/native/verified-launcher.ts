@@ -112,11 +112,13 @@ export async function runVerified(
   }
   // A terminal interrupt reaches the whole foreground group; a targeted stop is forwarded.
   const forward = (signal: NodeJS.Signals) => () => child.kill(signal)
-  const stops = (['SIGTERM', 'SIGHUP'] as const).map((signal) => {
-    const handler = forward(signal)
-    if (process.platform !== 'win32') process.on(signal, handler)
-    return () => process.off(signal, handler)
-  })
+  // Explicit event names let Bun trim dynamic runtime code generation from AOT launchers.
+  const terminate = forward('SIGTERM')
+  const hangup = forward('SIGHUP')
+  if (process.platform !== 'win32') {
+    process.on('SIGTERM', terminate)
+    process.on('SIGHUP', hangup)
+  }
   try {
     const code = await child.exited
     clearInterval(poll)
@@ -127,7 +129,8 @@ export async function runVerified(
     return signal ? 128 + (constants.signals[signal] ?? 0) : code
   } finally {
     clearInterval(poll)
-    for (const stop of stops) stop()
+    process.off('SIGTERM', terminate)
+    process.off('SIGHUP', hangup)
   }
 }
 
