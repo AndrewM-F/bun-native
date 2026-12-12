@@ -254,6 +254,13 @@ jobs:
           bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_EMBEDDED_FIXTURE); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram || runtime.jit !== "unused" || runtime.interpreter !== "unused") throw new Error("Expected a JIT-free and interpreter-free compiled program");' | Out-File -Encoding utf8 (Join-Path $out 'embedded-inspection.json')
           if ($LASTEXITCODE -ne 0) { throw 'Embedded AOT inspection failed' }
           "BN_EMBEDDED_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $updater = Join-Path $embedded 'updater.exe'
+          bun --no-install compile --no-script --production --trim scripts/release-update.ts --outfile $updater
+          if ($LASTEXITCODE -ne 0) { throw 'Real updater AOT compilation failed' }
+          $env:BN_REAL_UPDATER = $updater
+          bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_REAL_UPDATER); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram) throw new Error("Expected a compiled program");' | Out-File -Encoding utf8 (Join-Path $out 'real-updater-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Real updater inspection failed' }
+          "BN_REAL_UPDATER=$updater" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Create isolated ReFS volume
         run: |
           $vhd = Join-Path $env:RUNNER_TEMP ("native-cleanup-" + [guid]::NewGuid() + '.vhd')
@@ -312,6 +319,23 @@ jobs:
               [IO.File]::WriteAllText((Join-Path $embeddedTarget 'owned.txt'), 'owned')
               & $env:BN_EMBEDDED_FIXTURE $embeddedTarget strict | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $embeddedTarget)) { throw "$($case.label) strict AOT cleanup failed" }
+              # Observe the actual current updater, independently of the prototype.
+              # Preserve failure details; a successful exit must really remove staging.
+              foreach ($mode in @('development', 'aot')) {
+                $consumerRoot = Join-Path $root "consumer-$mode"
+                $partial = Join-Path $consumerRoot 'staging/partial'
+                New-Item -ItemType Directory $partial -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $partial 'owned.txt'), 'owned')
+                if ($mode -eq 'development') {
+                  $observed = & bun scripts/release-update.ts recover --root $consumerRoot 2>&1 | Out-String
+                } else {
+                  $observed = & $env:BN_REAL_UPDATER recover --root $consumerRoot 2>&1 | Out-String
+                }
+                $status = $LASTEXITCODE
+                $remaining = Test-Path -LiteralPath $partial
+                @{mode=$mode; exit=$status; remaining=$remaining; output=$observed} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-consumer-$mode.json")
+                if ($status -eq 0 -and $remaining) { throw "$($case.label) $mode updater reported success with staging remaining" }
+              }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
