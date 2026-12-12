@@ -271,6 +271,7 @@ export async function main(
       throw new Error('--key-set is copied only into a --self-contained bundle\n' + usage)
     const keySet = values['key-set'] ? await readFile(values['key-set']) : undefined
     if (keySet) decodeKeySet(keySet)
+    let assets: CleanupAssets | undefined
     if (selfContained) {
       compilerEntry('release-update.ts')
       const { target } = JSON.parse(await readFile(input, 'utf8')) as {
@@ -281,6 +282,7 @@ export async function main(
         throw new Error(
           `A self-contained bundle for ${target?.os}/${target?.architecture} must be built on that platform`
         )
+      assets = await buildAssets()
     }
     const { directory, signed } = await createBundle(
       resolve(values.payload),
@@ -290,7 +292,6 @@ export async function main(
     )
     if (selfContained) {
       const exe = process.platform === 'win32' ? '.exe' : ''
-      const assets = await buildAssets()
       await compileUpdateTool(
         'release-update.ts',
         join(directory, `bun-native-update${exe}`),

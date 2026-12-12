@@ -424,8 +424,15 @@ test('a self-contained bundle installs, integrates and starts without Bun or the
     '--key-set',
     keySet,
   ]
-  if (windows) await updateMain(bundleArgs, testCleanupAssets)
-  else ok(...bundleArgs)
+  if (windows) {
+    await expect(
+      updateMain(bundleArgs, async () => {
+        throw new Error('asset download failed')
+      })
+    ).rejects.toThrow('asset download failed')
+    expect(await readdir(bundles)).toEqual([])
+    await updateMain(bundleArgs, testCleanupAssets)
+  } else ok(...bundleArgs)
   const [name] = await readdir(bundles)
   const bundle = join(bundles, name!)
   expect((await readdir(bundle)).sort()).toEqual(
