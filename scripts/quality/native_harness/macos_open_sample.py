@@ -51,6 +51,8 @@ def watch(app, host, output, nonce, stop):
     output = Path(output)
     event_log = output / "native.jsonl"
     observed, pending, since = {}, None, 0.0
+    sampled = set()
+    stem = "open-stall-sample"
     phase = "read_events"
     try:
         while not stop.wait(0.1) and app.poll() is None:
@@ -58,8 +60,13 @@ def watch(app, host, output, nonce, stop):
             current = pending_open(diagnostics.DRIVER.read_events(event_log, nonce, 0))
             if current != pending:
                 pending, since = current, time.monotonic()
-            if pending is None or time.monotonic() - since < 1.0:
+            if pending is None or pending in sampled or time.monotonic() - since < 1.0:
                 continue
+            stem = (
+                "open-stall-sample"
+                if not sampled
+                else f"open-stall-sample-{pending[1]}"
+            )
             phase = "find_owned_host"
             row = fault.host_row(app, host, observed)
             if row["pid"] != pending[0]:
@@ -82,11 +89,9 @@ def watch(app, host, output, nonce, stop):
                 timeout=8,
                 check=False,
             )
-            (output / "open-stall-sample.txt").write_bytes(result.stdout[:262144])
+            (output / f"{stem}.txt").write_bytes(result.stdout[:262144])
             if result.stderr:
-                (output / "open-stall-sample.stderr.txt").write_bytes(
-                    result.stderr[:4096]
-                )
+                (output / f"{stem}.stderr.txt").write_bytes(result.stderr[:4096])
             graph = result.stdout.partition(b"Call graph:")[2].partition(
                 b"Binary Images:"
             )[0]
@@ -105,8 +110,10 @@ def watch(app, host, output, nonce, stop):
                 "stdoutBytes": len(result.stdout),
                 "stderrBytes": len(result.stderr),
             }
-            (output / "open-stall-sample.json").write_text(json.dumps(metadata) + "\n")
-            return
+            (output / f"{stem}.json").write_text(json.dumps(metadata) + "\n")
+            sampled.add(pending)
+            if len(sampled) >= 3:
+                return
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         # The sampler is diagnostic only; retain a bounded type, never suppress smoke failure.
         metadata = {
@@ -120,13 +127,13 @@ def watch(app, host, output, nonce, stop):
             and error.output
         ):
             partial = error.output[:262144]
-            (output / "open-stall-sample.txt").write_bytes(partial)
+            (output / f"{stem}.txt").write_bytes(partial)
             metadata["partialBytes"] = len(partial)
         if (
             phase == "sample"
             and isinstance(error, subprocess.TimeoutExpired)
             and error.stderr
         ):
-            (output / "open-stall-sample.stderr.txt").write_bytes(error.stderr[:4096])
+            (output / f"{stem}.stderr.txt").write_bytes(error.stderr[:4096])
             metadata["stderrBytes"] = len(error.stderr)
-        (output / "open-stall-sample.json").write_text(json.dumps(metadata) + "\n")
+        (output / f"{stem}.json").write_text(json.dumps(metadata) + "\n")

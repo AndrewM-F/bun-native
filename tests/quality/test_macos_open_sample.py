@@ -100,6 +100,115 @@ class OpenSampleTests(unittest.TestCase):
             run.assert_not_called()
             self.assertEqual(list(Path(directory).iterdir()), [])
 
+    def test_samples_each_slow_request_once_with_separate_evidence(self):
+        first = {
+            "source": "transport",
+            "phase": "stdin_flushed",
+            "command": "open",
+            "host_pid": 12,
+            "request_id": 2,
+        }
+        response = {
+            "source": "transport",
+            "phase": "response_received",
+            "host_pid": 12,
+            "request_id": 2,
+        }
+        second = {**first, "request_id": 6}
+        row = {"pid": 12, "started": "start", "executable": "/host"}
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(
+            wait=unittest.mock.Mock(side_effect=[False, False, True])
+        )
+        events = [
+            [first],
+            [first],
+            [first, response, second],
+            [first, response, second],
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(
+                    sample.diagnostics.DRIVER, "read_events", side_effect=events
+                ),
+                patch.object(
+                    sample.time, "monotonic", side_effect=[0.0, 3.0, 4.0, 7.0]
+                ),
+                patch.object(sample.fault, "host_row", return_value=row),
+                patch.object(
+                    sample.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(
+                        returncode=0,
+                        stdout=b"Call graph:\n  1 Thread_1\nBinary Images:\n",
+                        stderr=b"",
+                    ),
+                ) as run,
+            ):
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(
+                json.loads((Path(directory) / "open-stall-sample.json").read_text())[
+                    "requestId"
+                ],
+                2,
+            )
+            self.assertEqual(
+                json.loads((Path(directory) / "open-stall-sample-6.json").read_text())[
+                    "requestId"
+                ],
+                6,
+            )
+
+    def test_sample_count_is_bounded_to_three_requests(self):
+        events, history = [], []
+        for request in (2, 3, 4):
+            flush = {
+                "source": "transport",
+                "phase": "stdin_flushed",
+                "command": "open",
+                "host_pid": 12,
+                "request_id": request,
+            }
+            history = [*history, flush]
+            events.extend([history, history])
+            history = [
+                *history,
+                {
+                    "source": "transport",
+                    "phase": "response_received",
+                    "host_pid": 12,
+                    "request_id": request,
+                },
+            ]
+        row = {"pid": 12, "started": "start", "executable": "/host"}
+        app = SimpleNamespace(pid=11, poll=lambda: None)
+        stop = SimpleNamespace(wait=lambda _: False)
+        with tempfile.TemporaryDirectory() as directory:
+            with (
+                patch.object(
+                    sample.diagnostics.DRIVER, "read_events", side_effect=events
+                ),
+                patch.object(
+                    sample.time,
+                    "monotonic",
+                    side_effect=[0.0, 3.0, 4.0, 7.0, 8.0, 11.0],
+                ),
+                patch.object(sample.fault, "host_row", return_value=row),
+                patch.object(
+                    sample.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(
+                        returncode=0,
+                        stdout=b"Call graph:\n  1 Thread_1\nBinary Images:\n",
+                        stderr=b"",
+                    ),
+                ) as run,
+            ):
+                sample.watch(app, Path("/host"), directory, "nonce", stop)
+            self.assertEqual(run.call_count, 3)
+            self.assertTrue((Path(directory) / "open-stall-sample-4.json").is_file())
+
     def exercise(
         self,
         owned_pid,
@@ -124,7 +233,7 @@ class OpenSampleTests(unittest.TestCase):
             "executable": "/host",
         }
         app = SimpleNamespace(pid=11, poll=lambda: None)
-        stop = SimpleNamespace(wait=lambda _: False)
+        stop = SimpleNamespace(wait=unittest.mock.Mock(side_effect=[False, True]))
         with tempfile.TemporaryDirectory() as directory:
             with (
                 patch.object(
