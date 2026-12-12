@@ -140,10 +140,10 @@ mod tests {
     }
 
     #[test]
-    fn worker_discovers_the_same_default_metal_device() {
-        let main_device = system_metal_device_name();
+    fn worker_discovers_the_same_default_metal_device_as_caller() {
+        let caller_device = system_metal_device_name();
         let worker_device = std::thread::spawn(system_metal_device_name).join().unwrap();
-        assert_eq!(worker_device, main_device);
+        assert_eq!(worker_device, caller_device);
     }
 
     #[test]
