@@ -347,10 +347,14 @@ test.skipIf(windows)(
       await writeFile(
         script,
         `const fs = require('node:fs');
-      process.on(${JSON.stringify(signal)}, () => { fs.writeFileSync(${JSON.stringify(received)}, 'received'); process.exit(0) });
-      fs.writeFileSync(${JSON.stringify(ready)}, 'ready'); setInterval(() => {}, 1000)`
+      const [signal, ready, received] = process.argv.slice(2);
+      process.on(signal, () => { fs.writeFileSync(received, 'received'); process.exit(0) });
+      fs.writeFileSync(ready, 'ready'); setInterval(() => {}, 1000)`
       )
-      const child = Bun.spawn([installed.created[0]!, script], { stdout: 'ignore', stderr: 'pipe' })
+      const child = Bun.spawn([installed.created[0]!, script, signal, ready, received], {
+        stdout: 'ignore',
+        stderr: 'pipe',
+      })
       try {
         const deadline = Date.now() + 30_000
         while (!existsSync(ready) && child.exitCode === null && Date.now() < deadline)
