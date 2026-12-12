@@ -17,6 +17,10 @@ on:
         description: Capture opt-in macOS x64 batch dispatch milestones
         type: boolean
         default: false
+      macos-paint-observer-control:
+        description: Validate failure-only owned window observation on macOS x64
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -250,6 +254,21 @@ jobs:
             foreach ($phase in @('batch_dispatch', 'batch_prepared', 'batch_applied', 'batch_reply_send_returned', 'writer_enter', 'writer_flushed')) {
               if (!@($matching | Where-Object { $_.phase -eq $phase }).Count) { throw "Batch diagnostic marker missing: $phase" }
             }
+          }
+      - name: Verify paint-timeout observation preserves failure
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-paint-observer-control }}
+        timeout-minutes: 3
+        run: |
+          $control = Join-Path $env:NATIVE_EVIDENCE 'paint-observer-control'
+          python3 scripts/quality/native-platform-smoke.py `
+            --output $control --mode development --host-profile release `
+            --negative-paint-check --require-metal-device -- bun tests/native/platform-smoke.ts
+          if ($LASTEXITCODE -eq 0) { throw 'Deliberately incorrect paint unexpectedly passed' }
+          $result = Get-Content -Raw (Join-Path $control 'result.json') | ConvertFrom-Json
+          if ($result.status -ne 'failed' -or $result.error.type -ne 'NativePaintMismatch' -or `
+              $result.paintFailureWindowObservations.status -ne 'observed' -or `
+              @($result.paintFailureWindowObservations.samples).Count -ne 3) {
+            throw 'The original paint failure or bounded window observations are missing'
           }
       - name: Compile and inspect the exact native fixture through Bun AOT
         run: |
