@@ -11,7 +11,7 @@
  * the test, produces every jamo and syllable. Values are read from public Bun
  * input events, which carry the marked (preedit) text while composing.
  */
-import { createApplication } from '@bun-native/core'
+import { createApplication, type NativeNode } from '@bun-native/core'
 import assert from 'node:assert/strict'
 import { statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -112,6 +112,13 @@ if (mac) {
 const app = await createApplication({ executable: host })
 try {
   const window = await app.openWindow({ title: TITLE, width: 420, height: 160 })
+  // Native focus can arrive before the creation batch promise resolves. Watch
+  // the committed root first and track blur too, so this requires current focus.
+  let focused: NativeNode | undefined
+  window.on(window.root, 'focus', (event) => void (focused = event.node))
+  window.on(window.root, 'blur', (event) => {
+    if (focused === event.node) focused = undefined
+  })
   const input = await window.batch((batch) => {
     batch.set(window.root, { kind: 'box', style: { direction: 'column', padding: 12 } })
     const node = batch.create({ kind: 'input', value: '', style: { width: 'fill', height: 40 } })
@@ -119,10 +126,8 @@ try {
     return node
   })
   const values: string[] = []
-  let focused = false
-  window.on(input, 'focus', () => void (focused = true))
   window.onInput(input, (event) => void values.push(event.value))
-  await waitFor(() => focused, 'initial input focus')
+  await waitFor(() => focused === input, 'initial input focus')
 
   const pid = mac ? await hostPid() : ''
   const press = (key: string) =>
