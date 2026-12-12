@@ -1,0 +1,42 @@
+name: macOS AppKit drag control
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-drag-appkit-control-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  control:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          install: 'false'
+      - name: Compile independent AppKit source and destination
+        run: |
+          set -euo pipefail
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework CoreGraphics tests/native/macos-drag-source.m -o "$RUNNER_TEMP/drag-source"
+          xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit tests/native/macos-drag-appkit-target.m -o "$RUNNER_TEMP/drag-target"
+          { git rev-parse HEAD; sw_vers; bun --revision; xcodebuild -version; shasum -a 256 "$RUNNER_TEMP/drag-source" "$RUNNER_TEMP/drag-target"; } > "$RUNNER_TEMP/control-environment.txt"
+      - name: Alternate one-file and 65-file sessions
+        timeout-minutes: 10
+        run: bun tests/native/macos-drag-appkit-control.ts "$RUNNER_TEMP/drag-target" "$RUNNER_TEMP/drag-source" "$RUNNER_TEMP/control-results.json"
+      - name: Retain raw control results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-drag-appkit-control
+          path: |
+            ${{ runner.temp }}/control-environment.txt
+            ${{ runner.temp }}/control-results.json
+          if-no-files-found: warn
+          retention-days: 30
