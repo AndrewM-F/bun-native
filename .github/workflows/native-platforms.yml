@@ -196,9 +196,13 @@ jobs:
           retention-days: 30
   windows-cleanup-probe:
     name: Windows native cleanup contract
-    if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.windows-cleanup-probe
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs.windows-cleanup-probe)
     runs-on: windows-2022
     timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     defaults:
       run:
         shell: pwsh
@@ -373,6 +377,39 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $root)) { throw 'Owned cleanup fixture remained' }
             }
           }
+      - name: Package the qualified cleanup binaries
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.windows-cleanup-probe)
+        run: |
+          $release = Join-Path $env:RUNNER_TEMP 'qualified-cleanup'
+          New-Item -ItemType Directory $release | Out-Null
+          Copy-Item $env:BN_CLEANUP_HELPER (Join-Path $release 'cleanup-helper.exe')
+          Copy-Item $env:BN_CLEANUP_BOOTSTRAP (Join-Path $release 'cleanup-bootstrap.dll')
+          Copy-Item (Join-Path $env:BN_CLEANUP_EVIDENCE 'prebuilt-identities.json') (Join-Path $release 'identities.json')
+          Compress-Archive -Path (Join-Path $release '*') -DestinationPath (Join-Path $env:RUNNER_TEMP 'windows-cleanup-x64.zip')
+      - name: Attest qualified cleanup binaries
+        id: cleanup-provenance
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.windows-cleanup-probe)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/windows-cleanup-x64.zip
+          create-storage-record: false
+      - name: Verify cleanup build provenance
+        if: steps.cleanup-provenance.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bun scripts/quality/linux-provenance.ts verify (Join-Path $env:RUNNER_TEMP 'windows-cleanup-x64.zip') --repo $env:GITHUB_REPOSITORY --signer-workflow .github/workflows/native-platforms.yml --source-ref $env:GITHUB_REF --source-digest $env:GITHUB_SHA | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE 'cleanup-provenance.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup provenance verification failed' }
+      - name: Upload qualified cleanup binaries
+        if: steps.cleanup-provenance.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-cleanup-x64
+          path: |
+            ${{ runner.temp }}/windows-cleanup-x64.zip
+            ${{ steps.cleanup-provenance.outputs.bundle-path }}
+          if-no-files-found: error
+          retention-days: 30
       - name: Detach isolated volume
         if: ${{ always() }}
         run: |
