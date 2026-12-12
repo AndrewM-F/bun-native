@@ -187,6 +187,18 @@ jobs:
               $filesystem = (Get-Volume -DriveLetter $drive).FileSystem
               if ($filesystem -ne $case.filesystem) { throw "Unexpected filesystem $filesystem for $($case.label)" }
               "$($case.label) drive $drive filesystem $filesystem" | Add-Content (Join-Path $env:REFS_CONTROL 'case-volumes.txt')
+              # A staged helper is an exited executable, then only unlink and
+              # non-recursive rmdir are used. Keep all effects in the owned volume.
+              $stageRuntimes = @(@{label='bun'; exe=(Get-Command bun -CommandType Application).Source}, @{label='trimbase'; exe=$env:TRIMBASE_BUN}, @{label='trimcandidate'; exe=$env:TRIMCANDIDATE_BUN}, @{label='node'; exe=(Get-Command node -CommandType Application).Source})
+              foreach ($stageRuntime in $stageRuntimes) {
+                $env:BN_REFS_STAGE_ROOT = Join-Path $caseRoot ("stage-" + $stageRuntime.label)
+                $stageOut = Join-Path $env:REFS_CONTROL "$($case.label)-$($stageRuntime.label)-stage.json"
+                & $stageRuntime.exe 'tests/native/windows-refs-stage.mjs' | Out-File -Encoding utf8 $stageOut
+                $stageExit = $LASTEXITCODE
+                @{exit=$stageExit} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:REFS_CONTROL "$($case.label)-$($stageRuntime.label)-stage-state.json")
+                if (($case.label -eq 'ntfs' -or $stageRuntime.label -in @('node', 'trimcandidate')) -and $stageExit -ne 0) { $requiredFailures += "$($case.label) $($stageRuntime.label) single-file staged cleanup" }
+              }
+              Remove-Item Env:BN_REFS_STAGE_ROOT -ErrorAction SilentlyContinue
               foreach ($runtime in $runtimes) {
                 $dir = Join-Path $caseRoot $runtime.label
                 $env:BN_REFS_ROOT = $dir
