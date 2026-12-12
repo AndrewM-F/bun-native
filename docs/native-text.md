@@ -496,15 +496,17 @@ sends it, and rejects the `(uiuuisb)` its introspection data declares. Limits:
   application (GTK 3 drops it). Modifier-only presses are not forwarded (GPUI reports them as modifier
   changes, not keys).
 
-**macOS, VoiceOver: gating, passed. Windows, NVDA: experimental, failing
-(#629).** The Native Platforms step `macOS VoiceOver and experimental Windows
-NVDA speech in development and AOT (#241)` runs the same scenario (without the
-"Where Am I" step on macOS). On macOS it gates the job: every step was spoken
-in development and AOT in Validation runs 43087027363 (#632) and 43093920340
-(main), after the focus routing fix below. On Windows it keeps
-`continue-on-error` and reports its outcome in a warning and the job summary
-until it has passed there. It does not replace or relax the AX and UI
-Automation step.
+**macOS VoiceOver and Windows NVDA: gating in hosted CI.** The Native Platforms
+step runs the same scenario in development and inspected AOT (without the
+"Where Am I" step on macOS). Windows NVDA passed both modes on main validation
+runs [48961930663](https://github.com/AndrewM-F/bun-native/actions/runs/48961930663),
+[48967383917](https://github.com/AndrewM-F/bun-native/actions/runs/48967383917),
+[48968842874](https://github.com/AndrewM-F/bun-native/actions/runs/48968842874),
+and [48970419198](https://github.com/AndrewM-F/bun-native/actions/runs/48970419198).
+It now gates pull requests and main alongside VoiceOver. These hosted results
+use NVDA's silence synthesizer with recorded speech; they do not qualify Narrator,
+physical audio, other Windows versions or hardware. The separate AX and UI
+Automation checks remain required.
 
 The history below records how the macOS cause was found.
 
