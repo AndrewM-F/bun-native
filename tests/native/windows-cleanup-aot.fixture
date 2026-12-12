@@ -4,8 +4,15 @@ import bootstrapPath from './cleanup-bootstrap.dll' with { type: 'file' }
 import { cleanupOwnedTree } from './windows-cleanup-client.ts'
 
 const target = process.argv[2]
+const mode = process.argv[3] ?? 'force'
 if (!target) throw new Error('missing target')
+if (!['force', 'strict', 'strict-missing'].includes(mode)) throw new Error('invalid mode')
 const helper = Buffer.from(await Bun.file(helperPath).arrayBuffer())
 const bootstrap = Buffer.from(await Bun.file(bootstrapPath).arrayBuffer())
-await cleanupOwnedTree(target, true, helper, bootstrap)
+try {
+  await cleanupOwnedTree(target, mode === 'force', helper, bootstrap)
+  if (mode === 'strict-missing') throw new Error('strict cleanup accepted a missing target')
+} catch (error) {
+  if (mode !== 'strict-missing' || (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+}
 console.log('embedded AOT cleanup passed')

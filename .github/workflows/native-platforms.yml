@@ -302,6 +302,10 @@ jobs:
               [IO.File]::SetAttributes($embeddedFile, [IO.FileAttributes]::ReadOnly)
               & $env:BN_EMBEDDED_FIXTURE $embeddedTarget | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $embeddedTarget)) { throw "$($case.label) embedded AOT cleanup failed" }
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget strict-missing | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) strict missing target did not return ENOENT" }
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget force | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) forced missing target did not succeed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
