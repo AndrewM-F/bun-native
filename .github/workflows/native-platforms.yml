@@ -219,9 +219,10 @@ jobs:
           if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'Framework C# compiler unavailable' }
           $production = Join-Path $env:RUNNER_TEMP 'cleanup-bootstrap.dll'
           $test = Join-Path $env:RUNNER_TEMP 'cleanup-bootstrap-test.dll'
-          & $csc /nologo /warnaserror /target:library "/out:$production" tests/native/windows-cleanup-bootstrap.cs
+          $bootstrapSource = (Resolve-Path 'tests/native/windows-cleanup-bootstrap.cs').Path
+          & $csc /nologo /warnaserror /target:library "/out:$production" $bootstrapSource
           if ($LASTEXITCODE -ne 0) { throw 'Production bootstrap assembly build failed' }
-          & $csc /nologo /warnaserror /target:library /define:TEST "/out:$test" tests/native/windows-cleanup-bootstrap.cs
+          & $csc /nologo /warnaserror /target:library /define:TEST "/out:$test" $bootstrapSource
           if ($LASTEXITCODE -ne 0) { throw 'Test bootstrap assembly build failed' }
           "BN_CLEANUP_BOOTSTRAP=$production", "BN_CLEANUP_BOOTSTRAP_TEST=$test" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "BN_CLEANUP_HELPER=$((Resolve-Path 'target/debug/examples/cleanup_helper.exe').Path)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
