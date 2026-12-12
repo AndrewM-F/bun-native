@@ -270,6 +270,8 @@ jobs:
               @($result.paintFailureWindowObservations.samples).Count -ne 3) {
             throw 'The original paint failure or bounded window observations are missing'
           }
+          # The deliberate failure was verified above; do not propagate its exit code.
+          $global:LASTEXITCODE = 0
       - name: Compile and inspect the exact native fixture through Bun AOT
         run: |
           $package = Join-Path $env:NATIVE_EVIDENCE 'aot-package'
