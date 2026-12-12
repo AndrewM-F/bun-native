@@ -55,11 +55,8 @@ static CHOSEN: std::sync::OnceLock<FrameSource> = std::sync::OnceLock::new();
 
 /// Choose the frame source before GPUI opens any window.
 #[cfg(target_os = "macos")]
-pub(crate) fn configure() {
-    let source = FrameSource::for_device(
-        bun_native_macos_surface::system_metal_device_name().as_deref(),
-        gpui_macos::view_display_link_supported(),
-    );
+pub(crate) fn configure(device: Option<&str>) {
+    let source = FrameSource::for_device(device, gpui_macos::view_display_link_supported());
     if source == FrameSource::CvDisplayLink {
         gpui_macos::disable_view_display_link();
     }
