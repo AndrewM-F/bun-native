@@ -31,8 +31,14 @@ runs:
         sudo install -d -o "$(id -u)" -g "$(id -g)" -m 0755 /var/cache/native-apt-archives
         printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
           | sudo tee /etc/apt/apt.conf.d/80-bounded-fetch > /dev/null
-        sudo apt-get update
-        apt-get install --print-uris -qq --no-install-recommends -y \
+        # These Ubuntu 24.04 runners provide the distribution repositories in
+        # ubuntu.sources. Exclude unrelated preinstalled third-party sources:
+        # their outages must not prevent installing Ubuntu's native packages.
+        ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+        test -r "$ubuntu_sources"
+        apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
+        sudo apt-get "${apt_sources[@]}" update
+        apt-get "${apt_sources[@]}" install --print-uris -qq --no-install-recommends -y \
           -o Acquire::ForceHash=SHA256 "${packages[@]}" > "$RUNNER_TEMP/native-apt-uris"
         lock="$RUNNER_TEMP/native-apt-archives.lock"
         : > "$lock"
@@ -86,7 +92,8 @@ runs:
         # Manual-page index rebuilds are not used by any later step.
         sudo rm -f /var/lib/man-db/auto-update
         # apt downloads (and verifies) only the archives still missing.
-        sudo apt-get install --no-install-recommends -y \
+        sudo apt-get -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources \
+          -o Dir::Etc::sourceparts=- install --no-install-recommends -y \
           -o Dir::Cache::Archives="$cached/" -o APT::Keep-Downloaded-Packages=true \
           "${packages[@]}"
         sudo rm -rf "$cached/partial" "$cached/lock"
