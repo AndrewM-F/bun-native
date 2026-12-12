@@ -108,7 +108,7 @@ class PaintObserver:
     wakes and joins it even if input injection fails or the driver is cancelled.
     """
 
-    def __init__(self, path, nonce, expected, *, timeout):
+    def __init__(self, path, nonce, expected, *, timeout, expected_event=None):
         if not isinstance(nonce, str) or not nonce or len(nonce) > 128:
             raise ValueError("Native paint observation requires a bounded nonce")
         if type(timeout) not in (int, float) or not math.isfinite(timeout):
@@ -135,6 +135,23 @@ class PaintObserver:
             type(expected["tree_revision"]) is not int or expected["tree_revision"] < 1
         ):
             raise ValueError("Expected native tree revision must be positive")
+        if expected_event is not None:
+            encoded_event = json.dumps(
+                expected_event,
+                allow_nan=False,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode()
+            if len(encoded_event) > MAX_RECORD_BYTES:
+                raise ValueError("Expected input event exceeds the record bound")
+            expected_event = json.loads(encoded_event)
+            if (
+                not isinstance(expected_event, dict)
+                or expected_event.get("type") != "click"
+            ):
+                raise ValueError("Expected input event must describe a click")
+        self.expected_event = expected_event
+        self.event_observed_ns = None
         self.path = Path(path)
         self.nonce = nonce
         self.expected = expected
@@ -298,6 +315,16 @@ class PaintObserver:
                     raise RuntimeError("Native evidence has an invalid session nonce")
                 self.records += 1
                 if (
+                    self.expected_event is not None
+                    and self.event_observed_ns is None
+                    and self.observed is None
+                    and all(
+                        same_json(value.get(key), item)
+                        for key, item in self.expected_event.items()
+                    )
+                ):
+                    self.event_observed_ns = time.monotonic_ns()
+                if (
                     value.get("status") != "omitted"
                     and type(value.get("tree_revision")) is int
                     and value["tree_revision"] > 0
@@ -422,7 +449,7 @@ class PaintObserver:
         observed_ns = self.observed["observed_ns"]
         if command_completed_ns < self.started_ns or observed_ns < self.started_ns:
             raise RuntimeError("Native paint observation clock order is invalid")
-        return {
+        result = {
             "method": "Linux inotify with concurrent bounded JSONL reader",
             "clock": "Python time.monotonic_ns",
             "start": "immediately before the first OS input command, after its focus/geometry preparation",
@@ -448,6 +475,23 @@ class PaintObserver:
                 if key != "observed_ns"
             },
         }
+        if self.expected_event is not None:
+            event_ns = self.event_observed_ns
+            result["app_event_record_observation"] = {
+                "meaning": (
+                    "Concurrent reader observation of the matching application click record; "
+                    "reader scheduling and parsing are included, and records may be read together"
+                ),
+                "matched_before_paint": event_ns is not None,
+                "command_start_to_event_observed_ms": (event_ns - self.started_ns)
+                / 1_000_000
+                if event_ns is not None
+                else None,
+                "event_to_paint_observed_ms": (observed_ns - event_ns) / 1_000_000
+                if event_ns is not None
+                else None,
+            }
+        return result
 
     def close(self):
         if self.closed:
