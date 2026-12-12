@@ -348,6 +348,27 @@ fn pixels(value: Pixels) -> f64 {
     f64::from(f32::from(value))
 }
 
+/// Expose only the divider range currently available to assistive actions.
+fn accessible_range(node: &mut accesskit::Node, available: Option<f64>, min_size: f64, ratio: f64) {
+    let (low, high) = match available {
+        Some(available) => {
+            node.clear_disabled();
+            limits(available, min_size)
+        }
+        None if min_size > 0. => {
+            // Until layout is measured, actions preserve the current ratio.
+            node.set_disabled();
+            (ratio, ratio)
+        }
+        None => {
+            node.clear_disabled();
+            (0., 1.)
+        }
+    };
+    node.set_min_numeric_value(low * 100.);
+    node.set_max_numeric_value(high * 100.);
+}
+
 #[derive(Default)]
 struct SplitMeasurement {
     layouts: [Cell<Option<LayoutId>>; 2],
@@ -588,13 +609,7 @@ impl NativeView {
         }
         let measured = measurement.clone();
         let divider = super::accessibility::states(divider, false, modal.hidden(), move |node| {
-            let (low, high) = match measured.available.get() {
-                Some(available) => limits(available, min_size),
-                None if min_size > 0. => (0.5, 0.5),
-                None => (0., 1.),
-            };
-            node.set_min_numeric_value(low * 100.);
-            node.set_max_numeric_value(high * 100.);
+            accessible_range(node, measured.available.get(), min_size, ratio);
         });
         let divider = assistive(divider, node_id, row, cx);
         let step = |delta: f64, axis: bool| Step::By { row: axis, delta };
@@ -754,7 +769,37 @@ pub(super) fn tab_order(
 
 #[cfg(test)]
 mod tests {
-    use super::{Step, limits, ratio_at, snapped, stepped};
+    use super::{Step, accessible_range, limits, ratio_at, snapped, stepped};
+    use accesskit::{Node, Role};
+
+    #[test]
+    fn accessibility_range_is_temporarily_unavailable_until_measured() {
+        let mut node = Node::new(Role::Splitter);
+        node.set_numeric_value(30.);
+        accessible_range(&mut node, None, 100., 0.3);
+        assert!(node.is_disabled());
+        assert_eq!(node.numeric_value(), Some(30.));
+        assert_eq!(node.min_numeric_value(), Some(30.));
+        assert_eq!(node.max_numeric_value(), Some(30.));
+        assert_eq!(stepped(0.3, Step::Minimum, true, None, 100.), Some(0.3));
+        assert_eq!(stepped(0.3, Step::Maximum, true, None, 100.), Some(0.3));
+        assert_eq!(stepped(0.3, Step::To(0.9), true, None, 100.), Some(0.3));
+
+        accessible_range(&mut node, Some(400.), 100., 0.3);
+        assert!(!node.is_disabled());
+        assert_eq!(node.min_numeric_value(), Some(25.));
+        assert_eq!(node.max_numeric_value(), Some(75.));
+        assert_eq!(
+            stepped(0.3, Step::Maximum, true, Some(400.), 100.),
+            Some(0.75)
+        );
+
+        accessible_range(&mut node, None, 0., 0.3);
+        assert!(!node.is_disabled());
+        assert_eq!(node.min_numeric_value(), Some(0.));
+        assert_eq!(node.max_numeric_value(), Some(100.));
+        assert_eq!(stepped(0.3, Step::Maximum, true, None, 0.), Some(1.));
+    }
 
     #[test]
     fn divider_ratio_follows_the_pointer_and_minimum_sizes() {
