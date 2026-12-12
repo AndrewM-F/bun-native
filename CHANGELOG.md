@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.38.0](https://github.com/AndrewM-F/bun-native/compare/v0.37.28...v0.38.0) (2026-12-12)
+
+
+### Features
+
+* **native:** coordinate GPUI and accessibility dependency upgrades ([#942](https://github.com/AndrewM-F/bun-native/issues/942)) ([abd443a](https://github.com/AndrewM-F/bun-native/commit/abd443aaa237d14fc03070c39e8ef485ef374496))
+
+
+### Tests
+
+* **native:** trace batch reply writer ([#952](https://github.com/AndrewM-F/bun-native/issues/952)) ([2477409](https://github.com/AndrewM-F/bun-native/commit/2477409dd6b642efef265a0f10836695fcc4ae09))
+
 ## [0.37.28](https://github.com/AndrewM-F/bun-native/compare/v0.37.27...v0.37.28) (2026-12-12)
 
 
