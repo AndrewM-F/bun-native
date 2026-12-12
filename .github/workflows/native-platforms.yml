@@ -111,7 +111,23 @@ jobs:
           $ax = Join-Path $env:VOICEOVER_CONTROL 'macos-accessibility-oracle'
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices tests/native/macos-accessibility-oracle.m -o $ax
           if ($LASTEXITCODE -ne 0) { throw 'AX oracle build failed' }
-          $competitor = Join-Path $env:VOICEOVER_CONTROL 'macos-voiceover-competing'
+          $bundle = Join-Path $env:VOICEOVER_CONTROL 'competing-control.app/Contents'
+          New-Item -ItemType Directory -Force (Join-Path $bundle 'MacOS') | Out-Null
+          $plist = Join-Path $bundle 'Info.plist'
+          @'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>macos-voiceover-competing</string>
+          <key>CFBundleIdentifier</key><string>org.bunnative.competitor-control</string>
+          <key>CFBundleName</key><string>Bun Native VoiceOver Control</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>NSPrincipalClass</key><string>NSApplication</string>
+          </dict></plist>
+          '@ | Set-Content -Encoding utf8 $plist
+          plutil -lint $plist
+          if ($LASTEXITCODE -ne 0) { throw 'Competing control bundle metadata invalid' }
+          $competitor = Join-Path $bundle 'MacOS/macos-voiceover-competing'
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework ApplicationServices tests/native/macos-voiceover-competing.m -o $competitor
           if ($LASTEXITCODE -ne 0) { throw 'Competing-window control build failed' }
           "BUN_NATIVE_HOST=$hostPath", "BUN_NATIVE_SR_INPUT=$input", "BUN_NATIVE_A11Y_ORACLE=$ax", "BUN_NATIVE_SR_COMPETING_HELPER=$competitor" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -186,7 +202,7 @@ jobs:
             !${{ runner.temp }}/voiceover-competing/package/**
             !${{ runner.temp }}/voiceover-competing/macos-input-oracle
             !${{ runner.temp }}/voiceover-competing/macos-accessibility-oracle
-            !${{ runner.temp }}/voiceover-competing/macos-voiceover-competing
+            !${{ runner.temp }}/voiceover-competing/competing-control.app/**
           if-no-files-found: warn
           retention-days: 30
   macos-launcher-signals:
