@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
-import { isAbsolute, join, resolve, relative } from 'node:path'
+import { isAbsolute, join, resolve, relative, toNamespacedPath } from 'node:path'
 
 const root = process.env.BN_CLEANUP_ROOT
 const helper = process.env.BN_CLEANUP_HELPER
@@ -123,6 +123,18 @@ writeFileSync(join(ancestorVictim, 'keep.txt'), 'outside')
 symlinkSync(sentinel, join(tests, 'ancestor-junction'), 'junction')
 assert.equal(remove('ancestor-junction/ancestor-victim', true).status, 'error')
 assert.equal(readFileSync(join(ancestorVictim, 'keep.txt'), 'utf8'), 'outside')
+const longParent = join(tests, 'long-' + 'a'.repeat(150), 'nested-' + 'b'.repeat(150))
+const longTarget = join(longParent, 'target')
+mkdirSync(longTarget, { recursive: true })
+writeFileSync(join(longTarget, 'owned.txt'), 'owned')
+const longResult = spawnSync(helper, ['--stdin-v1'], {
+  input: frame(toNamespacedPath(longTarget), true),
+  encoding: 'utf8',
+  timeout: 10000,
+})
+assert.equal(longResult.status, 0, longResult.stderr)
+assert.equal(JSON.parse(longResult.stdout).status, 'removed')
+assert.equal(existsSync(longTarget), false)
 assert.equal(remove('missing-force', true).status, 'missing-ignored')
 assert.equal(remove('missing-parent/child', true).status, 'missing-ignored')
 const missingParent = remove('missing-parent/child', false)
@@ -145,6 +157,7 @@ console.log(
       'unpaired-surrogate',
       'root-junction',
       'ancestor-junction-refused',
+      'namespaced-long-path',
       'missing-parent',
       'wire-literal',
       'wire-unicode',
