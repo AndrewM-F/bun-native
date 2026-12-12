@@ -125,10 +125,12 @@ async function waitFor<T>(
 }
 
 /** The newest painted tree and the newest painted geometry for the window. */
-function latestFrame(log: string, nonce: string): Frame | undefined {
+export function latestFrame(log: string, nonce: string): Frame | undefined {
   let rendered: { tree_revision: number; nodes?: RenderedNode[] } | undefined
   let layout: Layout | undefined
-  for (const line of readFileSync(log, 'utf8').split('\n')) {
+  const text = readFileSync(log, 'utf8')
+  // The host may be appending the last JSONL record while this poll reads it.
+  for (const line of text.slice(0, text.lastIndexOf('\n') + 1).split('\n')) {
     if (!line) continue
     const record = JSON.parse(line) as {
       nonce?: string
