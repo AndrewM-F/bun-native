@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.38.2](https://github.com/AndrewM-F/bun-native/compare/v0.38.1...v0.38.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **windows:** support updater cleanup on ReFS ([#963](https://github.com/AndrewM-F/bun-native/issues/963)) ([c713b1a](https://github.com/AndrewM-F/bun-native/commit/c713b1aab99e732fd6f610c33abf081fef21e8b6))
+
+
+### Documentation
+
+* include updater AOT fix in 0.38.1 changelog ([#964](https://github.com/AndrewM-F/bun-native/issues/964)) ([aa20bbb](https://github.com/AndrewM-F/bun-native/commit/aa20bbb5533ca7526ee2bb4add92fd74cd652e8c))
+
 ## [0.38.1](https://github.com/AndrewM-F/bun-native/compare/v0.38.0...v0.38.1) (2026-12-12)
 
 
