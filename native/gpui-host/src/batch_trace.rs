@@ -107,10 +107,11 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        assert!(Trace::create(Path::new("relative.jsonl"), "test-nonce".into()).is_err());
-        assert!(Trace::create(&path, "bad\nnonce".into()).is_err());
-        let trace = Arc::new(Trace::create(&path, "test-nonce".into()).unwrap());
-        assert!(Trace::create(&path, "test-nonce".into()).is_err());
+        let correlation = std::process::id().to_string();
+        assert!(Trace::create(Path::new("relative.jsonl"), correlation.clone()).is_err());
+        assert!(Trace::create(&path, format!("{correlation}\n")).is_err());
+        let trace = Arc::new(Trace::create(&path, correlation.clone()).unwrap());
+        assert!(Trace::create(&path, correlation.clone()).is_err());
         let id = RequestId::try_from(3).unwrap();
         let window = WindowId::try_from(1).unwrap();
         let reader = trace.clone();
@@ -135,7 +136,7 @@ mod tests {
         assert_eq!(rows[0]["phase"], "reader_received");
         assert_eq!(rows[0]["request_id"], 3);
         assert_eq!(rows[0]["window_id"], 1);
-        assert_eq!(rows[0]["nonce"], "test-nonce");
+        assert_eq!(rows[0]["nonce"].as_str(), Some(correlation.as_str()));
         assert_eq!(rows[4]["phase"], "batch_reply_send_returned");
         assert_eq!(rows.last().unwrap()["phase"], "record_limit");
     }
