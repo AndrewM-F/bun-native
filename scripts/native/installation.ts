@@ -279,9 +279,8 @@ async function writeState(root: string, state: InstallationState): Promise<void>
 }
 
 /** Remove uncommitted staging, temporary state and unreferenced release directories. */
-type RemoveTree = (path: string, force: boolean) => Promise<void>
 let cleanupAssets: ReturnType<typeof cleanupAssetsForRelease> | undefined
-const removeTree: RemoveTree = async (path, force) => {
+async function removeTree(path: string, force: boolean): Promise<void> {
   try {
     await rm(path, { recursive: true, force })
   } catch (error) {
@@ -299,15 +298,11 @@ const removeTree: RemoveTree = async (path, force) => {
   }
 }
 
-async function sweep(
-  root: string,
-  state: InstallationState | null,
-  remove: RemoveTree = removeTree
-): Promise<string[]> {
+async function sweep(root: string, state: InstallationState | null): Promise<string[]> {
   const removed: string[] = []
   const keep = new Set([state?.current.directory, state?.previous?.directory])
   for (const name of await readdir(join(root, 'staging'))) {
-    await remove(join(root, 'staging', name), true)
+    await removeTree(join(root, 'staging', name), true)
     removed.push(`staging/${name}`)
   }
   for (const name of await readdir(join(root, 'versions')))
@@ -317,7 +312,7 @@ async function sweep(
         throw error
       })
       if (leases.length) continue
-      await remove(join(root, 'versions', name), true)
+      await removeTree(join(root, 'versions', name), true)
       removed.push(`versions/${name}`)
     }
   for (const name of await readdir(root))
@@ -370,13 +365,10 @@ export async function acquireReleaseLease(
 }
 
 /** Discard interrupted installation work. Committed releases and data are untouched. */
-export async function recover(
-  root: string,
-  options: { removeTree?: RemoveTree } = {}
-): Promise<string[]> {
+export async function recover(root: string): Promise<string[]> {
   return locked(root, async (directory) => {
     await rm(join(directory, 'uninstalling'), { force: true })
-    return sweep(directory, await readState(directory), options.removeTree)
+    return sweep(directory, await readState(directory))
   })
 }
 
@@ -437,7 +429,6 @@ export async function install(
   source: PayloadSource,
   options: {
     onPhase?: (phase: InstallPhase) => void | Promise<void>
-    removeTree?: RemoveTree
     /** Activate the release as pending-health with this many unconfirmed starts allowed. */
     health?: { limit: number }
   } = {}
@@ -453,7 +444,7 @@ export async function install(
   const unlock = await lock(directory)
   try {
     const state = await readState(directory)
-    await sweep(directory, state, options.removeTree)
+    await sweep(directory, state)
     await options.onPhase?.('locked')
     if (state && state.product !== manifest.product)
       throw new UpdateError('state', `Installation belongs to ${state.product}`)
@@ -496,7 +487,7 @@ export async function install(
       await options.onPhase?.('staged')
       await rename(staging, join(directory, release.directory))
     } catch (error) {
-      await (options.removeTree ?? removeTree)(staging, true)
+      await removeTree(staging, true)
       throw error
     }
     await syncDirectory(join(directory, 'versions'))
@@ -511,7 +502,7 @@ export async function install(
     }
     await writeState(directory, next)
     await options.onPhase?.('committed')
-    await sweep(directory, next, options.removeTree)
+    await sweep(directory, next)
     return next
   } finally {
     await unlock()
@@ -674,11 +665,9 @@ export async function uninstall(
   options: {
     purgeData?: boolean
     onPhase?: (phase: UninstallPhase) => void | Promise<void>
-    removeTree?: RemoveTree
   } = {}
 ): Promise<{ removed: string[]; data: 'kept' | 'removed' }> {
   const directory = resolve(root)
-  const remove = options.removeTree ?? removeTree
   if (!existsSync(directory)) throw new UpdateError('state', 'Nothing is installed')
   const removed = await locked(directory, async () => {
     await readState(directory)
@@ -692,24 +681,24 @@ export async function uninstall(
       }
       await options.onPhase?.('locked')
       const paths = await integrationPaths(directory)
-      for (const path of paths) await remove(path, true)
+      for (const path of paths) await removeTree(path, true)
       await options.onPhase?.('detached')
       await rm(join(directory, integrationFile), { force: true })
       await rm(join(directory, stateFile), { force: true })
       await syncDirectory(directory)
       await options.onPhase?.('committed')
-      await sweep(directory, null, remove)
+      await sweep(directory, null)
       await rm(join(directory, keysFile), { force: true })
-      await remove(join(directory, 'bin'), true)
-      await remove(join(directory, 'health'), true)
+      await removeTree(join(directory, 'bin'), true)
+      await removeTree(join(directory, 'health'), true)
       for (const name of ['versions', 'staging', 'leases'])
-        await remove(join(directory, name), false)
-      if (options.purgeData) await remove(join(directory, 'data'), true)
+        await removeTree(join(directory, name), false)
+      if (options.purgeData) await removeTree(join(directory, 'data'), true)
       return paths
     } finally {
       await rm(barrier, { force: true })
     }
   })
-  if (options.purgeData) await remove(directory, true)
+  if (options.purgeData) await removeTree(directory, true)
   return { removed, data: options.purgeData ? 'removed' : 'kept' }
 }
