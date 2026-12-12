@@ -2,6 +2,11 @@ name: Dependency performance pairs (diagnostic)
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [ab, aa]
+        default: ab
 
 permissions:
   contents: read
@@ -16,7 +21,8 @@ jobs:
     timeout-minutes: 120
     env:
       BASE: abd443aaa237d14fc03070c39e8ef485ef374496
-      CANDIDATE: 9be26b74b464ea238a671a1ad457f47e8b49010e
+      CANDIDATE: ${{ inputs.mode == 'aa' && 'abd443aaa237d14fc03070c39e8ef485ef374496' || '9be26b74b464ea238a671a1ad457f47e8b49010e' }}
+      MODE: ${{ inputs.mode }}
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
     steps:
@@ -61,11 +67,18 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dependency-pairs/hosts"
           for variant in baseline candidate; do
             source="$GITHUB_WORKSPACE/.$variant"
-            (cd "$source"; bun install --frozen-lockfile; CARGO_TARGET_DIR="$RUNNER_TEMP/dependency-target" cargo build --locked --release -p bun-native-host --bin bun-native-host)
-            cp "$RUNNER_TEMP/dependency-target/release/bun-native-host" "$RUNNER_TEMP/dependency-pairs/hosts/$variant"
+            (cd "$source"; bun install --frozen-lockfile)
+            if [[ "$MODE" == aa && "$variant" == candidate ]]; then
+              cp "$RUNNER_TEMP/dependency-pairs/hosts/baseline" "$RUNNER_TEMP/dependency-pairs/hosts/candidate"
+            else
+              (cd "$source"; CARGO_TARGET_DIR="$RUNNER_TEMP/dependency-target" cargo build --locked --release -p bun-native-host --bin bun-native-host)
+              cp "$RUNNER_TEMP/dependency-target/release/bun-native-host" "$RUNNER_TEMP/dependency-pairs/hosts/$variant"
+            fi
           done
           sha256sum "$RUNNER_TEMP/dependency-pairs/hosts/"* > "$RUNNER_TEMP/dependency-pairs/hosts.sha256"
-          if cmp -s "$RUNNER_TEMP/dependency-pairs/hosts/baseline" "$RUNNER_TEMP/dependency-pairs/hosts/candidate"; then
+          if [[ "$MODE" == aa ]]; then
+            cmp "$RUNNER_TEMP/dependency-pairs/hosts/baseline" "$RUNNER_TEMP/dependency-pairs/hosts/candidate"
+          elif cmp -s "$RUNNER_TEMP/dependency-pairs/hosts/baseline" "$RUNNER_TEMP/dependency-pairs/hosts/candidate"; then
             echo 'Host binaries are identical; no dependency comparison was exercised' >&2
             exit 1
           fi
@@ -77,7 +90,7 @@ jobs:
             round=0
             for variant in baseline candidate candidate baseline; do
               round=$((round + 1))
-              cd "$GITHUB_WORKSPACE/.$variant"
+              if [[ "$MODE" == aa ]]; then cd "$GITHUB_WORKSPACE/.baseline"; else cd "$GITHUB_WORKSPACE/.$variant"; fi
               bun benchmarks/comparison/run.ts --host "$RUNNER_TEMP/dependency-pairs/hosts/$variant" --host-profile release \
                 --output "$RUNNER_TEMP/dependency-pairs/$round-$variant" --trials 3 --input-trials 3
             done
