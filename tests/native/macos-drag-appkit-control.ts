@@ -41,7 +41,7 @@ try {
   await source.find('Bun Native AppKit Drag Control', 560, 380)
   const files = Array.from({ length: 65 }, (_, index) => join(directory, `${index}.txt`))
   await Promise.all(files.map((path) => writeFile(path, 'x')))
-  for (let trial = 0; trial < 20; trial++) {
+  for (let trial = 0; trial < 120; trial++) {
     const count = trial % 2 === 0 ? 1 : 65
     await source.offerFiles(files.slice(0, count))
     const before = entries
@@ -66,4 +66,4 @@ try {
   await pump
   await rm(directory, { recursive: true, force: true })
 }
-if (results.length !== 20) throw new Error('AppKit control did not complete all trials')
+if (results.length !== 120) throw new Error('AppKit control did not complete all trials')
