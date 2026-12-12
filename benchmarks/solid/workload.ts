@@ -235,7 +235,9 @@ export async function runWorkload(adapter: 'solid' | 'core' | 'react', mount: Mo
       assert(process.env['BUN_NATIVE_EVIDENCE_NONCE'], 'Input latency requires the driver nonce')
     } else {
       delete process.env['BUN_NATIVE_EVIDENCE_LOG']
-      delete process.env['BUN_NATIVE_EVIDENCE_NONCE']
+      // Diagnostic branch only: the batch tracer requires this correlation nonce.
+      if (!process.env['BN_DIAGNOSTIC_BATCH_DIRECTORY'])
+        delete process.env['BUN_NATIVE_EVIDENCE_NONCE']
     }
     application = await createApplication({ executable: values.host, requestTimeoutMs: 10_000 })
     const applicationReadyMs = performance.now()
