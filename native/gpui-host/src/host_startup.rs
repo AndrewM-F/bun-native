@@ -6,9 +6,10 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-const PHASES: [&str; 7] = [
+const PHASES: [&str; 8] = [
     "policy_ready",
     "channels_ready",
+    "platform_constructed",
     "platform_ready",
     "app_callback",
     "session_ready",
