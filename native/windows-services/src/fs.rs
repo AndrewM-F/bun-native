@@ -29,20 +29,21 @@ use windows_sys::Wdk::Storage::FileSystem::{
 };
 use windows_sys::Win32::Foundation::{
     ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, ERROR_NOT_SUPPORTED,
-    HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE, UNICODE_STRING,
+    HANDLE, INVALID_HANDLE_VALUE, NTSTATUS, OBJ_CASE_INSENSITIVE, OBJ_DONT_REPARSE,
+    RtlNtStatusToDosError, UNICODE_STRING,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_BASIC_INFO,
-    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO,
-    FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-    FILE_FULL_DIR_INFO, FILE_ID_INFO, FILE_LIST_DIRECTORY, FILE_NAME_NORMALIZED,
-    FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_STANDARD_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, FILE_WRITE_DATA, FileAttributeTagInfo,
-    FileBasicInfo, FileDispositionInfo, FileDispositionInfoEx, FileFullDirectoryInfo,
-    FileFullDirectoryRestartInfo, FileIdInfo, FileStandardInfo, GetFileInformationByHandleEx,
-    GetFileType, GetFinalPathNameByHandleW, OPEN_EXISTING, SYNCHRONIZE, SetFileInformationByHandle,
-    VOLUME_NAME_DOS, VOLUME_NAME_NT,
+    FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+    FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+    FILE_DISPOSITION_INFO, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO, FILE_ID_INFO, FILE_LIST_DIRECTORY,
+    FILE_NAME_NORMALIZED, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_STANDARD_INFO, FILE_TRAVERSE, FILE_TYPE_DISK, FILE_WRITE_ATTRIBUTES,
+    FILE_WRITE_DATA, FileAttributeTagInfo, FileBasicInfo, FileDispositionInfo,
+    FileDispositionInfoEx, FileFullDirectoryInfo, FileFullDirectoryRestartInfo, FileIdInfo,
+    FileStandardInfo, GetFileInformationByHandleEx, GetFileType, GetFinalPathNameByHandleW,
+    OPEN_EXISTING, SYNCHRONIZE, SetFileInformationByHandle, VOLUME_NAME_DOS, VOLUME_NAME_NT,
 };
 use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 use windows_sys::Win32::System::SystemInformation::GetSystemWindowsDirectoryW;
@@ -77,6 +78,10 @@ impl Access {
     pub const APPEND: Self = Self(FILE_APPEND_DATA | FILE_READ_ATTRIBUTES);
     pub const LIST: Self = Self(FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES);
     pub const DELETE: Self = Self(DELETE | FILE_READ_ATTRIBUTES);
+    const CLEANUP_LIST: Self =
+        Self(DELETE | FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES);
+    const CLEANUP_TRAVERSE: Self = Self(FILE_TRAVERSE | FILE_READ_ATTRIBUTES);
+    const CLEANUP_ATTRIBUTES: Self = Self(DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES);
 }
 
 /// What an open does when the entry is missing or present.
@@ -133,6 +138,18 @@ pub fn open_beneath(
         return Err(refused);
     }
     let wide: Vec<u16> = name.encode_utf16().collect();
+    open_units(parent, &wide, access, share, create, shape)
+}
+
+fn open_units(
+    parent: BorrowedHandle<'_>,
+    wide: &[u16],
+    access: Access,
+    share: Share,
+    create: Create,
+    shape: Shape,
+) -> Result<OwnedHandle, Status> {
+    let refused = Status(STATUS_OBJECT_NAME_INVALID);
     let bytes = u16::try_from(wide.len() * 2).map_err(|_| refused)?;
     let object_name = UNICODE_STRING {
         Length: bytes,
@@ -507,6 +524,10 @@ pub fn delete(handle: BorrowedHandle<'_>) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[path = "cleanup_fs.rs"]
+mod cleanup;
+pub use cleanup::remove_owned_tree;
 
 /// The path to pass to Win32 APIs that take a DOS path: `\\?\C:\x` becomes
 /// `C:\x` and `\\?\UNC\s\x` becomes `\\s\x` when the result fits `MAX_PATH`.

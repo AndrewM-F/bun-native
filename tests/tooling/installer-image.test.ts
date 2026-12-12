@@ -462,7 +462,7 @@ test('an installer image installs and starts through its own script and launcher
   update('sign', manifest, '--private-key', key, '--keyed')
   const bundles = join(work, 'bundles')
   await mkdir(bundles)
-  update(
+  const bundleArgs = [
     'bundle',
     manifest,
     '--payload',
@@ -471,8 +471,15 @@ test('an installer image installs and starts through its own script and launcher
     bundles,
     '--self-contained',
     '--key-set',
-    join(work, 'keys.json')
-  )
+    join(work, 'keys.json'),
+  ]
+  if (windows) {
+    const { main } = await import('../../scripts/release-update.ts')
+    await main(bundleArgs, async () => ({
+      helper: Buffer.from('fixture helper'),
+      bootstrap: Buffer.from('fixture bootstrap'),
+    }))
+  } else update(...bundleArgs)
   const [bundle] = await readdir(bundles)
   const installers = join(work, 'installers')
   await mkdir(installers)

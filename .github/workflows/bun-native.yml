@@ -282,6 +282,10 @@ jobs:
     name: Native macOS and Windows
     needs: changes
     if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.changes.outputs.docs-only != 'true'
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     uses: ./.github/workflows/native-platforms.yml
     # Optional release signing identities (#249); native-platforms.yml never uses them for pull requests.
     secrets:

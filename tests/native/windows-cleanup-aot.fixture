@@ -1,0 +1,21 @@
+// Copied beside prebuilt test assets before compilation; never builds native code.
+import helperPath from './cleanup-helper.exe' with { type: 'file' }
+import bootstrapPath from './cleanup-bootstrap.dll' with { type: 'file' }
+import { cleanupOwnedTree } from './windows-cleanup-client.ts'
+
+const target = process.argv[2]
+const mode = process.argv[3] ?? 'force'
+if (!target) throw new Error('missing target')
+if (!['force', 'strict', 'strict-missing', 'strict-busy'].includes(mode))
+  throw new Error('invalid mode')
+const helper = Buffer.from(await Bun.file(helperPath).arrayBuffer())
+const bootstrap = Buffer.from(await Bun.file(bootstrapPath).arrayBuffer())
+try {
+  await cleanupOwnedTree(target, mode === 'force', helper, bootstrap)
+  if (mode === 'strict-missing' || mode === 'strict-busy')
+    throw new Error('strict cleanup unexpectedly succeeded')
+} catch (error) {
+  const expected = mode === 'strict-missing' ? 'ENOENT' : mode === 'strict-busy' ? 'EBUSY' : null
+  if (!expected || (error as NodeJS.ErrnoException).code !== expected) throw error
+}
+console.log('embedded AOT cleanup passed')

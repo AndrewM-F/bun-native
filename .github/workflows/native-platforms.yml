@@ -35,6 +35,10 @@ on:
         description: Calibrate the owned visible-input resource sampler only
         type: boolean
         default: false
+      windows-cleanup-probe:
+        description: Test the owned native cleanup prototype on NTFS and ReFS
+        type: boolean
+        default: false
       baseline-lock-control:
         description: Compare historical and current SIGTERM wait-lock behavior
         type: boolean
@@ -190,6 +194,300 @@ jobs:
           path: ${{ runner.temp }}/resource-calibration-evidence/
           if-no-files-found: warn
           retention-days: 30
+  windows-cleanup-probe:
+    name: Windows native cleanup contract
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || inputs.windows-cleanup-probe)
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/native-toolchain
+        with:
+          install: 'false'
+      - name: Build prototype and run local policy tests
+        run: |
+          $unit = Join-Path $env:RUNNER_TEMP 'cleanup-client-unit'
+          $unitTests = Join-Path $unit 'tests/native'
+          $unitScripts = Join-Path $unit 'scripts/native'
+          New-Item -ItemType Directory $unitTests, $unitScripts -Force | Out-Null
+          Copy-Item scripts/native/windows-cleanup.ts $unitScripts
+          Copy-Item tests/native/windows-cleanup-client.test.ts $unitTests
+          Push-Location $unit
+          try {
+            bun test tests/native/windows-cleanup-client.test.ts
+            if ($LASTEXITCODE -ne 0) { throw 'Cleanup client tests failed' }
+          } finally { Pop-Location }
+          cargo test --locked -p bun-native-windows-services cleanup_ -- --nocapture
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup policy tests failed' }
+          cargo clippy --locked -p bun-native-windows-services --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { throw 'Windows cleanup Clippy failed' }
+          cargo build --locked --release -p bun-native-windows-services --example cleanup_helper
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup helper build failed' }
+          $csc = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          if (!(Test-Path -LiteralPath $csc -PathType Leaf)) { throw 'Framework C# compiler unavailable' }
+          $production = Join-Path $env:RUNNER_TEMP 'cleanup-bootstrap.dll'
+          $test = Join-Path $env:RUNNER_TEMP 'cleanup-bootstrap-test.dll'
+          $bootstrapSource = (Resolve-Path 'tests/native/windows-cleanup-bootstrap.cs').Path
+          & $csc /nologo /warnaserror /optimize+ /target:library "/out:$production" $bootstrapSource
+          if ($LASTEXITCODE -ne 0) { throw 'Production bootstrap assembly build failed' }
+          & $csc /nologo /warnaserror /optimize+ /target:library /define:TEST "/out:$test" $bootstrapSource
+          if ($LASTEXITCODE -ne 0) { throw 'Test bootstrap assembly build failed' }
+          "BN_CLEANUP_BOOTSTRAP=$production", "BN_CLEANUP_BOOTSTRAP_TEST=$test" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $helper = (Resolve-Path 'target/release/examples/cleanup_helper.exe').Path
+          "BN_CLEANUP_HELPER=$helper" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $out = Join-Path $env:RUNNER_TEMP 'native-cleanup-evidence'
+          New-Item -ItemType Directory $out | Out-Null
+          "BN_CLEANUP_EVIDENCE=$out" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          @{source=(git rev-parse HEAD); rust=(rustc --version --verbose | Out-String); compiler=(Get-FileHash -Algorithm SHA256 $csc).Hash; helper=(Get-FileHash -Algorithm SHA256 $helper).Hash; bootstrap=(Get-FileHash -Algorithm SHA256 $production).Hash} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $out 'prebuilt-identities.json')
+          $embedded = Join-Path $env:RUNNER_TEMP 'cleanup-embedded'
+          New-Item -ItemType Directory $embedded | Out-Null
+          Copy-Item tests/native/windows-cleanup-aot.fixture (Join-Path $embedded 'fixture.ts')
+          Copy-Item scripts/native/windows-cleanup.ts (Join-Path $embedded 'windows-cleanup-client.ts')
+          Copy-Item $helper (Join-Path $embedded 'cleanup-helper.exe')
+          Copy-Item $production (Join-Path $embedded 'cleanup-bootstrap.dll')
+          $fixture = Join-Path $embedded 'fixture.exe'
+          bun --no-install compile --no-script --production --trim (Join-Path $embedded 'fixture.ts') --outfile $fixture
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded AOT fixture compilation failed' }
+          $env:BN_EMBEDDED_FIXTURE = $fixture
+          bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_EMBEDDED_FIXTURE); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram || runtime.jit !== "unused" || runtime.interpreter !== "unused") throw new Error("Expected a JIT-free and interpreter-free compiled program");' | Out-File -Encoding utf8 (Join-Path $out 'embedded-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded AOT inspection failed' }
+          "BN_EMBEDDED_FIXTURE=$fixture" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $recoverSource = Join-Path $embedded 'recover-fixture.ts'
+          $installation = (Resolve-Path 'scripts/native/installation.ts').Path.Replace('\', '/')
+          (Get-Content -Raw tests/native/windows-cleanup-recover-aot.fixture).Replace('__INSTALLATION_SOURCE__', $installation) | Set-Content -Encoding utf8 $recoverSource
+          $recoverFixture = Join-Path $embedded 'recover-fixture.exe'
+          $embeddedHelper = Join-Path $embedded 'bun-native-cleanup-helper-win32-x64.exe'
+          $embeddedBootstrap = Join-Path $embedded 'bun-native-cleanup-bootstrap-win32-x64.dll'
+          Copy-Item $helper $embeddedHelper
+          Copy-Item $production $embeddedBootstrap
+          bun --no-install compile --no-script --production --trim "--asset=$embeddedHelper" "--asset=$embeddedBootstrap" $recoverSource --outfile $recoverFixture
+          if ($LASTEXITCODE -ne 0) { throw 'AOT recovery fixture compilation failed' }
+          $env:BN_RECOVER_FIXTURE = $recoverFixture
+          bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_RECOVER_FIXTURE); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram || runtime.jit !== "unused" || runtime.interpreter !== "unused") throw new Error("Expected JIT-free AOT recovery");' | Out-File -Encoding utf8 (Join-Path $out 'recover-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'AOT recovery inspection failed' }
+          "BN_RECOVER_FIXTURE=$recoverFixture" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $updater = Join-Path $embedded 'updater.exe'
+          bun --no-install compile --no-script --production --trim scripts/release-update.ts --outfile $updater
+          if ($LASTEXITCODE -ne 0) { throw 'Real updater AOT compilation failed' }
+          $env:BN_REAL_UPDATER = $updater
+          bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_REAL_UPDATER); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram) throw new Error("Expected a compiled program");' | Out-File -Encoding utf8 (Join-Path $out 'real-updater-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Real updater inspection failed' }
+          "BN_REAL_UPDATER=$updater" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $nativeUpdater = Join-Path $embedded 'native-updater.exe'
+          bun --no-install compile --no-script --production --trim "--asset=$embeddedHelper" "--asset=$embeddedBootstrap" scripts/release-update.ts --outfile $nativeUpdater
+          if ($LASTEXITCODE -ne 0) { throw 'Real embedded updater build failed' }
+          $env:BN_NATIVE_UPDATER = $nativeUpdater
+          bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_NATIVE_UPDATER); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram || runtime.jit !== "unused" || runtime.interpreter !== "unused") throw new Error("Expected a JIT-free AOT updater");' | Out-File -Encoding utf8 (Join-Path $out 'native-updater-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded updater inspection failed' }
+          "BN_NATIVE_UPDATER=$nativeUpdater" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Create isolated ReFS volume
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP ("native-cleanup-" + [guid]::NewGuid() + '.vhd')
+          if ($vhd -match '["\r\n]') { throw 'Unsafe VHD path' }
+          $hostDrive = [IO.Path]::GetPathRoot($vhd).Substring(0, 1)
+          if ((Get-Volume -DriveLetter $hostDrive).SizeRemaining -lt 10GB) { throw 'Insufficient scratch space' }
+          "BN_CLEANUP_VHD=$vhd" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $commands = Join-Path $env:RUNNER_TEMP 'native-cleanup-vhd.txt'
+          @("create vdisk file=`"$vhd`" maximum=8192 type=expandable", "select vdisk file=`"$vhd`"", 'attach vdisk') | Set-Content -Encoding ascii $commands
+          & diskpart.exe /s $commands | Out-File (Join-Path $env:BN_CLEANUP_EVIDENCE 'vhd.log')
+          if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $vhd)) { throw 'VHD creation failed' }
+          $image = Get-DiskImage -ImagePath $vhd
+          $disks = @($image | Get-Disk)
+          if (-not $image.Attached -or $disks.Count -ne 1 -or $disks[0].Size -ne 8GB -or $disks[0].PartitionStyle -ne 'RAW' -or $disks[0].BusType.ToString() -notin @('File Backed Virtual', 'FileBackedVirtual', 'Virtual')) { throw 'Attached image is not the expected empty virtual disk' }
+          $disk = Initialize-Disk -Number $disks[0].Number -PartitionStyle GPT -PassThru
+          $partition = New-Partition -DiskNumber $disk.Number -UseMaximumSize -AssignDriveLetter
+          if (-not $partition.DriveLetter) { throw 'Missing drive letter' }
+          $volume = Format-Volume -DriveLetter $partition.DriveLetter -FileSystem ReFS -NewFileSystemLabel 'BNCleanup' -Confirm:$false -Force
+          if ($volume.FileSystem -ne 'ReFS') { throw 'Expected ReFS' }
+          "BN_CLEANUP_REFS=$($partition.DriveLetter):\" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Exercise owned trees and replacement races
+        run: |
+          $cases = @(@{label='ntfs'; root=$env:RUNNER_TEMP; fs='NTFS'}, @{label='refs'; root=$env:BN_CLEANUP_REFS; fs='ReFS'})
+          foreach ($case in $cases) {
+            $root = Join-Path $case.root ('native-cleanup-' + [guid]::NewGuid())
+            New-Item -ItemType Directory $root | Out-Null
+            try {
+              $drive = [IO.Path]::GetPathRoot($root).Substring(0, 1)
+              if ((Get-Volume -DriveLetter $drive).FileSystem -ne $case.fs) { throw 'Unexpected filesystem' }
+              $env:BN_CLEANUP_ROOT = Join-Path $root 'contract'
+              node tests/native/windows-cleanup-contract.mjs | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-contract.json")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) contract failed" }
+              $env:BN_REFS_RACE_ROOT = Join-Path $root 'race'
+              node tests/native/windows-cleanup-race.mjs | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-race.json")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) junction race failed" }
+              $env:BN_CLEANUP_TEST_ROOT = Join-Path $root 'restore'
+              New-Item -ItemType Directory $env:BN_CLEANUP_TEST_ROOT | Out-Null
+              cargo test --locked -p bun-native-windows-services cleanup_force_restore_on_owned_volume -- --ignored --nocapture | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-restore.txt")
+              if ($LASTEXITCODE -ne 0 -or -not (Select-String -Quiet -Path (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-restore.txt") -Pattern 'owned read-only attribute restored')) { throw "$($case.label) restore control failed or did not run" }
+              $legacy = Join-Path ([Environment]::GetFolderPath('Windows')) 'System32/WindowsPowerShell/v1.0/powershell.exe'
+              if (!(Test-Path -LiteralPath $legacy -PathType Leaf)) { throw 'Windows PowerShell unavailable' }
+              & $legacy -NoProfile -NonInteractive -File tests/native/windows-cleanup-bootstrap-control.ps1 -Assembly $env:BN_CLEANUP_BOOTSTRAP -TestAssembly $env:BN_CLEANUP_BOOTSTRAP_TEST -Helper $env:BN_CLEANUP_HELPER -Root (Join-Path $root 'bootstrap') | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-bootstrap.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) bootstrap identity control failed" }
+              $embeddedTarget = Join-Path $root 'embedded [A] & café'
+              New-Item -ItemType Directory $embeddedTarget | Out-Null
+              $embeddedFile = Join-Path $embeddedTarget 'owned.txt'
+              [IO.File]::WriteAllText($embeddedFile, 'owned')
+              [IO.File]::SetAttributes($embeddedFile, [IO.FileAttributes]::ReadOnly)
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $embeddedTarget)) { throw "$($case.label) embedded AOT cleanup failed" }
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget strict-missing | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) strict missing target did not return ENOENT" }
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget force | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) forced missing target did not succeed" }
+              New-Item -ItemType Directory $embeddedTarget | Out-Null
+              [IO.File]::WriteAllText((Join-Path $embeddedTarget 'owned.txt'), 'owned')
+              & $env:BN_EMBEDDED_FIXTURE $embeddedTarget strict | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $embeddedTarget)) { throw "$($case.label) strict AOT cleanup failed" }
+              # Observe the actual current updater, independently of the prototype.
+              # Preserve failure details; a successful exit must really remove staging.
+              foreach ($mode in @('development', 'aot')) {
+                $consumerRoot = Join-Path $root "consumer-$mode"
+                $partial = Join-Path $consumerRoot 'staging/partial'
+                New-Item -ItemType Directory $partial -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $partial 'owned.txt'), 'owned')
+                if ($mode -eq 'development') {
+                  $observed = & bun scripts/release-update.ts recover --root $consumerRoot 2>&1 | Out-String
+                } else {
+                  $observed = & $env:BN_REAL_UPDATER recover --root $consumerRoot 2>&1 | Out-String
+                }
+                $status = $LASTEXITCODE
+                $remaining = Test-Path -LiteralPath $partial
+                @{mode=$mode; exit=$status; remaining=$remaining; output=$observed} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-consumer-$mode.json")
+                if ($status -eq 0 -and $remaining) { throw "$($case.label) $mode updater reported success with staging remaining" }
+              }
+              $recoveryRoot = Join-Path $root 'consumer-native-cleanup'
+              $recoveryPartial = Join-Path $recoveryRoot 'staging/partial'
+              New-Item -ItemType Directory $recoveryPartial -Force | Out-Null
+              [IO.File]::WriteAllText((Join-Path $recoveryPartial 'owned.txt'), 'owned')
+              & $env:BN_RECOVER_FIXTURE $recoveryRoot | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-consumer-native-cleanup.json")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $recoveryRoot)) { throw "$($case.label) AOT recovery or uninstall with native cleanup failed" }
+              $nativeRoot = Join-Path $root 'real-native-updater'
+              $nativePartial = Join-Path $nativeRoot 'staging/partial'
+              New-Item -ItemType Directory $nativePartial -Force | Out-Null
+              [IO.File]::WriteAllText((Join-Path $nativePartial 'owned.txt'), 'owned')
+              & $env:BN_NATIVE_UPDATER recover --root $nativeRoot | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $nativePartial)) { throw "$($case.label) real AOT updater recovery failed" }
+              & $env:BN_NATIVE_UPDATER uninstall --root $nativeRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $nativeRoot)) { throw "$($case.label) real AOT updater uninstall failed" }
+              $payload = Join-Path $root 'install-payload'
+              New-Item -ItemType Directory $payload | Out-Null
+              $application = Join-Path $payload 'application.exe'
+              $hostBinary = Join-Path $payload 'bun-native-host.exe'
+              Copy-Item $env:BN_CLEANUP_HELPER $application
+              Copy-Item $env:BN_CLEANUP_HELPER $hostBinary
+              $revision = (Get-Content -Raw toolchain.json | ConvertFrom-Json).bun.revision
+              $appDigest = (Get-FileHash -Algorithm SHA256 $application).Hash.ToLowerInvariant()
+              $hostDigest = (Get-FileHash -Algorithm SHA256 $hostBinary).Hash.ToLowerInvariant()
+              @{schemaVersion=1; target=@{os='win32'; architecture='x64'}; toolchain=@{bun=@{revision=$revision}}; application=@{file='application.exe'; bytes=(Get-Item $application).Length; sha256=$appDigest}; host=@{file='bun-native-host.exe'; bytes=(Get-Item $hostBinary).Length; sha256=$hostDigest}} | ConvertTo-Json -Depth 8 | Set-Content -Encoding utf8 (Join-Path $payload 'manifest.json')
+              $updateManifest = Join-Path $root 'install-update.json'
+              & $env:BN_NATIVE_UPDATER manifest $payload --product dev.bun-native.cleanup --version 1.0.0 --sequence 1 --unsigned-experimental --out $updateManifest | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) update manifest creation failed" }
+              $bundleRoot = Join-Path $root 'bundles'
+              New-Item -ItemType Directory $bundleRoot | Out-Null
+              $bundleBuilder = Join-Path $root 'bundle-builder.ts'
+              $releaseUpdateSource = (Resolve-Path 'scripts/release-update.ts').Path.Replace('\', '/')
+              (Get-Content -Raw tests/native/windows-cleanup-build.fixture).Replace('__RELEASE_UPDATE_SOURCE__', $releaseUpdateSource) | Set-Content -Encoding utf8 $bundleBuilder
+              bun --no-install $bundleBuilder $updateManifest $payload $bundleRoot $env:BN_CLEANUP_HELPER $env:BN_CLEANUP_BOOTSTRAP | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) self-contained update bundle failed" }
+              $bundled = Join-Path $bundleRoot 'dev.bun-native.cleanup-1.0.0-win32-x64'
+              $bundledUpdater = Join-Path $bundled 'bun-native-update.exe'
+              if (!(Test-Path -LiteralPath $bundledUpdater)) { throw "$($case.label) bundle updater missing" }
+              $installRoot = Join-Path $root 'real-install'
+              $stale = Join-Path $installRoot 'staging/partial'
+              New-Item -ItemType Directory $stale -Force | Out-Null
+              [IO.File]::WriteAllText((Join-Path $stale 'owned.txt'), 'owned')
+              & $bundledUpdater install (Join-Path $bundled 'update.json') --payload (Join-Path $bundled 'payload') --root $installRoot --unsigned-experimental | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $stale) -or !(Test-Path -LiteralPath (Join-Path $installRoot 'state.json'))) { throw "$($case.label) real AOT updater install failed" }
+              $userData = Join-Path $installRoot 'data/keep.txt'
+              [IO.File]::WriteAllText($userData, 'keep')
+              & $bundledUpdater uninstall --root $installRoot | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $userData) -or [IO.File]::ReadAllText($userData) -ne 'keep') { throw "$($case.label) uninstall did not preserve data" }
+              & $bundledUpdater uninstall --root $installRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $installRoot)) { throw "$($case.label) installed AOT updater uninstall failed" }
+              $env:BN_CLEANUP_PERF_ROOT = Join-Path $root 'performance'
+              node tests/native/windows-cleanup-perf.mjs | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-performance.json")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) cleanup performance control failed" }
+              $heldRoot = Join-Path $root 'held'
+              New-Item -ItemType Directory $heldRoot | Out-Null
+              $file = Join-Path $heldRoot 'readonly.txt'
+              [IO.File]::WriteAllText($file, 'owned')
+              [IO.File]::SetAttributes($file, [IO.FileAttributes]::ReadOnly)
+              $handle = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+              try {
+                & $env:BN_EMBEDDED_FIXTURE $heldRoot strict-busy | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-embedded.txt")
+                if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $file)) { throw "$($case.label) AOT held-file error was not preserved" }
+                $result = & $env:BN_CLEANUP_HELPER remove force $heldRoot | ConvertFrom-Json
+                $code = $LASTEXITCODE
+                $present = Test-Path -LiteralPath $file
+                $readonly = $present -and (([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::ReadOnly) -ne 0)
+                @{exit=$code; result=$result; present=$present; readonly=$readonly} | ConvertTo-Json | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-held.json")
+                if ($code -eq 0 -or !$present -or !$readonly) { throw "$($case.label) held file control failed" }
+              } finally { $handle.Dispose() }
+            } finally {
+              node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true,force:true,maxRetries:5,retryDelay:200})' $root
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $root)) { throw 'Owned cleanup fixture remained' }
+            }
+          }
+      - name: Package the qualified cleanup binaries
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.windows-cleanup-probe)
+        run: |
+          $release = Join-Path $env:RUNNER_TEMP 'qualified-cleanup'
+          New-Item -ItemType Directory $release | Out-Null
+          Copy-Item $env:BN_CLEANUP_HELPER (Join-Path $release 'cleanup-helper.exe')
+          Copy-Item $env:BN_CLEANUP_BOOTSTRAP (Join-Path $release 'cleanup-bootstrap.dll')
+          Copy-Item (Join-Path $env:BN_CLEANUP_EVIDENCE 'prebuilt-identities.json') (Join-Path $release 'identities.json')
+          Compress-Archive -Path (Join-Path $release '*') -DestinationPath (Join-Path $env:RUNNER_TEMP 'windows-cleanup-x64.zip')
+      - name: Attest qualified cleanup binaries
+        id: cleanup-provenance
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.windows-cleanup-probe)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/windows-cleanup-x64.zip
+          create-storage-record: false
+      - name: Verify cleanup build provenance
+        if: steps.cleanup-provenance.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.cleanup-provenance.outputs.bundle-path }}
+        run: |
+          bun scripts/quality/linux-provenance.ts verify (Join-Path $env:RUNNER_TEMP 'windows-cleanup-x64.zip') --repo $env:GITHUB_REPOSITORY --signer-workflow .github/workflows/native-platforms.yml --source-ref $env:GITHUB_REF --source-digest $env:GITHUB_SHA | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE 'cleanup-provenance.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup provenance verification failed' }
+          Copy-Item $env:BUNDLE (Join-Path $env:RUNNER_TEMP 'windows-cleanup-x64.sigstore.json')
+      - name: Upload qualified cleanup binaries
+        if: steps.cleanup-provenance.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-cleanup-x64
+          path: |
+            ${{ runner.temp }}/windows-cleanup-x64.zip
+            ${{ runner.temp }}/windows-cleanup-x64.sigstore.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Detach isolated volume
+        if: ${{ always() }}
+        run: |
+          if ($env:BN_CLEANUP_VHD -and (Test-Path -LiteralPath $env:BN_CLEANUP_VHD)) {
+            $image = Get-DiskImage -ImagePath $env:BN_CLEANUP_VHD
+            if ($image.Attached) { $image | Dismount-DiskImage }
+            if ((Get-DiskImage -ImagePath $env:BN_CLEANUP_VHD).Attached) { throw 'VHD remained attached' }
+            Remove-Item -LiteralPath $env:BN_CLEANUP_VHD -Force
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() }}
+        with:
+          name: windows-native-cleanup-${{ github.sha }}
+          path: ${{ runner.temp }}/native-cleanup-evidence/
+          if-no-files-found: warn
+          retention-days: 30
   baseline-signal-lock-control:
     name: Linux SIGTERM wait-lock control
     if: vars.CI_BILLING_PAUSED == 'false' && github.event_name == 'workflow_dispatch' && inputs.baseline-lock-control
@@ -341,7 +639,7 @@ jobs:
 
   native:
     name: GPUI release and native paint (${{ matrix.os }}, shard ${{ matrix.shard }}/${{ matrix.shards }})
-    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.macos-focus-observer && !inputs.visible-resource-control && !inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
+    if: vars.CI_BILLING_PAUSED == 'false' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event_name != 'workflow_dispatch' || (!inputs.windows-cleanup-probe && !inputs.macos-focus-observer && !inputs.visible-resource-control && !inputs.baseline-lock-control && !inputs.filetime-repro && !inputs.filetime-rounding && !inputs.running-update))
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     # Each OS was one serial ~9 min job. Every shard builds the same release
@@ -554,9 +852,19 @@ jobs:
           } else {
             & ./scripts/signing/windows-identity.ps1 -Mode provision -Work $work
           }
+      - name: Build Windows cleanup assets for signed template
+        id: signed-cleanup-assets
+        if: ${{ matrix.shard == 1 && runner.os == 'Windows' && (!cancelled() && steps.signing-identity.outcome == 'success') }}
+        run: |
+          cargo build --locked --release -p bun-native-windows-services --example cleanup_helper
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup helper build failed' }
+          $csc = Join-Path ([Environment]::GetFolderPath('Windows')) 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $bootstrap = Join-Path $env:RUNNER_TEMP 'signed-template-cleanup-bootstrap.dll'
+          & $csc /nologo /warnaserror /optimize+ /target:library "/out:$bootstrap" (Resolve-Path 'tests/native/windows-cleanup-bootstrap.cs').Path
+          if ($LASTEXITCODE -ne 0) { throw 'Cleanup bootstrap build failed' }
       - name: Sign, bundle and package the template AOT application (#249)
         id: signed-template
-        if: ${{ matrix.shard == 1 && (!cancelled() && steps.signing-identity.outcome == 'success') }}
+        if: ${{ matrix.shard == 1 && (!cancelled() && steps.signing-identity.outcome == 'success') && (runner.os != 'Windows' || steps.signed-cleanup-assets.outcome == 'success') }}
         timeout-minutes: 12
         run: |
           $work = Join-Path $env:RUNNER_TEMP 'signed-template'
@@ -590,7 +898,13 @@ jobs:
           Invoke-Logged manifest-2.log bun scripts/release-update.ts manifest $build --product $product --version 1.0.2 --sequence 2 --signed --out $second
           Invoke-Logged sign-update-1.log bun scripts/release-update.ts sign $first --private-key $key --keyed
           Invoke-Logged sign-update-2.log bun scripts/release-update.ts sign $second --private-key $key --keyed
-          Invoke-Logged bundle.log bun scripts/release-update.ts bundle $first --payload $build --out $bundles --self-contained --key-set $keys
+          if ($IsWindows) {
+            $helper = (Resolve-Path 'target/release/examples/cleanup_helper.exe').Path
+            $bootstrap = Join-Path $env:RUNNER_TEMP 'signed-template-cleanup-bootstrap.dll'
+            Invoke-Logged bundle.log bun tests/native/windows-cleanup-signed-bundle.ts $first $build $bundles $keys $helper $bootstrap
+          } else {
+            Invoke-Logged bundle.log bun scripts/release-update.ts bundle $first --payload $build --out $bundles --self-contained --key-set $keys
+          }
           $bundle = @(Get-ChildItem -Directory -LiteralPath $bundles)[0].FullName
           Invoke-Logged sign-bundle.json bun scripts/release-package.ts sign $bundle @signing
           $format = if ($IsMacOS) { 'dmg' } else { 'zip' }
