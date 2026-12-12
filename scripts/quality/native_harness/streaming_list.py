@@ -54,6 +54,17 @@ SOURCES = (
 )
 
 
+def wait_for_fixture_exit(app, sample, timeout=10.0, interval=0.02):
+    """Keep sampling until the expected exit, without racing a second poll."""
+    until = time.monotonic() + timeout
+    while time.monotonic() < until:
+        sample()
+        if app.poll() is not None:
+            return
+        time.sleep(interval)
+    raise RuntimeError("Timed out waiting for fixture exit")
+
+
 def distribution(values):
     """Nearest-rank distribution; empty input yields nulls, never zeros."""
     ordered = sorted(values)
@@ -539,7 +550,7 @@ def main():
         )
         require_owned()
         DRIVER.run(["xdotool", "key", "--clearmodifiers", "alt+F4"])
-        wait_for(lambda: app.poll() is not None, "fixture exit", 10)
+        wait_for_fixture_exit(app, sample)
         report["applicationExitCode"] = app.wait(timeout=1)
         if app.returncode != 0:
             raise RuntimeError(f"Streaming fixture exited {app.returncode}")
