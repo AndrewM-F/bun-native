@@ -2,6 +2,7 @@ import type { NativeApplication } from '@bun-native/core'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
+  copyFileSync,
   createReadStream,
   existsSync,
   mkdirSync,
@@ -689,6 +690,10 @@ try {
       moduleHash,
       `${adapter} module build is not reproducible`
     )
+    // Diagnostic branch only: reject changed development bytes across blocks.
+    const moduleSeed = process.env['BN_DIAGNOSTIC_MODULE_SEED']
+    if (moduleSeed)
+      assert.deepEqual(await digest(moduleSeed), moduleHash, 'Development module changed')
     const binary = join(destination, platform() === 'win32' ? 'application.exe' : 'application')
     const compileArgv = [
       process.execPath,
@@ -699,6 +704,9 @@ try {
     ]
     // --explain=json output exceeds 1 MiB for React.
     const compiled = command(`${adapter}-compile`, compileArgv, 16_777_216)
+    // Diagnostic branch only: use identical inspected AOT bytes in every block.
+    const aotSeed = process.env['BN_DIAGNOSTIC_AOT_SEED']
+    if (aotSeed) copyFileSync(aotSeed, binary)
     const inspection = inspectBunExecutable(binary)
     assert(inspection.hasCompiledProgram, 'Artifact lacks the actual compiled-program flag')
     const runtimeFeatures = platform() === 'linux' ? inspectBunRuntime(binary) : null
