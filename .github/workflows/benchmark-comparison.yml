@@ -18,10 +18,9 @@ jobs:
       - name: Build and identify release host
         run: |
           set -euo pipefail
-          matches=("$HOME"/.cargo/git/checkouts/gpui-*/66c3bc7/crates/gpui_platform_macos/src/platform.rs)
-          [[ ${#matches[@]} -eq 1 && -f "${matches[0]}" ]]
-          python3 tests/native/instrument-macos-platform.py "${matches[0]}"
-          shasum -a 256 "${matches[0]}" > "$RUNNER_TEMP/instrumented-platform-sha256.txt"
+          platform=native/vendor/gpui_macos/src/platform.rs
+          python3 tests/native/instrument-macos-platform.py "$platform"
+          shasum -a 256 "$platform" > "$RUNNER_TEMP/instrumented-platform-sha256.txt"
           cargo build --locked --release -p bun-native-host --bin bun-native-host
           mkdir "$RUNNER_TEMP/startup"
           { git rev-parse HEAD; sw_vers; uname -a; sysctl -n machdep.cpu.brand_string; bun --revision; rustc --version; shasum -a 256 target/release/bun-native-host; } > "$RUNNER_TEMP/startup/environment.txt"
