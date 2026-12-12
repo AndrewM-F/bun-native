@@ -2,8 +2,8 @@ import { sha256 } from './artifact.ts'
 import { checksumFor, downloadReleaseAsset } from './host-download.ts'
 
 const releases = 'https://github.com/AndrewM-F/bun-native/releases/download'
-const helperName = 'bun-native-cleanup-helper-win32-x64.exe'
-const bootstrapName = 'bun-native-cleanup-bootstrap-win32-x64.dll'
+export const helperName = 'bun-native-cleanup-helper-win32-x64.exe'
+export const bootstrapName = 'bun-native-cleanup-bootstrap-win32-x64.dll'
 
 /** Embedded files are part of the compiled executable and must occur as a complete pair. */
 export async function embeddedCleanupAssets(

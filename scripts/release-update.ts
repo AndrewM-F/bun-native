@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 import { generateKeyPairSync } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import toolchain from '../toolchain.json'
+import workspace from '../package.json'
 import { PROTOCOL_VERSION } from '../packages/protocol/src/index.ts'
 import {
   acceptKeySet,
@@ -37,6 +39,8 @@ import {
 import { runVerified } from './native/verified-launcher.ts'
 import { inspectBunExecutable } from './native/inspect.ts'
 import { inspectBunRuntime } from './native/inspect-runtime.ts'
+import { cleanupOwnedTree } from './native/windows-cleanup.ts'
+import { bootstrapName, helperName, releaseCleanupAssets } from './native/windows-cleanup-assets.ts'
 
 const usage = `Experimental Bun Native application updates (see docs/updates.md and docs/update-lifecycle.md)
 
@@ -68,7 +72,19 @@ const optional = async (path: string) => {
 }
 
 /** Compile one of these scripts into a standalone executable for this machine. */
-function compile(script: string, out: string): void {
+type CleanupAssets = { helper: Buffer; bootstrap: Buffer }
+
+async function removeBuildScratch(path: string, assets: CleanupAssets): Promise<void> {
+  try {
+    await rm(path, { recursive: true, force: true })
+  } catch (error) {
+    if (process.platform !== 'win32' || (error as NodeJS.ErrnoException).code !== 'EFAULT')
+      throw error
+    await cleanupOwnedTree(path, true, assets.helper, assets.bootstrap)
+  }
+}
+
+function compilerEntry(script: string): string {
   const entry = join(import.meta.dir, script)
   // Bun's virtual filesystem can report embedded source paths as existing in an
   // AOT executable. Inspect the running image before attempting to invoke Bun.
@@ -80,11 +96,52 @@ function compile(script: string, out: string): void {
   }
   if (compiled || !existsSync(entry))
     throw new Error('Building executables needs the Bun Native repository')
-  const built = Bun.spawnSync(
-    [process.execPath, 'compile', '--no-script', '--production', '--trim', entry, '--outfile', out],
-    { stdout: 'pipe', stderr: 'pipe' }
+  return entry
+}
+
+async function compileUpdateTool(
+  script: string,
+  out: string,
+  assets?: CleanupAssets
+): Promise<void> {
+  const entry = compilerEntry(script)
+  if (
+    assets &&
+    (!assets.helper.length ||
+      assets.helper.length > 8 * 1024 * 1024 ||
+      !assets.bootstrap.length ||
+      assets.bootstrap.length > 1024 * 1024)
   )
-  if (built.exitCode !== 0) throw new Error(`Building ${script} failed\n${built.stderr.toString()}`)
+    throw new Error('invalid cleanup assets')
+  const scratch = assets ? await mkdtemp(join(tmpdir(), 'bun-native-cleanup-assets-')) : undefined
+  try {
+    const flags: string[] = []
+    if (assets && scratch) {
+      const helper = join(scratch, helperName)
+      const bootstrap = join(scratch, bootstrapName)
+      await writeFile(helper, assets.helper, { flag: 'wx' })
+      await writeFile(bootstrap, assets.bootstrap, { flag: 'wx' })
+      flags.push(`--asset=${helper}`, `--asset=${bootstrap}`)
+    }
+    const built = Bun.spawnSync(
+      [
+        process.execPath,
+        'compile',
+        '--no-script',
+        '--production',
+        '--trim',
+        ...flags,
+        entry,
+        '--outfile',
+        out,
+      ],
+      { stdout: 'pipe', stderr: 'pipe' }
+    )
+    if (built.exitCode !== 0)
+      throw new Error(`Building ${script} failed\n${built.stderr.toString()}`)
+  } finally {
+    if (scratch && assets) await removeBuildScratch(scratch, assets)
+  }
   const image = readFileSync(out)
   const executable = inspectBunExecutable(image)
   const runtime = inspectBunRuntime(image)
@@ -98,7 +155,15 @@ function compile(script: string, out: string): void {
 
 const readKeySetFile = async (path: string) => decodeKeySet(await readFile(path))
 
-async function main(argv: string[]): Promise<void> {
+export async function main(
+  argv: string[],
+  cleanupSource: () => Promise<CleanupAssets> = () => releaseCleanupAssets(workspace.version)
+): Promise<void> {
+  let pendingAssets: Promise<CleanupAssets> | undefined
+  const buildAssets = () =>
+    process.platform === 'win32' && process.arch === 'x64'
+      ? (pendingAssets ??= cleanupSource())
+      : Promise.resolve(undefined)
   // Arguments after `--` belong to the launched application.
   const separator = argv.indexOf('--')
   const args = separator === -1 ? argv : argv.slice(0, separator)
@@ -207,6 +272,7 @@ async function main(argv: string[]): Promise<void> {
     const keySet = values['key-set'] ? await readFile(values['key-set']) : undefined
     if (keySet) decodeKeySet(keySet)
     if (selfContained) {
+      compilerEntry('release-update.ts')
       const { target } = JSON.parse(await readFile(input, 'utf8')) as {
         target?: { os?: string; architecture?: string }
       }
@@ -224,8 +290,17 @@ async function main(argv: string[]): Promise<void> {
     )
     if (selfContained) {
       const exe = process.platform === 'win32' ? '.exe' : ''
-      compile('release-update.ts', join(directory, `bun-native-update${exe}`))
-      compile('native/verified-launcher.ts', join(directory, `launcher${exe}`))
+      const assets = await buildAssets()
+      await compileUpdateTool(
+        'release-update.ts',
+        join(directory, `bun-native-update${exe}`),
+        assets
+      )
+      await compileUpdateTool(
+        'native/verified-launcher.ts',
+        join(directory, `launcher${exe}`),
+        assets
+      )
       if (keySet) await writeFile(join(directory, 'keys.json'), keySet, { flag: 'wx' })
     }
     console.log(
@@ -237,7 +312,8 @@ async function main(argv: string[]): Promise<void> {
     if (input || !values.out) throw new Error(usage)
     const out = resolve(values.out)
     if (existsSync(out)) throw new Error(`${out} already exists`)
-    compile('native/verified-launcher.ts', out)
+    compilerEntry('native/verified-launcher.ts')
+    await compileUpdateTool('native/verified-launcher.ts', out, await buildAssets())
     console.log(`Wrote verifying launcher ${out}`)
     return
   }

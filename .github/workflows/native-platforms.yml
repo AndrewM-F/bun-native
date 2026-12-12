@@ -280,6 +280,13 @@ jobs:
           bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_REAL_UPDATER); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram) throw new Error("Expected a compiled program");' | Out-File -Encoding utf8 (Join-Path $out 'real-updater-inspection.json')
           if ($LASTEXITCODE -ne 0) { throw 'Real updater inspection failed' }
           "BN_REAL_UPDATER=$updater" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $nativeUpdater = Join-Path $embedded 'native-updater.exe'
+          bun --no-install compile --no-script --production --trim "--asset=$embeddedHelper" "--asset=$embeddedBootstrap" scripts/release-update.ts --outfile $nativeUpdater
+          if ($LASTEXITCODE -ne 0) { throw 'Real embedded updater build failed' }
+          $env:BN_NATIVE_UPDATER = $nativeUpdater
+          bun -e 'import { readFileSync } from "node:fs"; import { inspectBunExecutable } from "./scripts/native/inspect.ts"; import { inspectBunRuntime } from "./scripts/native/inspect-runtime.ts"; const bytes = readFileSync(process.env.BN_NATIVE_UPDATER); const executable = inspectBunExecutable(bytes); const runtime = inspectBunRuntime(bytes); console.log(JSON.stringify({ executable, runtime })); if (!executable.hasCompiledProgram || runtime.jit !== "unused" || runtime.interpreter !== "unused") throw new Error("Expected a JIT-free AOT updater");' | Out-File -Encoding utf8 (Join-Path $out 'native-updater-inspection.json')
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded updater inspection failed' }
+          "BN_NATIVE_UPDATER=$nativeUpdater" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Create isolated ReFS volume
         run: |
           $vhd = Join-Path $env:RUNNER_TEMP ("native-cleanup-" + [guid]::NewGuid() + '.vhd')
@@ -361,6 +368,14 @@ jobs:
               [IO.File]::WriteAllText((Join-Path $recoveryPartial 'owned.txt'), 'owned')
               & $env:BN_RECOVER_FIXTURE $recoveryRoot | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-consumer-native-cleanup.json")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $recoveryRoot)) { throw "$($case.label) AOT recovery or uninstall with native cleanup failed" }
+              $nativeRoot = Join-Path $root 'real-native-updater'
+              $nativePartial = Join-Path $nativeRoot 'staging/partial'
+              New-Item -ItemType Directory $nativePartial -Force | Out-Null
+              [IO.File]::WriteAllText((Join-Path $nativePartial 'owned.txt'), 'owned')
+              & $env:BN_NATIVE_UPDATER recover --root $nativeRoot | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $nativePartial)) { throw "$($case.label) real AOT updater recovery failed" }
+              & $env:BN_NATIVE_UPDATER uninstall --root $nativeRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $nativeRoot)) { throw "$($case.label) real AOT updater uninstall failed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
