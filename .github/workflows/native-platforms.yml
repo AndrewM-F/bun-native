@@ -216,12 +216,14 @@ jobs:
       - name: Build prototype and run local policy tests
         run: |
           $unit = Join-Path $env:RUNNER_TEMP 'cleanup-client-unit'
-          New-Item -ItemType Directory $unit | Out-Null
-          Copy-Item scripts/native/windows-cleanup.ts (Join-Path $unit 'windows-cleanup-client.ts')
-          (Get-Content -Raw tests/native/windows-cleanup-client.test.ts).Replace('../../scripts/native/windows-cleanup.ts', './windows-cleanup-client.ts') | Set-Content -Encoding utf8 (Join-Path $unit 'windows-cleanup-client.test.ts')
+          $unitTests = Join-Path $unit 'tests/native'
+          $unitScripts = Join-Path $unit 'scripts/native'
+          New-Item -ItemType Directory $unitTests, $unitScripts -Force | Out-Null
+          Copy-Item scripts/native/windows-cleanup.ts $unitScripts
+          Copy-Item tests/native/windows-cleanup-client.test.ts $unitTests
           Push-Location $unit
           try {
-            bun test windows-cleanup-client.test.ts
+            bun test tests/native/windows-cleanup-client.test.ts
             if ($LASTEXITCODE -ne 0) { throw 'Cleanup client tests failed' }
           } finally { Pop-Location }
           cargo test --locked -p bun-native-windows-services cleanup_ -- --nocapture
