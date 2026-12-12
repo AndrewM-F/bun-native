@@ -104,7 +104,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) { xcodebuild -downloadComponent MetalToolchain; if ($LASTEXITCODE -ne 0) { throw 'Metal toolchain unavailable' } }
           cargo build --locked --release -p bun-native-host 2>&1 | Tee-Object -FilePath (Join-Path $env:VOICEOVER_CONTROL 'build.log')
           if ($LASTEXITCODE -ne 0) { throw 'Native host build failed' }
-          $hostPath = (Resolve-Path 'target/release/bun-native-host').Path
+          $builtHost = (Resolve-Path 'target/release/bun-native-host').Path
+          $hostBundle = Join-Path $env:VOICEOVER_CONTROL 'fixture-control.app/Contents'
+          New-Item -ItemType Directory -Force (Join-Path $hostBundle 'MacOS') | Out-Null
+          $hostPath = Join-Path $hostBundle 'MacOS/bun-native-host'
+          Copy-Item -LiteralPath $builtHost -Destination $hostPath
+          if ((Get-FileHash -Algorithm SHA256 $builtHost).Hash -cne (Get-FileHash -Algorithm SHA256 $hostPath).Hash) { throw 'Bundled host differs from built host' }
+          @'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>bun-native-host</string>
+          <key>CFBundleIdentifier</key><string>org.bunnative.fixture-control</string>
+          <key>CFBundleName</key><string>Bun Native Fixture Control</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>NSPrincipalClass</key><string>NSApplication</string>
+          </dict></plist>
+          '@ | Set-Content -Encoding utf8 (Join-Path $hostBundle 'Info.plist')
+          plutil -lint (Join-Path $hostBundle 'Info.plist')
+          if ($LASTEXITCODE -ne 0) { throw 'Fixture control bundle metadata invalid' }
           $input = Join-Path $env:VOICEOVER_CONTROL 'macos-input-oracle'
           xcrun clang -fobjc-arc -Wall -Wextra -Werror -framework AppKit -framework Carbon tests/native/macos-input-oracle.m -o $input
           if ($LASTEXITCODE -ne 0) { throw 'Input oracle build failed' }
@@ -203,6 +221,7 @@ jobs:
             !${{ runner.temp }}/voiceover-competing/macos-input-oracle
             !${{ runner.temp }}/voiceover-competing/macos-accessibility-oracle
             !${{ runner.temp }}/voiceover-competing/competing-control.app/**
+            !${{ runner.temp }}/voiceover-competing/fixture-control.app/**
           if-no-files-found: warn
           retention-days: 30
   macos-launcher-signals:
