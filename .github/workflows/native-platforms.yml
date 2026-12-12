@@ -413,6 +413,9 @@ jobs:
               if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $userData) -or [IO.File]::ReadAllText($userData) -ne 'keep') { throw "$($case.label) uninstall did not preserve data" }
               & $bundledUpdater uninstall --root $installRoot --purge-data | Out-File -Append -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-real-native-updater.txt")
               if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $installRoot)) { throw "$($case.label) installed AOT updater uninstall failed" }
+              $env:BN_CLEANUP_PERF_ROOT = Join-Path $root 'performance'
+              node tests/native/windows-cleanup-perf.mjs | Out-File -Encoding utf8 (Join-Path $env:BN_CLEANUP_EVIDENCE "$($case.label)-performance.json")
+              if ($LASTEXITCODE -ne 0) { throw "$($case.label) cleanup performance control failed" }
               $heldRoot = Join-Path $root 'held'
               New-Item -ItemType Directory $heldRoot | Out-Null
               $file = Join-Path $heldRoot 'readonly.txt'
