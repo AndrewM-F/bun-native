@@ -88,6 +88,12 @@ and asserts what it says: Orca through a capturing `speech-dispatcher` module on
 Linux, and, experimentally on hosted CI, VoiceOver's last phrase on macOS and
 NVDA's speech log on Windows. `tests/native/ime-platform.ts` repeats the Linux
 Hangul composition with the macOS or Windows Korean input method (experimental).
+On Windows, each mode retains `composition.jsonl` with fixture key boundaries,
+focus and public values, IMM state around SendInput, and up to 128 host GPUI
+text callbacks. The host records the marked UTF-8 byte range before each
+callback and the requested UTF-16 replacement range. SendInput can return
+before composition finishes. These are callback and state observations,
+with no direct TSF message attribution. Diagnostic I/O can affect timing.
 See [native text](../../docs/native-text.md#screen-reader-speech).
 
 The input driver verifies that the target window belongs to the launched

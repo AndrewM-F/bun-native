@@ -6,6 +6,8 @@ use std::cell::RefCell;
 use std::rc::Weak;
 
 pub(crate) struct InputBinding {
+    #[cfg(target_os = "windows")]
+    pub(crate) evidence: crate::evidence::Evidence,
     pub(crate) state: Weak<RefCell<WindowState>>,
     pub(crate) window_id: WindowId,
     pub(crate) node_id: NodeId,

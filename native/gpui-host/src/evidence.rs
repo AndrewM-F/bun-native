@@ -30,6 +30,8 @@ struct Log {
     nonce: String,
     started: Instant,
     batch_paint_trace: bool,
+    #[cfg(any(target_os = "windows", test))]
+    ime_records: Option<u16>,
     last_state: BTreeMap<WindowId, PaintVersion>,
     last_layout: BTreeMap<WindowId, LayoutSnapshot>,
     pointer: Option<pointer::PointerTrace>,
@@ -88,6 +90,9 @@ impl Evidence {
                 file,
                 nonce,
                 started: Instant::now(),
+                #[cfg(any(target_os = "windows", test))]
+                ime_records: (std::env::var("BUN_NATIVE_IME_TRACE").as_deref() == Ok("1"))
+                    .then_some(0),
                 batch_paint_trace: std::env::var("BUN_NATIVE_BATCH_PAINT_TRACE").as_deref()
                     == Ok("1"),
                 last_state: BTreeMap::new(),
@@ -106,6 +111,38 @@ impl Evidence {
                 eprintln!("Bun Native native evidence log unavailable: {error}");
                 Self::default()
             }
+        }
+    }
+
+    /// GPUI text callbacks, before mutation. Never include the replacement text.
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn ime_callback(
+        &self,
+        window: WindowId,
+        node: NodeId,
+        action: &'static str,
+        marked_bytes: Option<&std::ops::Range<usize>>,
+        requested_utf16: Option<&std::ops::Range<usize>>,
+    ) {
+        let Some(log) = &self.0 else { return };
+        let mut log = log.borrow_mut();
+        let Some(index) = log.ime_records else { return };
+        const LIMIT: u16 = 128;
+        if index > LIMIT {
+            return;
+        }
+        log.ime_records = Some(index + 1);
+        let mut record = json!({
+            "nonce":log.nonce, "pid":std::process::id(), "type":"ime_callback",
+            "window_id":window, "node_id":node, "index":index,
+            "action": if index == LIMIT { "record_limit" } else { action },
+        });
+        if index < LIMIT {
+            record["marked_bytes"] = json!(marked_bytes);
+            record["requested_utf16"] = json!(requested_utf16);
+        }
+        if let Err(error) = append(&mut log.file, &record) {
+            eprintln!("Bun Native IME diagnostic unavailable: {error}");
         }
     }
 

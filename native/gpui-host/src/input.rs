@@ -441,6 +441,14 @@ impl EntityInputHandler for TextInput {
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "windows")]
+        self.binding.evidence.ime_callback(
+            self.binding.window_id,
+            self.binding.node_id,
+            "unmark",
+            self.marked_range.as_ref(),
+            None,
+        );
         self.marked_range = None;
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
@@ -453,6 +461,14 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "windows")]
+        self.binding.evidence.ime_callback(
+            self.binding.window_id,
+            self.binding.node_id,
+            "replace",
+            self.marked_range.as_ref(),
+            range_utf16.as_ref(),
+        );
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -487,6 +503,14 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "windows")]
+        self.binding.evidence.ime_callback(
+            self.binding.window_id,
+            self.binding.node_id,
+            "mark",
+            self.marked_range.as_ref(),
+            range_utf16.as_ref(),
+        );
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
