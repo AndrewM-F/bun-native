@@ -397,11 +397,12 @@ function workloadArguments(
   nonce: string,
   mode: Mode,
   calibration: boolean,
-  input = false
+  input = false,
+  executable = host
 ) {
   return [
     '--host',
-    host,
+    executable,
     '--output',
     path,
     '--nonce',
@@ -546,6 +547,12 @@ const launches: Launch[] = []
 const calibrations: Record<string, unknown>[] = []
 const loads: Record<string, string> = {}
 const inputLaunches: InputLaunch[] = []
+const controls: InputLaunch[] = []
+const controlHost = process.env['CONTROL_HOST']!
+const controlHash = await digest(controlHost)
+assert.notEqual(nativeHost.sha256, controlHash.sha256)
+report['controlHost'] = controlHash
+report['controls'] = controls
 
 function paintExpectation(label: string, revision?: number) {
   const rows = Array.from({ length: Number(values.rows) }, (_, id) => ({ id, text: `Row ${id}` }))
@@ -559,7 +566,8 @@ function paintExpectation(label: string, revision?: number) {
 }
 
 /** One fresh launch driven by real XTest input; the driver owns the latency clock. */
-async function runInput(build: Built, name: string, trial: number) {
+async function runInput(build: Built, name: string, trial: number, control: boolean) {
+  const selected = control ? controlHost : host
   assert.deepEqual(await digest(build.argv.at(-1)!), build.artifact, 'Artifact changed')
   const path = join(inputDirectory, `${name}.json`)
   const evidence = join(inputDirectory, name)
@@ -592,12 +600,12 @@ async function runInput(build: Built, name: string, trial: number) {
     ...INPUT_CLICK,
     '--',
     ...build.argv,
-    ...workloadArguments(path, nonce, build.mode, false, true),
+    ...workloadArguments(path, nonce, build.mode, false, true, selected),
   ]
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env))
     if (value !== undefined && !key.startsWith('BUN_NATIVE_EVIDENCE_')) env[key] = value
-  env['BUN_NATIVE_HOST'] = host
+  env['BUN_NATIVE_HOST'] = selected
   env['BUN_NATIVE_HOST_PROFILE'] = values['host-profile']!
   // No RSS polling here: it would compete with the measured input interval.
   const child = Bun.spawn(argv, {
@@ -615,6 +623,7 @@ async function runInput(build: Built, name: string, trial: number) {
     const result = JSON.parse(readFileSync(join(evidence, 'result.json'), 'utf8'))
     assert.equal(result.status, 'passed', `driver status ${result.status}: ${result.error ?? ''}`)
     assert.equal(exitCode, 0, `driver exit ${exitCode}`)
+    assert.equal(result.native_host.path, selected)
     const observation = result.measurements.native_paint_file_observation
     latency = observation.command_start_to_paint_observed_ms
     assert(typeof latency === 'number' && Number.isFinite(latency) && latency >= 0)
@@ -624,7 +633,8 @@ async function runInput(build: Built, name: string, trial: number) {
     error = failure instanceof Error ? failure.message : String(failure)
     latency = null
   }
-  inputLaunches.push({
+  const outputGroup = control ? controls : inputLaunches
+  outputGroup.push({
     name,
     adapter: build.adapter,
     mode: build.mode,
@@ -775,8 +785,14 @@ try {
     const offset = trial % built.length
     const rotated = [...built.slice(offset), ...built.slice(0, offset)]
     const ordered = trial % 2 ? rotated.reverse() : rotated
-    for (const build of ordered)
-      await runInput(build, `${build.adapter}-${build.mode}-input-${trial}`, trial)
+    for (const build of ordered) {
+      const controlFirst =
+        (trial + adapters.indexOf(build.adapter) + Number(build.mode === 'aot')) % 2 === 1
+      for (const control of [controlFirst, !controlFirst]) {
+        const name = `${build.adapter}-${build.mode}-input-${trial}`
+        await runInput(build, control ? 'control-' + name : name, trial, control)
+      }
+    }
   }
   assert.deepEqual(await sourceFiles(), sourceBefore, 'Source changed during trials')
   assert.deepEqual(
@@ -784,9 +800,10 @@ try {
     { bytes: nativeHost.bytes, sha256: nativeHost.sha256 },
     'Native host changed during trials'
   )
+  assert.deepEqual(await digest(controlHost), controlHash)
   report['summary'] = summarize(launches)
   if (inputTrials) report['inputLatency'] = summarizeInputLatency(inputLaunches)
-  const failed = [...launches, ...inputLaunches]
+  const failed = [...launches, ...inputLaunches, ...controls]
     .filter((item) => item.status === 'failed')
     .map((item) => item.name)
   setComparisonOutcome(report, failed)
