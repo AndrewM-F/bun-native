@@ -43,14 +43,23 @@ struct Log {
 
 impl Log {
     // Capture before serializing either record or writing changed layout geometry.
-    fn producer_time(&self) -> Option<u128> {
+    fn producer_time(&self) -> Option<(Instant, Instant)> {
         self.batch_paint_trace
-            .then(|| self.started.elapsed().as_nanos())
+            .then(|| (self.started, Instant::now()))
     }
 }
 
-fn mark_producer_time(record: &mut Value, elapsed: Option<u128>) {
-    if let Some(elapsed) = elapsed {
+fn mark_producer_time(record: &mut Value, elapsed: Option<(Instant, Instant)>) {
+    if let Some((started, sampled)) = elapsed {
+        let elapsed = sampled.duration_since(started).as_nanos();
+        if let Some(timer) = gpui_platform_linux::X11_TIMER.get() {
+            record["timer"] = json!({
+                "window": timer.window, "tick": timer.tick,
+                "period_ns": timer.period.as_nanos() as u64,
+                "since_deadline_ns": sampled.duration_since(timer.scheduled).as_nanos() as u64,
+                "since_tick_ns": sampled.duration_since(timer.actual).as_nanos() as u64,
+            });
+        }
         record["clock"] = json!("native_evidence_initialization_relative");
         record["elapsed_ns"] = json!(elapsed.to_string());
         record["pid"] = json!(std::process::id());

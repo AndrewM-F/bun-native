@@ -597,6 +597,13 @@ async function runInput(build: Built, name: string, trial: number) {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env))
     if (value !== undefined && !key.startsWith('BUN_NATIVE_EVIDENCE_')) env[key] = value
+  const order = [-1, 0, 4, 2, 6, 1, 5, 3, 7]
+  const cycle = Math.floor((trial - 1) / order.length)
+  const slot = (trial - 1) % order.length
+  env['BUN_NATIVE_X11_PHASE_BIN'] = String(
+    order[(cycle % 2 ? order.length - 1 - slot : slot + cycle) % order.length]
+  )
+  env['BUN_NATIVE_X11_PHASE_ORIGIN'] = join(evidence, 'x11-phase-origin.txt')
   env['BUN_NATIVE_HOST'] = host
   env['BUN_NATIVE_HOST_PROFILE'] = values['host-profile']!
   // No RSS polling here: it would compete with the measured input interval.

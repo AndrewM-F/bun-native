@@ -2060,10 +2060,46 @@ impl X11ClientState {
         x_window: xproto::Window,
         refresh_rate: Duration,
     ) -> RegistrationToken {
+        let origin_path = std::env::var_os("BUN_NATIVE_X11_PHASE_ORIGIN");
+        let mut tick = 0u64;
         self.loop_handle
             .insert_source(calloop::timer::Timer::immediate(), {
                 let this = self.this.clone();
                 move |mut instant, (), _| {
+                    if let Some(path) = &origin_path {
+                        let actual = Instant::now();
+                        tick += 1;
+                        crate::X11_TIMER.set(Some(crate::TimerPoint {
+                            window: x_window,
+                            scheduled: instant,
+                            actual,
+                            period: refresh_rate,
+                            tick,
+                        }));
+                        if tick == 1 {
+                            let unix = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap();
+                            let now = Instant::now();
+                            let origin = unix.as_nanos() - now.duration_since(instant).as_nanos();
+                            use std::io::Write as _;
+                            let mut file = std::fs::OpenOptions::new()
+                                .write(true)
+                                .create_new(true)
+                                .open(path)
+                                .unwrap();
+                            writeln!(
+                                file,
+                                "{} {} {} {} {}",
+                                std::process::id(),
+                                x_window,
+                                origin,
+                                refresh_rate.as_nanos(),
+                                now.duration_since(actual).as_nanos()
+                            )
+                            .unwrap();
+                        }
+                    }
                     let Some(client) = this.get_client() else {
                         return calloop::timer::TimeoutAction::Drop;
                     };

@@ -1199,7 +1199,39 @@ def main():
                     "Click coordinates are outside the owned application window"
                 )
             run(["xdotool", "mousemove", "--window", window, str(x), str(y)])
+            phase_path = os.environ.get("BUN_NATIVE_X11_PHASE_ORIGIN")
+            if phase_path:
+                pid, xid, origin, period, bound = map(
+                    int, Path(phase_path).read_text().split()
+                )
+                phase_bin = int(os.environ["BUN_NATIVE_X11_PHASE_BIN"])
+                if not (
+                    1_000_000 <= period <= 100_000_000
+                    and -1 <= phase_bin < 8
+                    and xid == int(window)
+                ):
+                    raise RuntimeError("Invalid measured X11 phase")
+                if phase_bin != -1:
+                    wait = (origin + period * phase_bin // 8 - time.time_ns()) % period
+                    time.sleep(wait / 1e9)
+                wall = time.time_ns()
+                mono = time.monotonic_ns()
             input_command(["xdotool", "click", "1"])
+            if phase_path:
+                report["measurements"]["x11_phase"] = {
+                    "pid": pid,
+                    "xid": xid,
+                    "origin_ns": origin,
+                    "period_ns": period,
+                    "target_bin": phase_bin,
+                    "clock_sample_span_ns": bound,
+                    "command_phase_ns": (
+                        wall + paint_observer.started_ns - mono - origin
+                    )
+                    % period,
+                    "clock_drift_ns": (time.time_ns() - wall)
+                    - (time.monotonic_ns() - mono),
+                }
         for key in args.key:
             focus()
             input_command(["xdotool", "key", "--clearmodifiers", key])
