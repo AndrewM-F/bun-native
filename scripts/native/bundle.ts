@@ -24,7 +24,7 @@ export function bundleConfig(
     naming: 'application.js',
     target: 'bun',
     format: 'esm',
-    define: { 'process.env.NODE_ENV': '"production"' },
+    development: false,
     sourcemap: 'external',
     metafile: true,
     plugins,

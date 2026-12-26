@@ -94,7 +94,7 @@ describe('package export/import materialization (source reads only)', () => {
     expect(manifests['@bun-native/cli']!.dependencies).toEqual({ oxlint: '1.97.0' })
     const consumers = await consumerDefinitions(repository, manifests)
     for (const framework of ['solid', 'react'] as const) {
-      expect(consumers[framework].devDependencies['@types/bun']).toBe('1.4.5')
+      expect(consumers[framework].devDependencies['@types/bun']).toBe('1.5.0')
       expect(consumers[framework].lock.packages['undici-types']).toBeDefined()
       expect(consumers[framework].lock.packages['oxlint']).toBeDefined()
     }

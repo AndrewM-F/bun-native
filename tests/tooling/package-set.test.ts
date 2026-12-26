@@ -29,7 +29,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
     const subset = dependencyClosure(lock, {
       '@babel/core': '7.29.17',
       'babel-preset-solid': '1.9.19',
-      '@types/bun': '1.4.5',
+      '@types/bun': '1.5.0',
     })
     const nested = 'babel-plugin-jsx-dom-expressions/@babel/helper-module-imports'
     expect(subset.packages[nested]).toEqual(lock.packages[nested])
@@ -240,7 +240,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
           expect(pkg.dependencies[framework === 'solid' ? 'solid-js' : 'react']).toBe(
             framework === 'solid' ? '1.9.20' : '19.3.1'
           )
-          expect(pkg.devDependencies['@types/bun']).toBe('1.4.5')
+          expect(pkg.devDependencies['@types/bun']).toBe('1.5.0')
           if (framework === 'react')
             expect(pkg.devDependencies).toMatchObject({
               '@types/react': '19.3.3',

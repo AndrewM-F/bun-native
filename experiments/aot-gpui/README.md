@@ -11,7 +11,7 @@ bun install --frozen-lockfile
 bun experiments/aot-gpui/run.ts /absolute/path/to/empty-evidence-directory
 ```
 
-The runner requires the exact `Bun.revision` from `toolchain.json`, so a stable release or another canary cannot accidentally stand in for the pinned compiler. It records every command, exit code, duration, stdout/stderr, source hashes, compiler and OS versions, native library/executable hashes and executable sizes in the output directory. Outputs stay outside the source tree. Durations are diagnostic samples, not a native application performance baseline.
+The runner requires the exact `Bun.revision` from `toolchain.json`, so another build cannot accidentally stand in for the pinned compiler. It records every command, exit code, duration, stdout/stderr, source hashes, compiler and OS versions, native library/executable hashes and executable sizes in the output directory. Outputs stay outside the source tree. Durations are diagnostic samples, not a native application performance baseline.
 
 ## Actual checks
 

@@ -13,7 +13,7 @@ export function validatePackagePin(pin) {
     typeof pin.name !== 'string' ||
     typeof pin.version !== 'string' ||
     !/^@oven\/bun-(linux|darwin|windows)-(x64|aarch64)$/.test(pin.name) ||
-    !/^\d+\.\d+\.\d+-canary\.\d{8}\.\d+\+[a-f0-9]{7}$/.test(pin.version) ||
+    !/^\d+\.\d+\.\d+(?:-canary\.\d{8}\.\d+\+[a-f0-9]{7})?$/.test(pin.version) ||
     pin.version.length > 64
   )
     throw new Error('Invalid exact official Bun package pin')

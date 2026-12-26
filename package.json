@@ -11,7 +11,7 @@
     "format": "bun fmt --no-script .",
     "format:check": "bun fmt --no-script --check .",
     "lint": "oxlint --deny-warnings packages scripts tests examples benchmarks experiments",
-    "typecheck": "bun --check --tsconfig-override tsconfig.json",
+    "typecheck": "bun check --no-script --project tsconfig.json --incremental",
     "check:boundaries": "bun scripts/quality/boundaries.ts",
     "check:health": "bun scripts/quality/source-health.ts",
     "check:duplicates": "bun scripts/quality/duplicate-dependencies.ts",
@@ -38,7 +38,7 @@
     "@bun-native/runtime": "workspace:*",
     "@bun-native/solid": "workspace:*",
     "@types/babel__core": "7.20.5",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "@types/react": "19.3.3",
     "@types/react-reconciler": "0.34.1",
     "babel-preset-solid": "1.9.19",
@@ -49,7 +49,7 @@
     "solid-js": "1.9.20"
   },
   "engines": {
-    "bun": "1.4.6-canary.1"
+    "bun": "1.5.0"
   },
-  "packageManager": "bun@1.4.6-canary.1"
+  "packageManager": "bun@1.5.0"
 }

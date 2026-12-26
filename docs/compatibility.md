@@ -33,8 +33,8 @@ names, or when two sources for one pin disagree.
 
 | Component            | Pin                                        | Repository source                                                                                                    |
 | -------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `bun`                | `1.4.6-canary.1`                           | [`toolchain.json`][toolchain] `bun.version` and root `package.json` `engines.bun`                                    |
-| `bun revision`       | `eb788fcfeac80f6e701a25086672237775e02fe3` | [`toolchain.json`][toolchain] `bun.revision`                                                                         |
+| `bun`                | `1.5.0`                                    | [`toolchain.json`][toolchain] `bun.version` and root `package.json` `engines.bun`                                    |
+| `bun revision`       | `9749a871ac9f4fec0bc51eea60116890314e5e37` | [`toolchain.json`][toolchain] `bun.revision`                                                                         |
 | `rust`               | `1.100.0`                                  | [`toolchain.json`][toolchain] `rust.version`                                                                         |
 | `gpui revision`      | `66c3bc717f3930b216031296cecaadd5b5f78767` | [`toolchain.json`][toolchain] and both GPUI crates in [`gpui-host`][host-manifest]                                   |
 | `gpui`               | `0.3.0`                                    | [`toolchain.json`][toolchain] `gpui.version`                                                                         |

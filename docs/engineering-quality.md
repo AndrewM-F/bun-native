@@ -35,7 +35,7 @@ Every change must leave the touched area cleaner or demonstrably no worse.
 ### Bun AOT and TypeScript
 
 - Use the current official Bun AOT compiler docs; pin exact version and target host. AOT compiles known code and omits its JIT, but includes a trimmed runtime and garbage collection.
-- Inspect `bun compile --explain` output for dynamic property lookups/slow paths and profile hot code rather than optimizing everything indiscriminately. The pinned `1.4.4-canary.1` compiler in [`toolchain.json`](../toolchain.json) supports it; retain `--explain=json` reports as described in [toolchain](toolchain.md).
+- Inspect `bun compile --explain` output for dynamic property lookups/slow paths and profile hot code rather than optimizing everything indiscriminately. The pinned compiler in [`toolchain.json`](../toolchain.json) supports it; retain `--explain=json` reports as described in [toolchain](toolchain.md).
 - Keep frequently executed data shapes stable and strongly typed. Avoid unnecessary `any`, broad assertions, unpredictable object shape changes, repeated serialization and runtime-generated hot code (`eval`, `new Function`, `node:vm`) when alternatives are viable. Confirm behavior in both dev Bun and compiled AOT.
 - Measure GC/allocations, event-loop stalls, startup-to-interactive, idle CPU/RSS and bridge latency. AOT is not automatically faster for all workloads.
 

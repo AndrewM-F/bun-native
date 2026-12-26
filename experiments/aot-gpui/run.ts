@@ -28,7 +28,7 @@ const results: {
   name: string
   command: string[]
   cwd: string
-  exitCode: number
+  exitCode: number | null
   durationMs: number
 }[] = []
 

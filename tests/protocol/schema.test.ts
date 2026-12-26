@@ -64,15 +64,17 @@ describe('generated wire schema', () => {
     const directory = checkout()
     expect(main([], directory)).toBe(0)
     expect(main(['--check'], directory)).toBe(0)
-    writeFileSync(join(directory, RUST_PATH), '// edited\n')
+    const rust = readFileSync(join(directory, RUST_PATH), 'utf8')
+    writeFileSync(join(directory, RUST_PATH), '// edited\n' + rust)
     const error = spyOn(console, 'error').mockImplementation(() => {})
     try {
       expect(main(['--check'], directory)).toBe(1)
-      expect(error.mock.calls[0]?.[0]).toContain(RUST_PATH)
+      expect(error.mock.calls[0]?.[0]).toContain('-// edited')
+      expect(error.mock.calls.at(-1)?.[0]).toContain(RUST_PATH)
     } finally {
       error.mockRestore()
     }
-    expect(readFileSync(join(directory, RUST_PATH), 'utf8')).toBe('// edited\n')
+    expect(readFileSync(join(directory, RUST_PATH), 'utf8')).toBe('// edited\n' + rust)
     expect(main([], directory)).toBe(0)
     expect(main(['--check'], directory)).toBe(0)
   })

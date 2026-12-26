@@ -1,19 +1,19 @@
 # Bun AOT and native toolchain
 
-The toolchain is pinned in [`toolchain.json`](../toolchain.json). Bun's published stable `1.4.4` has the built-in checker and formatter, but `bun compile --help` on that exact release exits with `Script not found "compile"`. The native workspace therefore uses a specific **experimental canary with actual machine-code AOT**, rather than relabeling a JIT executable.
+The workspace pins [Bun 1.5.0](https://bun.com/blog/bun-v1.5) in [`toolchain.json`](../toolchain.json). This stable release includes the experimental machine-code AOT compiler.
 
 ## Exact pins
 
 | Tool       | Pin                                                               | Verified scope                                                                                       |
 | ---------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Bun        | `1.4.4-canary.1+b1007f117`                                        | Linux x64 compiler, checker, formatter, FFI, native callback, subprocess and AOT executable verified |
-| Bun source | `b1007f1177fd402fae67387b8548cae5ae9b5707`                        | Exact official npm package integrity, compiler revision and source documentation                     |
+| Bun        | `1.5.0+9749a871a`                                                 | Linux x64 compiler, checker, formatter, FFI, native callback, subprocess and AOT executable verified |
+| Bun source | `9749a871ac9f4fec0bc51eea60116890314e5e37`                        | Exact official npm package integrity, compiler revision and source documentation                     |
 | Rust       | `1.100.0` (`0ef1bc386`, 2026-11-09)                               | Matches the pinned GPUI toolchain; Linux compiler installed and checked                              |
 | GPUI       | `0.3.0`, GPUI revision `66c3bc717f3930b216031296cecaadd5b5f78767` | Exact source/dependency pin; actual window acceptance belongs to #230                                |
 
-The version-2 manifest explicitly selects the official `@oven/bun-*` npm packages for Linux x64/arm64, macOS x64/arm64 and Windows x64/arm64. Each exact archive URL has a pinned SHA-512 integrity value and unpacked size. All six registry records identify the same full Bun source revision above. The registry version is `1.4.4-canary.20261105.1`; the archived package version retains its SemVer build suffix, `1.4.4-canary.20261105.1+b1007f1`.
+The version-2 manifest explicitly selects the official `@oven/bun-*` npm packages for Linux x64/arm64, macOS x64/arm64 and Windows x64/arm64. Each exact archive URL has a pinned SHA-512 integrity value and unpacked size. The registry and archived package versions are both `1.5.0`. The installer checks the executable revision before use.
 
-The pin moved from `1.4.4-canary.1+da867c60b` (npm `1.4.4-canary.20261029.1`) to this revision as a trial for the AOT eden-collection residue of [#287](https://github.com/AndrewM-F/bun-native/issues/287); the [retention comparison](../benchmarks/retention/bun-b1007f117-trial.md) records the Linux x64 counts on both compilers. Only the Linux x64 executable was installed and run; the other five integrity values are copied from npm registry metadata and are not execution-verified. Evidence produced on the earlier pin remains bound to `da867c60`.
+The [historical retention comparison](../benchmarks/retention/bun-b1007f117-trial.md) remains tied to its two canary builds. Historical manifests still require the source suffix on the archived package version.
 
 This distribution change repairs [#313](https://github.com/AndrewM-F/bun-native/issues/313): the previously pinned GitHub canary asset ID 687869747 returned HTTP 404 on November 2, 2026. That repair kept the compiler source revision and `bun --revision` unchanged. There is no automatic fallback to npm, the mutable canary tag, a latest version or a different compiler. Historical evidence containing GitHub archive pins remains bound to that original distribution. **A pinned archive is not a verified platform.** Target-native CI must validate the actual installed executables; metadata checks alone do not establish native or AOT behavior.
 
@@ -47,7 +47,7 @@ bun test
 bun compile --no-script --production ./application.ts --outfile ./application
 ```
 
-`--no-script` prevents a same-named package script from impersonating the built-in checker, formatter or compiler. TypeScript declarations currently match Bun's stable `1.4.4` API; the actual compiler is the pinned canary. Bun checks types during AOT compilation and rejects invalid source before emitting an executable. AOT targets the platform performing the build; use target-native hosted runners.
+`--no-script` prevents a same-named package script from impersonating the built-in checker, formatter or compiler. The workspace uses matching `@types/bun` declarations. `bun run typecheck` uses incremental checks. Add `--force` to ignore saved results. Application bundles explicitly use `development: false` to select production exports and JSX even during local remounts. Bun checks types during AOT compilation and rejects invalid source before emitting an executable. AOT targets the platform performing the build; use target-native hosted runners.
 
 The [command regression tests](../tests/toolchain/commands.test.ts) create owned,
 temporary projects with deliberately successful `check`, `fmt` and `test`
@@ -84,8 +84,8 @@ Linux artifact inspection additionally checks the compiler's named runtime-featu
 
 ## AOT constraints and optimization
 
-The pinned compiler's own [compatibility documentation](https://github.com/oven-sh/bun/blob/b1007f1177fd402fae67387b8548cae5ae9b5707/docs/compiler/compatibility.mdx) specifies read-only existing built-ins, compile-time module resolution and interpreted runtime-generated strings. These differences affect dependencies and must be tested in the shipped executable. Bun AOT keeps runtime services and garbage collection; GPUI performs native rendering. AOT does not translate JSX/CSS into native widgets or remove the need for adapters.
+The pinned compiler's own [compatibility documentation](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/compiler/compatibility.mdx) specifies read-only existing built-ins, compile-time module resolution and interpreted runtime-generated strings. These differences affect dependencies and must be tested in the shipped executable. Bun AOT keeps runtime services and garbage collection; GPUI performs native rendering. AOT does not translate JSX/CSS into native widgets or remove the need for adapters.
 
 Use `bun compile --explain=json` to retain slow-path diagnostics. Keep native boundary types narrow and validate runtime input. Evaluate `--trim` and `--disallow-code-generation-from-strings` only with complete executable tests; FFI/native addons can prevent some runtime trimming. Measure process-tree startup, memory and artifact sizes on matched workloads before claiming improvements.
 
-Primary references at the exact compiler revision: [AOT compiler](https://github.com/oven-sh/bun/blob/b1007f1177fd402fae67387b8548cae5ae9b5707/docs/compiler/aot.mdx), [internals](https://github.com/oven-sh/bun/blob/b1007f1177fd402fae67387b8548cae5ae9b5707/docs/compiler/internals.mdx), [compatibility](https://github.com/oven-sh/bun/blob/b1007f1177fd402fae67387b8548cae5ae9b5707/docs/compiler/compatibility.mdx), and [size/trimming](https://github.com/oven-sh/bun/blob/b1007f1177fd402fae67387b8548cae5ae9b5707/docs/compiler/size.mdx).
+Primary references at the exact compiler revision: [AOT compiler](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/compiler/aot.mdx), [slow-path analysis](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/compiler/explain.mdx), [compatibility](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/compiler/compatibility.mdx), and [size/trimming](https://github.com/oven-sh/bun/blob/9749a871ac9f4fec0bc51eea60116890314e5e37/docs/compiler/size.mdx).

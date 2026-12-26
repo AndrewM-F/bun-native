@@ -30,7 +30,7 @@ test('missing files and directories fail with their filesystem codes', async () 
 })
 
 test('sha256 matches node:crypto for text and bytes', () => {
-  for (const value of ['', 'text', new Uint8Array([0, 1, 255])])
+  for (const value of ['', '🦊 café', new Uint8Array([5, 0, 1, 255, 8]).subarray(1, 4)])
     expect(sha256(value)).toBe(createHash('sha256').update(value).digest('hex'))
 })
 
