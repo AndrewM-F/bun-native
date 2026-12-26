@@ -56,6 +56,12 @@ static CHOSEN: std::sync::OnceLock<FrameSource> = std::sync::OnceLock::new();
 /// Choose the frame source before GPUI opens any window.
 #[cfg(target_os = "macos")]
 pub(crate) fn configure(device: Option<&str>) {
+    // Isolated hosted comparison, #983. Only remove the paravirtual override.
+    let device = if std::env::var_os("BN_DIAGNOSTIC_VIEW_LINK").is_some() {
+        None
+    } else {
+        device
+    };
     let source = FrameSource::for_device(device, gpui_macos::view_display_link_supported());
     if source == FrameSource::CvDisplayLink {
         gpui_macos::disable_view_display_link();
