@@ -642,6 +642,36 @@ impl X11Client {
         common.borrow_mut().after_runnable = Some(Rc::new(move || {
             if let Some(client) = this.get_client() {
                 client.process_x11_events(&xcb_connection).log_err();
+                if let Some(click) = crate::PENDING
+                    .take()
+                    .filter(|click| Instant::now() < click.expires)
+                {
+                    let target = client
+                        .0
+                        .borrow()
+                        .windows
+                        .get(&click.xid)
+                        .filter(|w| {
+                            w.handle() == click.handle
+                                && w.visibility().is_visible()
+                                && matches!(
+                                    w.refresh_state,
+                                    Some(RefreshState::PeriodicRefresh { .. })
+                                )
+                        })
+                        .map(|w| w.window.clone());
+                    if let Some(target) = target {
+                        crate::WAKE_COUNT.set(crate::WAKE_COUNT.get() + 1);
+                        crate::IN_WAKE.set(true);
+                        target.refresh(RequestFrameOptions {
+                            require_presentation: false,
+                            force_render: false,
+                            signal_at: PlatformFrameSignal::capture(Instant::now),
+                            signal_source: FrameRequestSource::LocalSchedule,
+                        });
+                        crate::IN_WAKE.set(false);
+                    }
+                }
             }
         }));
         Ok(())
@@ -1329,12 +1359,25 @@ impl X11Client {
                     Some(ButtonOrScroll::Button(button)) => {
                         let click_count = state.current_count;
                         drop(state);
+                        if button == MouseButton::Left
+                            && std::env::var("BUN_NATIVE_X11_CLICK_WAKE").as_deref() == Ok("1")
+                            && let Some(timer) = crate::X11_TIMER
+                                .get()
+                                .filter(|timer| timer.window == event.event)
+                        {
+                            crate::RELEASE.set(Some(crate::Click {
+                                xid: event.event,
+                                handle: window.state.borrow().handle,
+                                expires: Instant::now() + timer.period,
+                            }));
+                        }
                         window.handle_input(PlatformInput::MouseUp(gpui::MouseUpEvent {
                             button,
                             position,
                             modifiers,
                             click_count,
                         }));
+                        crate::RELEASE.set(None);
                     }
                     Some(ButtonOrScroll::Scroll(_)) => {}
                     None => {}

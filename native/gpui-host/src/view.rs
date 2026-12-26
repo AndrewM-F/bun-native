@@ -341,6 +341,7 @@ impl NativeView {
         }
         self.apply_requests(requests, window, cx);
         cx.notify();
+        gpui_platform_linux::clicked_batch(window.window_handle());
         #[cfg(target_os = "macos")]
         {
             window.refresh();
@@ -696,7 +697,10 @@ impl NativeView {
                         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                             window.focus(&focus, cx)
                         })
-                        .on_click(cx.listener(move |view, _, _, cx| view.click(node_id, cx)))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            gpui_platform_linux::arm_click(window.window_handle());
+                            view.click(node_id, cx);
+                        }))
                         .on_a11y_action(accesskit::Action::Focus, self.assistive_focus(node_id, cx))
                         .on_action(cx.listener(move |view, _: &ActivateButton, _, cx| {
                             view.click(node_id, cx)

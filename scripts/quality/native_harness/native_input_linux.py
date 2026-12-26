@@ -1224,6 +1224,7 @@ def main():
                     "origin_ns": origin,
                     "period_ns": period,
                     "target_bin": phase_bin,
+                    "candidate": os.environ["BUN_NATIVE_X11_CLICK_WAKE"] == "1",
                     "clock_sample_span_ns": bound,
                     "command_phase_ns": (
                         wall + paint_observer.started_ns - mono - origin

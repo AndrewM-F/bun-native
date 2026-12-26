@@ -55,6 +55,8 @@ fn mark_producer_time(record: &mut Value, elapsed: Option<(Instant, Instant)>) {
         if let Some(timer) = gpui_platform_linux::X11_TIMER.get() {
             record["timer"] = json!({
                 "window": timer.window, "tick": timer.tick,
+                "wake_count": gpui_platform_linux::WAKE_COUNT.get(),
+                "in_wake": gpui_platform_linux::IN_WAKE.get(),
                 "period_ns": timer.period.as_nanos() as u64,
                 "since_deadline_ns": sampled.duration_since(timer.scheduled).as_nanos() as u64,
                 "since_tick_ns": sampled.duration_since(timer.actual).as_nanos() as u64,

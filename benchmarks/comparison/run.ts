@@ -598,8 +598,12 @@ async function runInput(build: Built, name: string, trial: number) {
   for (const [key, value] of Object.entries(process.env))
     if (value !== undefined && !key.startsWith('BUN_NATIVE_EVIDENCE_')) env[key] = value
   const order = [-1, 0, 4, 2, 6, 1, 5, 3, 7]
-  const cycle = Math.floor((trial - 1) / order.length)
-  const slot = (trial - 1) % order.length
+  const pair = Math.floor((trial - 1) / 2)
+  const cycle = Math.floor(pair / order.length)
+  const slot = pair % order.length
+  env['BUN_NATIVE_X11_CLICK_WAKE'] = String(
+    (trial + slot + adapters.indexOf(build.adapter) + Number(build.mode === 'aot')) % 2
+  )
   env['BUN_NATIVE_X11_PHASE_BIN'] = String(
     order[(cycle % 2 ? order.length - 1 - slot : slot + cycle) % order.length]
   )
