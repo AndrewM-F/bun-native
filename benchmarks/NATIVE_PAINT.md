@@ -40,6 +40,23 @@ can shift either boundary, and records read together can make the interval appea
 shorter than the underlying work. Do not use the split as actual OS delivery or
 display presentation latency.
 
+For a Linux comparison with input trials, set `BUN_NATIVE_BATCH_PAINT_TRACE=1`
+or enable `batch-paint-trace` on a manual Benchmark comparison dispatch.
+The host timestamps batch application and the paint evidence callback on one
+monotonic clock relative to native evidence initialization. The observer joins
+the latest batch for the window after the matching application click to the
+exact validated paint by session, host PID, window and tree revision. Inspect
+`measurements.native_paint_file_observation.host_batch_paint` in each input
+driver's `result.json`. A missing or inconsistent pair yields `null`. Require a
+valid pair for every launch before comparing traced groups.
+
+`batch_applied_to_paint_ms` includes batch evidence I/O, host scheduling and
+work up to entry into paint evidence collection. It excludes serialization of
+the paint snapshot and subsequent file-reader delay. Subtract the two host
+timestamps only from each other. The reader's clock has a separate origin.
+Use trace-off controls with the same binaries to assess instrumentation cost.
+The existing command-to-observation gate and complete-tree checks still apply.
+
 The interval includes command/process startup, X server delivery, application and
 native scheduling, GPUI paint instrumentation, log I/O, reader scheduling and
 validation. For a key sequence or typed string, it also includes the offered

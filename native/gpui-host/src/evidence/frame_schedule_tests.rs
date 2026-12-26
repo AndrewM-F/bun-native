@@ -35,6 +35,7 @@ pub(super) fn make_log(enabled: bool) -> (TemporaryLog, Evidence) {
         startup_records: 0,
         presentation_records: 0,
         started: Instant::now(),
+        batch_paint_trace: false,
     };
     (
         TemporaryLog(path),
@@ -152,4 +153,43 @@ fn presentation_records_are_bounded_with_a_visible_limit() {
     assert_eq!(last["phase"], "record_limit");
     assert_eq!(last["index"], MAX_PRESENTATION_RECORDS);
     assert!(last.get("native").is_none());
+}
+
+#[test]
+fn batch_and_paint_share_a_producer_clock_only_when_requested() {
+    let window = WindowId::try_from(1).unwrap();
+    let tree = Tree::new(NodeId::try_from(1).unwrap());
+    let metrics = BatchMetrics {
+        operation_count: 1,
+        node_count: 1,
+        text_bytes: 0,
+        preflight_nanos: 0,
+    };
+    for enabled in [false, true] {
+        let (file, evidence) = make_log(false);
+        evidence.0.as_ref().unwrap().borrow_mut().batch_paint_trace = enabled;
+        evidence.batch(window, tree.revision(), &metrics);
+        evidence.painted(window, &tree, None);
+        let records = rows(&file);
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["type"], "batch_applied");
+        assert_eq!(records[1]["type"], "rendered");
+        for record in &records {
+            assert_eq!(record["window_id"], 1);
+            assert_eq!(record["tree_revision"], tree.revision());
+            if enabled {
+                assert_eq!(record["pid"], std::process::id());
+                assert_eq!(record["clock"], "native_evidence_initialization_relative");
+            } else {
+                for key in ["pid", "clock", "elapsed_ns"] {
+                    assert!(record.get(key).is_none());
+                }
+            }
+        }
+        if enabled {
+            let elapsed =
+                |row: &Value| row["elapsed_ns"].as_str().unwrap().parse::<u128>().unwrap();
+            assert!(elapsed(&records[0]) <= elapsed(&records[1]));
+        }
+    }
 }

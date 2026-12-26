@@ -101,6 +101,42 @@ def same_json(left, right):
     return left == right
 
 
+def batch_paint_timing(batch, paint):
+    """Join one post-click host batch to the exact validated paint."""
+    if batch is None or paint is None:
+        return None
+    for row in (batch, paint):
+        elapsed = row.get("elapsed_ns")
+        if (
+            row.get("clock") != "native_evidence_initialization_relative"
+            or type(row.get("window_id")) is not int
+            or type(row.get("tree_revision")) is not int
+            or type(row.get("pid")) is not int
+            or row["pid"] <= 0
+            or not isinstance(elapsed, str)
+            or not 1 <= len(elapsed) <= 20
+            or not elapsed.isascii()
+            or not elapsed.isdecimal()
+        ):
+            return None
+    if not all(
+        same_json(batch.get(key), paint[key])
+        for key in ("pid", "window_id", "tree_revision")
+    ):
+        return None
+    applied = int(batch["elapsed_ns"])
+    painted = int(paint["elapsed_ns"])
+    if painted < applied:
+        return None
+    return {
+        "pid": paint["pid"],
+        "clock": paint["clock"],
+        "batch_applied_ns": batch["elapsed_ns"],
+        "paint_callback_ns": paint["elapsed_ns"],
+        "batch_applied_to_paint_ms": (painted - applied) / 1_000_000,
+    }
+
+
 class PaintObserver:
     """Prepare before input, begin immediately before the command, then join.
 
@@ -152,6 +188,9 @@ class PaintObserver:
                 raise ValueError("Expected input event must describe a click")
         self.expected_event = expected_event
         self.event_observed_ns = None
+        self.trace_batch = os.environ.get("BUN_NATIVE_BATCH_PAINT_TRACE") == "1"
+        self.batch_record = None
+        self.paint_record = None
         self.path = Path(path)
         self.nonce = nonce
         self.expected = expected
@@ -325,6 +364,14 @@ class PaintObserver:
                 ):
                     self.event_observed_ns = time.monotonic_ns()
                 if (
+                    self.trace_batch
+                    and self.event_observed_ns is not None
+                    and self.observed is None
+                    and value.get("type") == "batch_applied"
+                    and same_json(value.get("window_id"), self.expected["window_id"])
+                ):
+                    self.batch_record = value
+                if (
                     value.get("status") != "omitted"
                     and type(value.get("tree_revision")) is int
                     and value["tree_revision"] > 0
@@ -347,6 +394,8 @@ class PaintObserver:
                         "record_sha256": hashlib.sha256(line + b"\n").hexdigest(),
                         "complete_expected_tree_matched": True,
                     }
+                    if self.trace_batch:
+                        self.paint_record = value
             if len(self.pending) > MAX_RECORD_BYTES:
                 raise RuntimeError(
                     "Native evidence unfinished record exceeded its bound"
@@ -476,6 +525,10 @@ class PaintObserver:
             },
         }
         if self.expected_event is not None:
+            if self.trace_batch:
+                result["host_batch_paint"] = batch_paint_timing(
+                    self.batch_record, self.paint_record
+                )
             event_ns = self.event_observed_ns
             result["app_event_record_observation"] = {
                 "meaning": (

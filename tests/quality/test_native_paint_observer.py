@@ -217,6 +217,55 @@ class PaintObservationTests(unittest.TestCase):
                 result["command_start_to_paint_observed_ms"],
             )
 
+    def test_host_clock_requires_post_click_batch_on_same_revision_and_process(self):
+        click = {"type": "click", "stage": "bun-application"}
+        paint = {
+            **EXPECTED,
+            "pid": 29,
+            "clock": "native_evidence_initialization_relative",
+            "elapsed_ns": "3000010",
+        }
+        batch = {
+            "type": "batch_applied",
+            "pid": 29,
+            "window_id": 1,
+            "tree_revision": 2,
+            "clock": paint["clock"],
+            "elapsed_ns": "10",
+        }
+        for override in (
+            {},
+            {"pid": 30},
+            {"tree_revision": 3},
+            {"window_id": 2},
+            {"clock": "unrelated"},
+            {"elapsed_ns": "3000011"},
+            {"elapsed_ns": "-1"},
+            {"elapsed_ns": "9" * 100},
+            {"tree_revision": 2.0},
+        ):
+            with (
+                self.subTest(override=override),
+                patch.dict(os.environ, BUN_NATIVE_BATCH_PAINT_TRACE="1"),
+                OBSERVER.PaintObserver(
+                    self.path, "run", EXPECTED, timeout=2, expected_event=click
+                ) as observer,
+            ):
+                observer.begin()
+                self.append(
+                    encoded(batch)
+                    + encoded(click)
+                    + encoded({**batch, **override})
+                    + encoded(paint)
+                )
+                result = observer.result(time.monotonic_ns())
+                timing = result["host_batch_paint"]
+                if override:
+                    self.assertIsNone(timing)
+                else:
+                    self.assertEqual(timing["batch_applied_to_paint_ms"], 3.0)
+                    self.assertEqual(timing["pid"], 29)
+
     def test_missing_click_does_not_change_paint_acceptance(self):
         observer = OBSERVER.PaintObserver(
             self.path,
