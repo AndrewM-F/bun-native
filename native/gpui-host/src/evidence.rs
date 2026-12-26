@@ -29,6 +29,7 @@ struct Log {
     file: File,
     nonce: String,
     started: Instant,
+    batch_paint_trace: bool,
     last_state: BTreeMap<WindowId, PaintVersion>,
     last_layout: BTreeMap<WindowId, LayoutSnapshot>,
     pointer: Option<pointer::PointerTrace>,
@@ -38,6 +39,22 @@ struct Log {
     startup_records: u16,
     #[cfg(any(target_os = "macos", test))]
     presentation_records: u16,
+}
+
+impl Log {
+    // Capture before serializing either record or writing changed layout geometry.
+    fn producer_time(&self) -> Option<u128> {
+        self.batch_paint_trace
+            .then(|| self.started.elapsed().as_nanos())
+    }
+}
+
+fn mark_producer_time(record: &mut Value, elapsed: Option<u128>) {
+    if let Some(elapsed) = elapsed {
+        record["clock"] = json!("native_evidence_initialization_relative");
+        record["elapsed_ns"] = json!(elapsed.to_string());
+        record["pid"] = json!(std::process::id());
+    }
 }
 
 fn append(file: &mut File, record: &Value) -> io::Result<()> {
@@ -71,6 +88,8 @@ impl Evidence {
                 file,
                 nonce,
                 started: Instant::now(),
+                batch_paint_trace: std::env::var("BUN_NATIVE_BATCH_PAINT_TRACE").as_deref()
+                    == Ok("1"),
                 last_state: BTreeMap::new(),
                 last_layout: BTreeMap::new(),
                 pointer: pointer::PointerTrace::from_environment(),
@@ -309,8 +328,10 @@ impl Evidence {
             return;
         };
         let mut log = log.borrow_mut();
-        let record = json!({"nonce":log.nonce,"type":"batch_applied","window_id":window_id,"tree_revision":revision,
+        let applied = log.producer_time();
+        let mut record = json!({"nonce":log.nonce,"type":"batch_applied","window_id":window_id,"tree_revision":revision,
             "operation_count":metrics.operation_count,"node_count":metrics.node_count,"text_bytes":metrics.text_bytes,"preflight_nanos":metrics.preflight_nanos});
+        mark_producer_time(&mut record, applied);
         if let Err(error) = append(&mut log.file, &record) {
             eprintln!("Bun Native batch evidence unavailable: {error}");
         }
@@ -371,6 +392,7 @@ impl Evidence {
         if log.frames.is_some() {
             return;
         }
+        let painted = log.producer_time();
         if let Some(snapshot) = layout
             && log.last_layout.get(&window_id) != Some(&snapshot)
         {
@@ -409,6 +431,7 @@ impl Evidence {
             nodes.push(value);
         }
         let mut record = json!({"nonce":log.nonce,"type":"rendered","stage":"native-paint","window_id":window_id,"tree_revision":tree.revision()});
+        mark_producer_time(&mut record, painted);
         if omitted {
             record["status"] = json!("omitted");
             record["reason"] = json!("evidence_record_limit");

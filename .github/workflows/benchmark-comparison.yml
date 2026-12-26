@@ -13,6 +13,10 @@ on:
       input-trials:
         description: XTest click-to-paint launches per artifact (0, or 3 to 30)
         default: '5'
+      batch-paint-trace:
+        description: Record host batch-to-paint timing for Linux XTest launches
+        type: boolean
+        default: false
       cold-cache:
         description: Sync and drop the page cache before every timed launch (sudo on the runner)
         type: boolean
@@ -113,6 +117,8 @@ jobs:
           sha256sum target/release/examples/workload-baseline > "$COMPARISON/rust-baseline-sha256.txt"
       - name: Run the equivalent-workload comparison in one isolated native session
         timeout-minutes: 40
+        env:
+          BUN_NATIVE_BATCH_PAINT_TRACE: ${{ github.event_name == 'workflow_dispatch' && inputs['batch-paint-trace'] && '1' || '0' }}
         run: |
           extra=()
           if [[ "$COLD_CACHE" == 'true' ]]; then extra+=(--cold-cache); fi
