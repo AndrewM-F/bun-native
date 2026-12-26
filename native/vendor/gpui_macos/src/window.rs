@@ -673,6 +673,12 @@ struct MacWindowState {
     cursor_style: CursorStyle,
     cursor_visible: Arc<AtomicBool>,
     frame_source: FrameSource,
+    // Diagnostic-only CVDisplayLink queue-drain control; see upstream GPUI #389.
+    diagnostic_skip_next: bool,
+    diagnostic_origin: std::time::Instant,
+    diagnostic_candidate: bool,
+    diagnostic_records: Vec<(&'static str, u64, u64)>,
+    diagnostic_overflow: bool,
     renderer: renderer::Renderer,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
     event_callback: Option<Box<dyn FnMut(PlatformInput) -> gpui::DispatchEventResult>>,
@@ -1193,6 +1199,11 @@ impl MacWindow {
                     cursor_style: CursorStyle::Arrow,
                     cursor_visible,
                     frame_source,
+                    diagnostic_skip_next: false,
+                    diagnostic_origin: std::time::Instant::now(),
+                    diagnostic_candidate: std::env::var_os("BN_DIAGNOSTIC_SKIP_LONG_DRAW").is_some(),
+                    diagnostic_records: Vec::with_capacity(8192),
+                    diagnostic_overflow: false,
                     renderer,
                     request_frame_callback: None,
                     event_callback: None,
@@ -1467,6 +1478,16 @@ impl MacWindow {
 impl Drop for MacWindow {
     fn drop(&mut self) {
         let mut this = self.0.lock();
+        if let Some(dir) = std::env::var_os("BN_DIAGNOSTIC_SKIP_RECORDS") {
+            let path = std::path::PathBuf::from(dir).join(format!("{}.json", std::process::id()));
+            let report = serde_json::json!({
+                "candidate": this.diagnostic_candidate,
+                "overflow": this.diagnostic_overflow,
+                "cv": matches!(&this.frame_source, FrameSource::DisplayLink(_)),
+                "events": this.diagnostic_records,
+            });
+            let _ = std::fs::write(path, report.to_string());
+        }
         // `accesskit_macos::SubclassingAdapter::for_window` strong-retains the
         // window's content view, and that content view keeps the `GPUIView` it
         // hosts alive. Together with the `Rc<Mutex<MacWindowState>>` parked in
@@ -2262,7 +2283,21 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
+        let started = std::time::Instant::now();
         this.renderer.draw(scene);
+        let elapsed = started.elapsed();
+        let at = started.duration_since(this.diagnostic_origin).as_nanos() as u64;
+        if this.diagnostic_records.len() < 8192 {
+            this.diagnostic_records.push(("draw", at, elapsed.as_nanos() as u64));
+        } else {
+            this.diagnostic_overflow = true;
+        }
+        if this.diagnostic_candidate
+            && matches!(&this.frame_source, FrameSource::DisplayLink(_))
+            && elapsed >= std::time::Duration::from_millis(8)
+        {
+            this.diagnostic_skip_next = true;
+        }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
     }
@@ -3741,6 +3776,17 @@ extern "C" fn step(view: *mut c_void) {
     let view = view as *mut AnyObject;
     let window_state = unsafe { get_window_state(&*view) };
     let mut lock = window_state.lock();
+    let at = lock.diagnostic_origin.elapsed().as_nanos() as u64;
+    let kind = if lock.diagnostic_skip_next { "skip" } else { "tick" };
+    if lock.diagnostic_records.len() < 8192 {
+        lock.diagnostic_records.push((kind, at, 0));
+    } else {
+        lock.diagnostic_overflow = true;
+    }
+    if lock.diagnostic_skip_next {
+        lock.diagnostic_skip_next = false;
+        return;
+    }
 
     if let Some(mut callback) = lock.request_frame_callback.take() {
         let signal = match &lock.frame_source {
