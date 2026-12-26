@@ -63,8 +63,11 @@ from what is **unsupported**. Unsupported or not-run is never reported as passed
   take the platform press (AccessKit `Click`) and every focusable control takes
   `Focus`. The split divider takes `SetValue` as a percentage, clamped to its
   `min_size` limits, and `Increment`/`Decrement` as one 1% step along its own
-  axis; each is reported once as a `split_resize` with `source: 'keyboard'`,
-  because it is a discrete step rather than a drag. A request on a
+  axis. Each change reports one `split_resize` with `source: 'keyboard'`.
+  When a main-window divider has a positive minimum, keyboard and assistive
+  requests preserve its ratio until layout is measured. This also applies
+  after a viewport, scale or ancestor style change invalidates the previous
+  measurement. A request on a
   node beneath an open modal layer cannot be made, because that node is not
   in the tree (see below).
 - **Programmatic focus.** On a host advertising `focus_v1`, `batch.focus(node)`

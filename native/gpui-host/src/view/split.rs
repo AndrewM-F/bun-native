@@ -101,19 +101,39 @@ struct Placement {
 }
 
 impl Placement {
+    fn route(tree: &Tree, node_id: NodeId) -> impl Iterator<Item = &Style> {
+        std::iter::successors(Some(node_id), |id| tree.parent(*id))
+            .filter_map(|id| tree.node(id))
+            .map(|node| node.element().style())
+    }
+
+    fn matches(&self, viewport: Size<Pixels>, scale: f32, tree: &Tree, node_id: NodeId) -> bool {
+        self.viewport == viewport
+            && self.scale == scale
+            && self.styles.iter().eq(Self::route(tree, node_id))
+    }
+
+    /// An action can arrive after a resize or style commit but before prepaint.
+    /// Only rendering may advance placement. Popups have no tracked viewport.
+    fn action_space(
+        &self,
+        measured: Option<f64>,
+        viewport: Size<Pixels>,
+        scale: f32,
+        tree: &Tree,
+        node_id: NodeId,
+    ) -> Option<f64> {
+        measured.filter(|_| self.styles.is_empty() || self.matches(viewport, scale, tree, node_id))
+    }
+
     /// Records this render's placement; whether it is the last render's.
     fn hold(&mut self, viewport: Size<Pixels>, scale: f32, tree: &Tree, node_id: NodeId) -> bool {
-        let route = std::iter::successors(Some(node_id), |id| tree.parent(*id))
-            .filter_map(|id| tree.node(id))
-            .map(|node| node.element().style());
-        let held = self.viewport == viewport
-            && self.scale == scale
-            && self.styles.iter().eq(route.clone());
+        let held = self.matches(viewport, scale, tree, node_id);
         if !held {
             self.viewport = viewport;
             self.scale = scale;
             self.styles.clear();
-            self.styles.extend(route.cloned());
+            self.styles.extend(Self::route(tree, node_id).cloned());
         }
         held
     }
@@ -293,8 +313,11 @@ fn bind<A: gpui::Action>(
     row: bool,
     cx: &mut Context<NativeView>,
 ) -> Stateful<Div> {
-    divider
-        .on_action(cx.listener(move |view, _: &A, _, cx| view.step_divider(node_id, step, row, cx)))
+    divider.on_action(
+        cx.listener(move |view, _: &A, window, cx| {
+            view.step_divider(node_id, step, row, window, cx)
+        }),
+    )
 }
 
 /// Assistive-technology requests on a divider: AccessKit Increment and
@@ -310,9 +333,11 @@ fn assistive(
     let view = cx.entity();
     let request = move |step: fn(Option<&accesskit::ActionData>, bool) -> Option<Step>| {
         let view = view.clone();
-        move |data: Option<&accesskit::ActionData>, _: &mut Window, cx: &mut App| {
+        move |data: Option<&accesskit::ActionData>, window: &mut Window, cx: &mut App| {
             if let Some(step) = step(data, row) {
-                view.update(cx, |view, cx| view.step_divider(node_id, step, row, cx));
+                view.update(cx, |view, cx| {
+                    view.step_divider(node_id, step, row, window, cx)
+                });
             }
         }
     };
@@ -672,11 +697,25 @@ impl NativeView {
         .into_any_element()
     }
 
-    fn step_divider(&mut self, node_id: NodeId, step: Step, row: bool, cx: &mut Context<Self>) {
+    fn step_divider(
+        &mut self,
+        node_id: NodeId,
+        step: Step,
+        row: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(state) = self.splits.0.get_mut(&node_id) else {
             return;
         };
-        let Some(ratio) = stepped(state.ratio, step, row, state.available(), state.min_size) else {
+        let available = state.placed.borrow().action_space(
+            state.available(),
+            window.viewport_size(),
+            window.scale_factor(),
+            &self.state.borrow().tree,
+            node_id,
+        );
+        let Some(ratio) = stepped(state.ratio, step, row, available, state.min_size) else {
             // A cross-axis arrow is not a divider key here.
             cx.propagate();
             return;
@@ -771,6 +810,49 @@ pub(super) fn tab_order(
 mod tests {
     use super::{Step, accessible_range, limits, ratio_at, snapped, stepped};
     use accesskit::{Node, Role};
+
+    #[test]
+    fn pending_resize_does_not_reuse_or_advance_divider_placement() {
+        use super::{NativeElement, NodeId, Placement, Style, Tree, px};
+        use bun_native_protocol::Operation;
+        let root = NodeId::try_from(1_u64).unwrap();
+        let tree = Tree::new(root);
+        let wide = gpui::size(px(806.), px(400.));
+        let narrow = gpui::size(px(406.), px(400.));
+        let mut placed = Placement::default();
+        assert!(!placed.hold(wide, 1., &tree, root));
+        assert!(placed.matches(wide, 1., &tree, root));
+        assert!(!placed.matches(wide, 2., &tree, root));
+        let changed = tree
+            .prepare(
+                tree.revision(),
+                vec![Operation::Set {
+                    node_id: root,
+                    element: NativeElement::Box {
+                        accessibility: Default::default(),
+                        style: Style {
+                            padding: Some(20.),
+                            ..Default::default()
+                        },
+                    },
+                    expected_input_revision: None,
+                }],
+                1,
+            )
+            .unwrap()
+            .tree;
+        assert_eq!(
+            placed.action_space(Some(800.), wide, 1., &changed, root),
+            None
+        );
+        for step in [Step::Minimum, Step::To(0.)] {
+            let space = placed.action_space(Some(800.), narrow, 1., &tree, root);
+            assert_eq!(stepped(0.5, step, true, space, 100.), Some(0.5));
+        }
+        assert!(!placed.hold(narrow, 1., &tree, root));
+        let space = placed.action_space(Some(400.), narrow, 1., &tree, root);
+        assert_eq!(stepped(0.5, Step::To(0.), true, space, 100.), Some(0.25));
+    }
 
     #[test]
     fn accessibility_range_is_temporarily_unavailable_until_measured() {
