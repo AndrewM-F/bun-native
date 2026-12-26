@@ -27,7 +27,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
     const raw = Bun.JSONC.parse(await Bun.file(join(repository, 'bun.lock')).text())
     const lock = lockedPackages(raw)
     const subset = dependencyClosure(lock, {
-      '@babel/core': '7.29.20',
+      '@babel/core': '7.29.21',
       'babel-preset-solid': '1.9.19',
       '@types/bun': '1.5.0',
     })
@@ -40,7 +40,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
     expect(Object.keys(subset.packages)).not.toContain('code-foundry')
     const reactTypes = dependencyClosure(lock, { '@types/react': '19.3.4' })
     expect(reactTypes.packages['@types/react']).toEqual(lock.packages['@types/react'])
-    const cliLint = dependencyClosure(lock, { oxlint: '1.98.0' })
+    const cliLint = dependencyClosure(lock, { oxlint: '1.99.0' })
     expect(cliLint.packages.oxlint).toEqual(lock.packages.oxlint)
     expect(subset.packages['debug']![2]['optionalPeers']).toEqual(['supports-color'])
     expect(subset.packages['supports-color']).toBeUndefined()
@@ -76,7 +76,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
     expect(() => dependencyClosure(lock, { '@types/bun': '0.0.1' })).toThrow('does not pin')
     const missing = structuredClone(lock)
     delete missing.packages['@babel/parser']
-    expect(() => dependencyClosure(missing, { '@babel/core': '7.29.20' })).toThrow(
+    expect(() => dependencyClosure(missing, { '@babel/core': '7.29.21' })).toThrow(
       'Source lock is missing'
     )
     expect(() => lockedPackages(null)).toThrow()

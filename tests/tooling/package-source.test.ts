@@ -81,7 +81,7 @@ describe('package export/import materialization (source reads only)', () => {
       './build': './src/build.ts',
     })
     expect(manifests['@bun-native/solid']!.dependencies).toMatchObject({
-      '@babel/core': '7.29.20',
+      '@babel/core': '7.29.21',
       'babel-preset-solid': '1.9.19',
       'solid-js': '1.9.21',
     })
@@ -91,7 +91,7 @@ describe('package export/import materialization (source reads only)', () => {
       '@types/react': '19.3.4',
       '@types/react-reconciler': '0.34.1',
     })
-    expect(manifests['@bun-native/cli']!.dependencies).toEqual({ oxlint: '1.98.0' })
+    expect(manifests['@bun-native/cli']!.dependencies).toEqual({ oxlint: '1.99.0' })
     const consumers = await consumerDefinitions(repository, manifests)
     for (const framework of ['solid', 'react'] as const) {
       expect(consumers[framework].devDependencies['@types/bun']).toBe('1.5.0')
