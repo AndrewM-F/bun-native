@@ -48,7 +48,14 @@ const target = `${process.platform}-${process.arch}`
 const archive = manifest.bun.packages[target]
 if (!archive) throw new Error(`No pinned Bun package for ${target}`)
 validatePackagePin(archive)
-if (!archive.version.endsWith(`+${manifest.bun.revision.slice(0, 7)}`))
+const { version, revision, cliRevision } = manifest.bun
+if (
+  !/^[a-f0-9]{40}$/.test(revision) ||
+  cliRevision !== `${version}+${revision.slice(0, 9)}` ||
+  !(version.includes('-canary.')
+    ? archive.version.endsWith(`+${revision.slice(0, 7)}`)
+    : archive.version === version)
+)
   throw new Error('Pinned package version does not match the Bun source revision')
 const executableName = process.platform === 'win32' ? 'bun.exe' : 'bun'
 const executable = join(destination, executableName)

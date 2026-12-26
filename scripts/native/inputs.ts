@@ -1,5 +1,6 @@
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { sha256 } from './artifact.ts'
 
 const ignored = new Set(['node_modules', '.git', '.bun-native', 'dist', 'build'])
 
@@ -35,11 +36,7 @@ async function inputDigest(
     const target = input.link ? relative(directory, await realpath(input.path)) : null
     const contents = await Bun.file(input.path).bytes()
     signal?.throwIfAborted()
-    return JSON.stringify([
-      input.name,
-      target,
-      new Bun.CryptoHasher('sha256').update(contents).digest('hex'),
-    ])
+    return JSON.stringify([input.name, target, sha256(contents)])
   } catch (error) {
     // Deletion/atomic replacement during a scan is an absent input; a
     // queued create/change event requests another scan. Other IO fails.

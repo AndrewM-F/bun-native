@@ -660,8 +660,15 @@ export function main(args: readonly string[], root = resolve(import.meta.dir, '.
       current = undefined
     }
     if (current === text) continue
-    if (check) stale.push(path)
-    else writeFileSync(file, text)
+    if (!check) {
+      writeFileSync(file, text)
+      continue
+    }
+    stale.push(path)
+    if (current !== undefined) {
+      const patch = Bun.diff.createPatch(current, text, { oldFileName: path, maxEditLength: 40 })
+      if (patch) console.error(patch.slice(0, 4096))
+    }
   }
   if (stale.length) {
     console.error(

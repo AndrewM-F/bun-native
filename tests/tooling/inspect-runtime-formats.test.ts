@@ -182,7 +182,12 @@ test('PE uses virtual state size while rejecting writable, unbacked and duplicat
 
 test('PE range pointers cannot use virtual zero fill or a section outside the file', () => {
   const ranges = pe()
-  ranges.writeUInt32LE(513, 304 + 8)
+  ranges.writeUInt32LE(4096, 304 + 8)
+  // Trimming can leave virtual zero fill after a file-backed range table.
+  expect(inspect(ranges).jitRemovedRanges).toEqual({ count: 1, virtualBytes: 16 })
+  ranges.writeBigInt64LE(0x1000n + 504n, 512 + 16)
+  expect(() => inspect(ranges)).toThrow('removed-range table')
+  ranges.writeBigInt64LE(0x1000n + 512n, 512 + 16)
   expect(() => inspect(ranges)).toThrow('removed-range table')
   const outside = pe()
   outside.writeUInt32LE(4096, 304 + 20)

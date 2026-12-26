@@ -445,6 +445,16 @@ syncBuiltinESMExports();
   )
 }
 
+test('each stable platform archive matches the workspace Bun release', () => {
+  const { bun } = toolchain
+  expect(bun.version).toMatch(/^\d+\.\d+\.\d+$/)
+  expect(bun.cliRevision).toBe(`${bun.version}+${bun.revision.slice(0, 9)}`)
+  for (const pin of Object.values(bun.packages)) {
+    expect(pin.version).toBe(bun.version)
+    expect(validatePackagePin(pin).href).toBe(pin.url)
+  }
+})
+
 test('the historical bridge-pairs pin is the exact npm build of the BN1 Bun revision', () => {
   const { bun } = bridgePairsToolchain
   expect(bridgePairsToolchain.schemaVersion).toBe(2)

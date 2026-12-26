@@ -10,16 +10,16 @@ const CHUNK_BYTES = 1024 * 1024
 
 /** SHA-256 hex through Bun's native hasher; avoids loading node:crypto on CLI paths. */
 export function sha256(data: string | Uint8Array): string {
-  return new Bun.CryptoHasher('sha256').update(data).digest('hex')
+  return Bun.SHA256.hash(data, 'hex')
 }
 
 export async function fileDigest(path: string): Promise<FileDigest> {
-  const hash = new Bun.CryptoHasher('sha256')
   // The size only picks a strategy; both read to EOF and count what they read.
   if ((await stat(path)).size <= WHOLE_FILE_BYTES) {
     const data = await readFile(path)
-    return { bytes: data.length, sha256: hash.update(data).digest('hex') }
+    return { bytes: data.length, sha256: sha256(data) }
   }
+  const hash = new Bun.CryptoHasher('sha256')
   let bytes = 0
   const file = await open(path, 'r')
   try {

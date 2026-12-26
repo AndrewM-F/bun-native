@@ -73,17 +73,15 @@ describe('Solid production module selection (actual pinned bundler, no native re
       )
       expect(sourcePaths(output).some((path) => path.endsWith('/framework/dev.js'))).toBe(false)
 
-      // An explicit production condition alone still keeps the default
-      // development condition on this pin. This real negative control makes
-      // the definition's role observable instead of asserting configuration text.
+      // Exercise the inverse Bun 1.5 build mode against the same conditional exports.
       const control = join(directory, 'control.mjs')
-      const controlOutput = join(directory, 'condition-only')
+      const controlOutput = join(directory, 'development')
       writeFileSync(
         control,
-        `const result = await Bun.build({ entrypoints: [${JSON.stringify(entry)}], outdir: ${JSON.stringify(controlOutput)}, naming: 'application.js', target: 'bun', format: 'esm', conditions: ['browser', 'production'], sourcemap: 'external' }); if (!result.success) throw new AggregateError(result.logs);\n`
+        `const result = await Bun.build({ entrypoints: [${JSON.stringify(entry)}], outdir: ${JSON.stringify(controlOutput)}, naming: 'application.js', target: 'bun', format: 'esm', development: true, conditions: ['browser'], sourcemap: 'external' }); if (!result.success) throw new AggregateError(result.logs);\n`
       )
       run([control])
-      expect(run([join(controlOutput, 'application.js')])).toBe('dev:test\n')
+      expect(run([join(controlOutput, 'application.js')])).toBe('dev:development\n')
       expect(sourcePaths(controlOutput).some((path) => path.endsWith('/framework/dev.js'))).toBe(
         true
       )
