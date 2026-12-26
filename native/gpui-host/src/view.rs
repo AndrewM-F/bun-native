@@ -80,6 +80,8 @@ pub(crate) struct NativeView {
     events: EventSink,
     drops: Drops,
     pressed: PressedButtons,
+    #[cfg(target_os = "linux")]
+    click_frame: Cell<Option<gpui_platform_linux::ClickFrame>>,
     evidence: Evidence,
     /// Whether the last render saw GPUI's active drag (for the drag trace).
     drag_seen: bool,
@@ -158,6 +160,8 @@ impl NativeView {
             events,
             drops,
             pressed: PressedButtons::default(),
+            #[cfg(target_os = "linux")]
+            click_frame: Cell::default(),
             evidence,
             drag_seen: false,
             #[cfg(target_os = "macos")]
@@ -341,6 +345,12 @@ impl NativeView {
         }
         self.apply_requests(requests, window, cx);
         cx.notify();
+        // The protocol doesn't identify a click's response. Only the first
+        // subsequent batch in this window may consume the short-lived hint.
+        #[cfg(target_os = "linux")]
+        if let Some(frame) = self.click_frame.take() {
+            frame.request();
+        }
         #[cfg(target_os = "macos")]
         {
             window.refresh();
@@ -390,6 +400,11 @@ impl NativeView {
                 )
             })
         {
+            #[cfg(target_os = "linux")]
+            self.click_frame
+                .set(gpui_platform_linux::ClickFrame::take_for(
+                    self.window_handle,
+                ));
             self.events.ui(
                 |sequence| Event::Click {
                     sequence,
@@ -1296,6 +1311,9 @@ fn drop_target(
 
 mod accessibility;
 mod caching;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../vendor/gpui_linux/src/click_frame.rs"]
+mod click_frame;
 mod culling;
 #[cfg(target_os = "macos")]
 mod frame_keeper;

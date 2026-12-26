@@ -1,0 +1,328 @@
+--- a/src/gpui_platform_linux.rs
++++ b/src/gpui_platform_linux.rs
+@@ -2,3 +2,8 @@
+ mod linux;
+
+ pub use linux::{current_platform, linux_platform};
++
++#[cfg(feature = "x11")]
++mod click_frame;
++#[cfg(feature = "x11")]
++pub use click_frame::ClickFrame;
+--- a/src/linux/x11/client.rs
++++ b/src/linux/x11/client.rs
+@@ -14,7 +14,7 @@
+ use log::Level;
+ use smallvec::SmallVec;
+ use std::{
+-    cell::{RefCell, RefMut},
++    cell::{Cell, RefCell, RefMut},
+     collections::BTreeMap,
+     ops::Deref,
+     path::PathBuf,
+@@ -59,6 +59,7 @@
+     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
+ };
+ use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
++use crate::{ClickFrame, click_frame::ClickFrames};
+
+ use gpui::{
+     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
+@@ -81,6 +82,33 @@
+
+ const GPUI_X11_SCALE_FACTOR_ENV: &str = "GPUI_X11_SCALE_FACTOR";
+
++// Only the synchronous input callback can claim the release. No client
++// borrow is held while GPUI runs, and nested dispatch restores the outer slot.
++thread_local! {
++    static RELEASE: Cell<Option<(AnyWindowHandle, ClickFrame)>> = const { Cell::new(None) };
++}
++
++struct ReleaseScope(Option<(AnyWindowHandle, ClickFrame)>);
++
++impl Drop for ReleaseScope {
++    fn drop(&mut self) {
++        RELEASE.set(self.0.take());
++    }
++}
++
++impl ClickFrame {
++    /// Claim the current X11 left release from a button's click callback.
++    pub fn take_for(handle: AnyWindowHandle) -> Option<Self> {
++        let (owner, frame) = RELEASE.take()?;
++        if owner == handle {
++            Some(frame)
++        } else {
++            RELEASE.set(Some((owner, frame)));
++            None
++        }
++    }
++}
++
+ pub(crate) struct WindowRef {
+     window: X11WindowStatePtr,
+     refresh_state: Option<RefreshState>,
+@@ -103,6 +131,17 @@
+             WindowVisibility::Hidden
+         }
+     }
++
++    fn click_frames(&self) -> Option<&Rc<ClickFrames>> {
++        match &self.refresh_state {
++            Some(RefreshState::PeriodicRefresh { clicks, .. })
++                if self.visibility().is_visible() =>
++            {
++                Some(clicks)
++            }
++            _ => None,
++        }
++    }
+ }
+
+ impl Deref for WindowRef {
+@@ -118,6 +157,7 @@
+         refresh_rate: Duration,
+     },
+     PeriodicRefresh {
++        clicks: Rc<ClickFrames>,
+         refresh_rate: Duration,
+         event_loop_token: RegistrationToken,
+     },
+@@ -210,6 +250,7 @@
+     pub(crate) resource_database: Database,
+     pub(crate) atoms: XcbAtoms,
+     pub(crate) windows: FxHashMap<xproto::Window, WindowRef>,
++    click_pending: Rc<Cell<bool>>,
+     pub(crate) mouse_focused_window: Option<xproto::Window>,
+     pub(crate) keyboard_focused_window: Option<xproto::Window>,
+     pub(crate) xkb: xkbc::State,
+@@ -531,6 +572,7 @@
+                 resource_database,
+                 atoms,
+                 windows: FxHashMap::default(),
++                click_pending: Rc::default(),
+                 mouse_focused_window: None,
+                 keyboard_focused_window: None,
+                 xkb: xkb_state,
+@@ -642,9 +684,42 @@
+         common.borrow_mut().after_runnable = Some(Rc::new(move || {
+             if let Some(client) = this.get_client() {
+                 client.process_x11_events(&xcb_connection).log_err();
++                client.refresh_clicks();
+             }
+         }));
+         Ok(())
++    }
++
++    fn refresh_clicks(&self) {
++        let pending: SmallVec<[_; 2]> = {
++            let state = self.0.borrow();
++            if !state.click_pending.replace(false) {
++                return;
++            }
++            state
++                .windows
++                .iter()
++                .filter_map(|(&id, window)| window.click_frames()?.pending().then_some(id))
++                .collect()
++        };
++        for id in pending {
++            // A preceding refresh can hide or close another window. Recheck
++            // the live registration, then release the borrow before drawing.
++            let target = self.0.borrow().windows.get(&id).and_then(|window| {
++                window
++                    .click_frames()?
++                    .take_due(Instant::now())
++                    .then(|| window.window.clone())
++            });
++            if let Some(window) = target {
++                window.refresh(RequestFrameOptions {
++                    require_presentation: false,
++                    force_render: false,
++                    signal_at: PlatformFrameSignal::capture(Instant::now),
++                    signal_source: FrameRequestSource::LocalSchedule,
++                });
++            }
++        }
+     }
+
+     pub(crate) fn has_windows(&self) -> bool {
+@@ -1329,6 +1404,17 @@
+                     Some(ButtonOrScroll::Button(button)) => {
+                         let click_count = state.current_count;
+                         drop(state);
++                        let release = if button == MouseButton::Left {
++                            self.0.borrow().windows.get(&event.event).and_then(|owner| {
++                                Some((
++                                    owner.handle(),
++                                    owner.click_frames()?.release(Instant::now()),
++                                ))
++                            })
++                        } else {
++                            None
++                        };
++                        let _scope = ReleaseScope(RELEASE.replace(release));
+                         window.handle_input(PlatformInput::MouseUp(gpui::MouseUpEvent {
+                             button,
+                             position,
+@@ -1990,6 +2076,7 @@
+                 Some(RefreshState::PeriodicRefresh {
+                     refresh_rate,
+                     event_loop_token,
++                    ..
+                 }),
+             ) => {
+                 self.loop_handle.remove(event_loop_token);
+@@ -2001,6 +2088,7 @@
+                     return;
+                 };
+                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
++                    clicks: ClickFrames::new(refresh_rate, self.click_pending.clone()),
+                     refresh_rate,
+                     event_loop_token,
+                 });
+@@ -2047,6 +2135,7 @@
+                     return;
+                 };
+                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
++                    clicks: ClickFrames::new(refresh_rate, self.click_pending.clone()),
+                     refresh_rate,
+                     event_loop_token,
+                 });
+--- /dev/null
++++ b/src/click_frame.rs
+@@ -0,0 +1,134 @@
++//! One early frame opportunity for a visible X11 window's next click update.
++//! Owned by its periodic refresh registration. Hiding or closing the window
++//! drops the owner, including queued work, even if its XID is later reused.
++
++use std::{
++    cell::Cell,
++    rc::{Rc, Weak},
++    time::{Duration, Instant},
++};
++
++pub(crate) struct ClickFrames {
++    period: Duration,
++    pending: Cell<Option<Instant>>,
++    next_allowed: Cell<Option<Instant>>,
++    client_pending: Rc<Cell<bool>>,
++}
++
++/// A single-use hint. Holding one keeps neither the window nor its client alive.
++pub struct ClickFrame {
++    owner: Weak<ClickFrames>,
++    expires: Instant,
++}
++
++impl ClickFrames {
++    pub(crate) fn new(period: Duration, client_pending: Rc<Cell<bool>>) -> Rc<Self> {
++        Rc::new(Self {
++            period,
++            pending: Cell::new(None),
++            next_allowed: Cell::new(None),
++            client_pending,
++        })
++    }
++
++    pub(crate) fn release(self: &Rc<Self>, now: Instant) -> ClickFrame {
++        ClickFrame {
++            owner: Rc::downgrade(self),
++            expires: now + self.period.min(Duration::from_millis(17)),
++        }
++    }
++
++    pub(crate) fn pending(&self) -> bool {
++        self.pending.get().is_some()
++    }
++
++    pub(crate) fn take_due(&self, now: Instant) -> bool {
++        if self.pending.take().is_none_or(|expires| now >= expires)
++            || self.next_allowed.get().is_some_and(|next| now < next)
++        {
++            return false;
++        }
++        // At most one extra opportunity per refresh interval, even when
++        // many clicks arrive. The regular timer is never shifted or skipped.
++        self.next_allowed.set(Some(now + self.period));
++        true
++    }
++}
++
++impl ClickFrame {
++    /// Call after committing the first batch following the click. The client
++    /// consumes the hint outside the foreground runnable, after GPUI updates.
++    pub fn request(self) {
++        self.request_at(Instant::now());
++    }
++
++    fn request_at(self, now: Instant) {
++        if now < self.expires
++            && let Some(owner) = self.owner.upgrade()
++        {
++            owner.pending.set(Some(self.expires));
++            owner.client_pending.set(true);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn requests_coalesce_and_rapid_input_cannot_starve_the_regular_timer() {
++        let pending = Rc::new(Cell::new(false));
++        let period = Duration::from_millis(8);
++        let frames = ClickFrames::new(period, pending.clone());
++        let start = Instant::now();
++        let first = frames.release(start);
++        assert!(!pending.get());
++        first.request_at(start);
++        frames.release(start).request_at(start);
++        assert!(pending.get() && frames.pending());
++        assert!(frames.take_due(start));
++        assert!(!frames.take_due(start));
++        let early = start + period / 2;
++        frames.release(early).request_at(early);
++        assert!(!frames.take_due(early));
++        assert!(!frames.pending());
++        let next = start + period;
++        frames.release(next).request_at(next);
++        assert!(frames.take_due(next));
++    }
++
++    #[test]
++    fn late_batch_or_late_dispatch_falls_back_to_the_normal_frame() {
++        for (period_ms, limit_ms) in [(8, 8), (16, 16), (100, 17)] {
++            let pending = Rc::new(Cell::new(false));
++            let frames = ClickFrames::new(Duration::from_millis(period_ms), pending.clone());
++            let start = Instant::now();
++            let limit = start + Duration::from_millis(limit_ms);
++            frames.release(start).request_at(limit);
++            assert!(!pending.get() && !frames.pending());
++            frames.release(start).request_at(start);
++            assert!(!frames.take_due(limit));
++            assert!(!frames.pending());
++        }
++    }
++
++    #[test]
++    fn hiding_or_closing_cannot_transfer_work_to_a_new_registration() {
++        let pending = Rc::new(Cell::new(false));
++        let period = Duration::from_millis(16);
++        let old = ClickFrames::new(period, pending.clone());
++        let other = ClickFrames::new(period, pending.clone());
++        let start = Instant::now();
++        let stale = old.release(start);
++        old.release(start).request_at(start);
++        drop(old);
++        let replacement = ClickFrames::new(period, pending.clone());
++        pending.set(false);
++        stale.request();
++        assert!(!pending.get());
++        other.release(start).request_at(start);
++        assert!(!replacement.take_due(start));
++        assert!(other.take_due(start));
++    }
++}

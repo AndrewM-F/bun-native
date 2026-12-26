@@ -78,6 +78,14 @@ alongside responsiveness; they do not equate acknowledgements with presentation.
 Protocol 11 requires shared layout, interaction and window-display service
 capabilities and replaces earlier versions outright. The
 session owns up to 16 windows, each with one box root and at most 4,096 nodes.
+On X11, the first committed batch after a left click on an enabled button can
+request an earlier frame in that window. The hint expires after one refresh
+interval or 17 ms, whichever comes first. The protocol does not identify which
+batch a click caused, so a concurrent update can consume the hint. Requests
+coalesce and the normal GPUI refresh path handles at most one extra request
+per window per interval. The periodic timer continues unchanged. The window
+must remain visible, and the usual GPUI power and thermal limits apply.
+
 Atomic batches create, update, reparent, reorder and delete box, text, button
 and input elements. All adapters use this same model and renderer. Neither
 Solid nor React introduces a second native implementation.

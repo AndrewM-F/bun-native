@@ -14,7 +14,7 @@ use http_client::Url;
 use log::Level;
 use smallvec::SmallVec;
 use std::{
-    cell::{RefCell, RefMut},
+    cell::{Cell, RefCell, RefMut},
     collections::BTreeMap,
     ops::Deref,
     path::PathBuf,
@@ -59,6 +59,7 @@ use crate::linux::{
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 };
 use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
+use crate::{ClickFrame, click_frame::ClickFrames};
 
 use gpui::{
     AnyWindowHandle, Bounds, ClipboardItem, CursorStyle, FileDropEvent, FrameRequestSource,
@@ -80,6 +81,33 @@ pub(crate) const XINPUT_ALL_DEVICES: xinput::DeviceId = 0;
 pub(crate) const XINPUT_ALL_DEVICE_GROUPS: xinput::DeviceId = 1;
 
 const GPUI_X11_SCALE_FACTOR_ENV: &str = "GPUI_X11_SCALE_FACTOR";
+
+// Only the synchronous input callback can claim the release. No client
+// borrow is held while GPUI runs, and nested dispatch restores the outer slot.
+thread_local! {
+    static RELEASE: Cell<Option<(AnyWindowHandle, ClickFrame)>> = const { Cell::new(None) };
+}
+
+struct ReleaseScope(Option<(AnyWindowHandle, ClickFrame)>);
+
+impl Drop for ReleaseScope {
+    fn drop(&mut self) {
+        RELEASE.set(self.0.take());
+    }
+}
+
+impl ClickFrame {
+    /// Claim the current X11 left release from a button's click callback.
+    pub fn take_for(handle: AnyWindowHandle) -> Option<Self> {
+        let (owner, frame) = RELEASE.take()?;
+        if owner == handle {
+            Some(frame)
+        } else {
+            RELEASE.set(Some((owner, frame)));
+            None
+        }
+    }
+}
 
 pub(crate) struct WindowRef {
     window: X11WindowStatePtr,
@@ -103,6 +131,17 @@ impl WindowRef {
             WindowVisibility::Hidden
         }
     }
+
+    fn click_frames(&self) -> Option<&Rc<ClickFrames>> {
+        match &self.refresh_state {
+            Some(RefreshState::PeriodicRefresh { clicks, .. })
+                if self.visibility().is_visible() =>
+            {
+                Some(clicks)
+            }
+            _ => None,
+        }
+    }
 }
 
 impl Deref for WindowRef {
@@ -118,6 +157,7 @@ enum RefreshState {
         refresh_rate: Duration,
     },
     PeriodicRefresh {
+        clicks: Rc<ClickFrames>,
         refresh_rate: Duration,
         event_loop_token: RegistrationToken,
     },
@@ -210,6 +250,7 @@ pub struct X11ClientState {
     pub(crate) resource_database: Database,
     pub(crate) atoms: XcbAtoms,
     pub(crate) windows: FxHashMap<xproto::Window, WindowRef>,
+    click_pending: Rc<Cell<bool>>,
     pub(crate) mouse_focused_window: Option<xproto::Window>,
     pub(crate) keyboard_focused_window: Option<xproto::Window>,
     pub(crate) xkb: xkbc::State,
@@ -531,6 +572,7 @@ impl X11Connection {
                 resource_database,
                 atoms,
                 windows: FxHashMap::default(),
+                click_pending: Rc::default(),
                 mouse_focused_window: None,
                 keyboard_focused_window: None,
                 xkb: xkb_state,
@@ -642,9 +684,42 @@ impl X11Client {
         common.borrow_mut().after_runnable = Some(Rc::new(move || {
             if let Some(client) = this.get_client() {
                 client.process_x11_events(&xcb_connection).log_err();
+                client.refresh_clicks();
             }
         }));
         Ok(())
+    }
+
+    fn refresh_clicks(&self) {
+        let pending: SmallVec<[_; 2]> = {
+            let state = self.0.borrow();
+            if !state.click_pending.replace(false) {
+                return;
+            }
+            state
+                .windows
+                .iter()
+                .filter_map(|(&id, window)| window.click_frames()?.pending().then_some(id))
+                .collect()
+        };
+        for id in pending {
+            // A preceding refresh can hide or close another window. Recheck
+            // the live registration, then release the borrow before drawing.
+            let target = self.0.borrow().windows.get(&id).and_then(|window| {
+                window
+                    .click_frames()?
+                    .take_due(Instant::now())
+                    .then(|| window.window.clone())
+            });
+            if let Some(window) = target {
+                window.refresh(RequestFrameOptions {
+                    require_presentation: false,
+                    force_render: false,
+                    signal_at: PlatformFrameSignal::capture(Instant::now),
+                    signal_source: FrameRequestSource::LocalSchedule,
+                });
+            }
+        }
     }
 
     pub(crate) fn has_windows(&self) -> bool {
@@ -1329,6 +1404,17 @@ impl X11Client {
                     Some(ButtonOrScroll::Button(button)) => {
                         let click_count = state.current_count;
                         drop(state);
+                        let release = if button == MouseButton::Left {
+                            self.0.borrow().windows.get(&event.event).and_then(|owner| {
+                                Some((
+                                    owner.handle(),
+                                    owner.click_frames()?.release(Instant::now()),
+                                ))
+                            })
+                        } else {
+                            None
+                        };
+                        let _scope = ReleaseScope(RELEASE.replace(release));
                         window.handle_input(PlatformInput::MouseUp(gpui::MouseUpEvent {
                             button,
                             position,
@@ -1990,6 +2076,7 @@ impl X11ClientState {
                 Some(RefreshState::PeriodicRefresh {
                     refresh_rate,
                     event_loop_token,
+                    ..
                 }),
             ) => {
                 self.loop_handle.remove(event_loop_token);
@@ -2001,6 +2088,7 @@ impl X11ClientState {
                     return;
                 };
                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
+                    clicks: ClickFrames::new(refresh_rate, self.click_pending.clone()),
                     refresh_rate,
                     event_loop_token,
                 });
@@ -2047,6 +2135,7 @@ impl X11ClientState {
                     return;
                 };
                 window_ref.refresh_state = Some(RefreshState::PeriodicRefresh {
+                    clicks: ClickFrames::new(refresh_rate, self.click_pending.clone()),
                     refresh_rate,
                     event_loop_token,
                 });
