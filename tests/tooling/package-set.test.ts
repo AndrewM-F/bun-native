@@ -27,7 +27,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
     const raw = Bun.JSONC.parse(await Bun.file(join(repository, 'bun.lock')).text())
     const lock = lockedPackages(raw)
     const subset = dependencyClosure(lock, {
-      '@babel/core': '7.29.17',
+      '@babel/core': '7.29.20',
       'babel-preset-solid': '1.9.19',
       '@types/bun': '1.5.0',
     })
@@ -38,9 +38,9 @@ describe('standalone package source contracts (inert fixtures; no install, app b
       '@babel/helper-module-imports@7.29.17'
     )
     expect(Object.keys(subset.packages)).not.toContain('code-foundry')
-    const reactTypes = dependencyClosure(lock, { '@types/react': '19.3.3' })
+    const reactTypes = dependencyClosure(lock, { '@types/react': '19.3.4' })
     expect(reactTypes.packages['@types/react']).toEqual(lock.packages['@types/react'])
-    const cliLint = dependencyClosure(lock, { oxlint: '1.97.0' })
+    const cliLint = dependencyClosure(lock, { oxlint: '1.98.0' })
     expect(cliLint.packages.oxlint).toEqual(lock.packages.oxlint)
     expect(subset.packages['debug']![2]['optionalPeers']).toEqual(['supports-color'])
     expect(subset.packages['supports-color']).toBeUndefined()
@@ -76,7 +76,7 @@ describe('standalone package source contracts (inert fixtures; no install, app b
     expect(() => dependencyClosure(lock, { '@types/bun': '0.0.1' })).toThrow('does not pin')
     const missing = structuredClone(lock)
     delete missing.packages['@babel/parser']
-    expect(() => dependencyClosure(missing, { '@babel/core': '7.29.17' })).toThrow(
+    expect(() => dependencyClosure(missing, { '@babel/core': '7.29.20' })).toThrow(
       'Source lock is missing'
     )
     expect(() => lockedPackages(null)).toThrow()
@@ -238,12 +238,12 @@ describe('standalone package source contracts (inert fixtures; no install, app b
           expect(pkg.scripts.dev).toStartWith('MIMALLOC_PURGE_DELAY=0 bun --no-install ')
           expect(pkg.scripts.build).not.toContain('MIMALLOC')
           expect(pkg.dependencies[framework === 'solid' ? 'solid-js' : 'react']).toBe(
-            framework === 'solid' ? '1.9.20' : '19.3.1'
+            framework === 'solid' ? '1.9.21' : '19.3.1'
           )
           expect(pkg.devDependencies['@types/bun']).toBe('1.5.0')
           if (framework === 'react')
             expect(pkg.devDependencies).toMatchObject({
-              '@types/react': '19.3.3',
+              '@types/react': '19.3.4',
               '@types/react-reconciler': '0.34.1',
             })
           expect(fixtureJSON(pkg)).not.toContain('workspace:')
