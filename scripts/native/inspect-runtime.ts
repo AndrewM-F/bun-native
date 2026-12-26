@@ -15,6 +15,7 @@ type Section = {
   offset: bigint
   size: bigint
   mapped: boolean
+  backedSize: bigint
   mappedSize: bigint
   readOnlyData: boolean
 }
@@ -67,6 +68,7 @@ function elfSections(bytes: Buffer): Section[] {
       ...section,
       name: nameBytes.toString('utf8', section.nameOffset, end),
       mapped: (section.flags & 2n) !== 0n,
+      backedSize: section.size,
       mappedSize: section.size,
       readOnlyData: section.type === 1 && (section.flags & 3n) === 2n,
     }
@@ -144,6 +146,7 @@ function machoSections(bytes: Buffer): Section[] {
           offset: sectionOffset,
           size: sectionSize,
           mapped: true,
+          backedSize: fileBacked ? sectionSize : 0n,
           mappedSize: sectionSize,
           readOnlyData: kind === 0 && (protection & 3) === 1,
         })
@@ -190,8 +193,11 @@ function peSections(bytes: Buffer): Section[] {
       offset,
       size: BigInt(size),
       mapped: true,
+      // Bun 1.5 pe_ranges::go_on_over can extend a section across a zero-filled
+      // hole. Only its file-backed prefix holds records. Check aliases over all of it.
+      backedSize: BigInt(Math.min(size, fileSize)),
       mappedSize: BigInt(Math.max(size, fileSize)),
-      readOnlyData: (flags & 0xc0000040) === 0x40000040 && size <= fileSize,
+      readOnlyData: (flags & 0xc0000040) === 0x40000040,
     }
   })
 }
@@ -228,6 +234,7 @@ export function inspectBunRuntime(source: string | Buffer) {
   if (
     !section.readOnlyData ||
     section.size !== BigInt(stateSize) ||
+    section.backedSize !== section.size ||
     section.address % 8n !== 0n ||
     section.offset % 8n !== 0n
   )
@@ -264,10 +271,10 @@ export function inspectBunRuntime(source: string | Buffer) {
       !rangeSection ||
       !rangeSection.readOnlyData ||
       rangeSection.address > start ||
-      start + length > rangeSection.address + rangeSection.size
+      start + length > rangeSection.address + rangeSection.backedSize
     )
       throw new Error('Missing or ambiguous Bun removed-range table')
-    bounded(bytes, rangeSection.offset, rangeSection.size)
+    bounded(bytes, rangeSection.offset, rangeSection.backedSize)
     const rangeStart = bounded(bytes, rangeSection.offset + start - rangeSection.address, length)
     let previousEnd = 0n
     for (let index = 0; index < rangeCount; index++) {
