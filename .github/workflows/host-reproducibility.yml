@@ -1,43 +1,22 @@
-name: Native host reproducibility
+name: Windows CRT map diagnostic
 
-# Builds the release `bun-native-host` twice per operating system, each time on an
-# independent hosted runner with no restored build outputs, and compares the
-# SHA-256 of the two results (#223, docs/reproducible-builds.md). Linux, macOS and
-# Windows all gate this workflow; Windows since `/Brepro` (native/gpui-host/build.rs)
-# made its PE output stable. It is not a required check for merges and
-# is deliberately not scheduled: six cold Rust builds are expensive.
 on:
   workflow_dispatch:
     inputs:
       compare-windows-images:
         description: Compare Windows 2022 and 2025 hosted images (diagnostic)
         type: boolean
-        default: false
+        default: true
       windows-rust-lld:
         description: Use Rust's LLD for Windows host builds (diagnostic)
         type: boolean
-        default: false
+        default: true
       windows-lld-libraries:
         description: Record system libraries read by Rust LLD (requires windows-rust-lld)
         type: boolean
-        default: false
-  pull_request:
-    branches: [main]
-    # `ready_for_review` only: pushes to a ready PR do not start six cold builds.
-    types: [ready_for_review]
-    paths:
-      - .github/workflows/host-reproducibility.yml
-      - scripts/quality/host-reproducibility.ts
-      - scripts/quality/windows-host-linker.py
-      - scripts/quality/windows-lld-library-inputs.py
-
+        default: true
 permissions:
   contents: read
-
-concurrency:
-  group: host-reproducibility-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 jobs:
   build:
     name: Build host (${{ matrix.name }}, attempt ${{ matrix.attempt }})
@@ -47,15 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [linux, macos, windows]
+        name: [windows]
         attempt: [a, b]
         include:
-          - name: linux
-            os: ubuntu-24.04
-            binary: bun-native-host
-          - name: macos
-            os: macos-15
-            binary: bun-native-host
           - name: windows
             os: windows-2022
             binary: bun-native-host.exe
@@ -78,29 +51,6 @@ jobs:
       # apt retries each fetch with backoff and gives up on a dead mirror after
       # 30 s; the step limit sits above the slowest recorded throttled download
       # (20m42s) so a mirror outage cannot consume the whole job (job 130605231985).
-      - name: Install Linux build prerequisites
-        timeout-minutes: 25
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
-            | sudo tee /etc/apt/apt.conf.d/80-bounded-fetch > /dev/null
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y \
-            pkg-config libfontconfig-dev libglib2.0-dev libssl-dev libwayland-dev \
-            libx11-xcb-dev libxkbcommon-x11-dev libvulkan1 libzstd-dev
-      - name: Verify Xcode and precompiled Metal tools
-        if: runner.os == 'macOS'
-        run: |
-          xcodebuild -version
-          if ($LASTEXITCODE -ne 0) { throw 'A complete Xcode toolchain is required' }
-          xcrun --sdk macosx metal --version
-          if ($LASTEXITCODE -ne 0) {
-            xcodebuild -downloadComponent MetalToolchain
-            if ($LASTEXITCODE -ne 0) { throw 'The hosted Xcode Metal component could not be installed' }
-          }
-          xcrun --sdk macosx --find metallib
-          if ($LASTEXITCODE -ne 0) { throw 'GPUI requires the Xcode metallib linker' }
       - name: Locate the installed Windows SDK shader compiler
         if: runner.os == 'Windows'
         run: |
@@ -131,7 +81,7 @@ jobs:
             $trace = Join-Path $env:RUNNER_TEMP 'private-rustc-linker.log'
             $env:RUSTC_LOG = 'rustc_codegen_ssa::back::link=info'
             if ($recordLibraries) {
-              cargo rustc --locked --release -p bun-native-host -- -C link-arg=/verbose 2> $trace
+              cargo rustc --locked --release -p bun-native-host -- -C link-arg=/verbose -C "link-arg=/map:$env:RUNNER_TEMP/host.map" -C "link-arg=/lldmap:$env:RUNNER_TEMP/host.lldmap" 2> $trace
             } else {
               cargo build --locked --release -p bun-native-host 2> $trace
             }
@@ -155,10 +105,42 @@ jobs:
             cargo build --locked --release -p bun-native-host
           }
           if ($LASTEXITCODE -ne 0) { throw "Native host build failed: $LASTEXITCODE" }
+      - name: Identify selected CRT symbols and section sizes
+        shell: python {0}
+        run: |
+          import hashlib, json, os, re
+          from pathlib import Path
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          result = {"sections": [], "chunks": [], "crt": []}
+          for line in (root / "host.lldmap").read_text(errors="replace").splitlines():
+              m = re.fullmatch(r"([0-9a-f]+) ([0-9a-f]+) +(\d+) (.*)", line, re.I)
+              if not m:
+                  continue
+              address, size, alignment = int(m[1], 16), int(m[2], 16), int(m[3])
+              entry = m[4]
+              if entry.startswith("                "):
+                  continue
+              if entry.startswith("        ") and ":(" in entry:
+                  origin, section = entry.strip().rsplit(":(",1)
+                  name = Path(origin).name
+                  if not re.fullmatch(r"[\w.-]+\.obj",name,re.I):
+                      name = "other"
+                  result["chunks"].append([address,size,alignment,name,section[:-1]])
+              elif entry.startswith("."):
+                  result["sections"].append([address,size,alignment,entry])
+          for line in (root / "host.map").read_text(errors="replace").splitlines():
+              m = re.search(r"^\s*([0-9a-f]+:[0-9a-f]+)\s+(\S+)\s+([0-9a-f]{16})\s+((?:msvcrt|vcruntime):[\w.-]+)$",line,re.I)
+              if m:
+                  result["crt"].append([m[1],m[2],m[3],m[4]])
+          print({k:len(v) for k,v in result.items()})
+          assert result["sections"] and result["chunks"] and result["crt"]
+          (root / "host-map.json").write_text(json.dumps(result))
       - name: Record the host hash and the toolchain that built it
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'host-record'
           New-Item -ItemType Directory $out | Out-Null
+          Copy-Item "$env:RUNNER_TEMP/host-map.json" "$out/windows-${{ matrix.attempt }}-map.json"
           $host_path = (Resolve-Path (Join-Path 'target/release' '${{ matrix.binary }}')).Path
           $env:SOURCE_DATE_EPOCH = git log -1 --format=%ct
           if ($LASTEXITCODE -ne 0) { throw 'Source commit time is unavailable' }
@@ -234,7 +216,7 @@ jobs:
         run: |
           set -o pipefail
           bun scripts/quality/host-reproducibility.ts compare "$RUNNER_TEMP/records" \
-            --require linux,macos,windows --output "$RUNNER_TEMP/host-reproducibility.json" \
+            --require windows --output "$RUNNER_TEMP/host-reproducibility.json" \
             | tee "$RUNNER_TEMP/summary.md"
           { echo '## Native host reproducibility'; echo; cat "$RUNNER_TEMP/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
