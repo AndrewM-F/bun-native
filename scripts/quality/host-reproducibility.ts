@@ -108,6 +108,21 @@ export function parseRecord(text: string, what: string): HostRecord {
   return value as HostRecord
 }
 
+function matchedWindowsTools(a: HostRecord, b: HostRecord): boolean {
+  const key = 'shared-msvc'
+  if (a.os !== 'windows' || !(key in a.tools || key in b.tools)) return true
+  return (
+    a.tools[key] === '14.44' &&
+    b.tools[key] === a.tools[key] &&
+    ['host-linker-sha256', 'fxc-sha256', 'msvcrt.lib-sha256', 'vcruntime.lib-sha256'].every(
+      (name) => {
+        const digest = a.tools[name]
+        return typeof digest === 'string' && SHA256.test(digest) && b.tools[name] === digest
+      }
+    )
+  )
+}
+
 /**
  * Groups records by operating system and decides each one. An OS needs exactly one
  * record per attempt, from one commit, to be decided at all; a missing or repeated
@@ -140,6 +155,9 @@ export function compareRecords(records: HostRecord[], required: string[]): Compa
       } else if (first.arch !== second.arch) {
         status = 'incomplete'
         detail = `the two builds have different architectures (${first.arch}, ${second.arch})`
+      } else if (!matchedWindowsTools(first, second)) {
+        status = 'incomplete'
+        detail = 'shared MSVC comparison requires matching linker, shader compiler and CRT digests'
       } else if (first.hostSha256 !== second.hostSha256) {
         status = 'different'
         detail = `${first.hostSha256} (${first.hostBytes} bytes) vs ${second.hostSha256} (${second.hostBytes} bytes)`

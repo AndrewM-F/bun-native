@@ -1,14 +1,47 @@
-name: Windows shared MSVC 14.44 comparison
+name: Native host reproducibility
 
+# Builds the release `bun-native-host` twice per operating system, each time on an
+# independent hosted runner with no restored build outputs, and compares the
+# SHA-256 of the two results (#223, docs/reproducible-builds.md). Linux, macOS and
+# Windows all gate this workflow; Windows since `/Brepro` (native/gpui-host/build.rs)
+# made its PE output stable. It is not a required check for merges and
+# is deliberately not scheduled: six cold Rust builds are expensive.
 on:
   workflow_dispatch:
     inputs:
       compare-windows-images:
         description: Compare Windows 2022 and 2025 hosted images (diagnostic)
         type: boolean
-        default: true
+        default: false
+      windows-shared-msvc:
+        description: Compare Windows builds with the same preinstalled MSVC 14.44 toolset
+        type: boolean
+        default: false
+      windows-rust-lld:
+        description: Use Rust's LLD for Windows host builds (diagnostic)
+        type: boolean
+        default: false
+      windows-lld-libraries:
+        description: Record system libraries read by Rust LLD (requires windows-rust-lld)
+        type: boolean
+        default: false
+  pull_request:
+    branches: [main]
+    # `ready_for_review` only: pushes to a ready PR do not start six cold builds.
+    types: [ready_for_review]
+    paths:
+      - .github/workflows/host-reproducibility.yml
+      - scripts/quality/host-reproducibility.ts
+      - scripts/quality/windows-host-linker.py
+      - scripts/quality/windows-lld-library-inputs.py
+
 permissions:
   contents: read
+
+concurrency:
+  group: host-reproducibility-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     name: Build host (${{ matrix.name }}, attempt ${{ matrix.attempt }})
@@ -18,9 +51,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        name: [windows]
+        name: [linux, macos, windows]
         attempt: [a, b]
         include:
+          - name: linux
+            os: ubuntu-24.04
+            binary: bun-native-host
+          - name: macos
+            os: macos-15
+            binary: bun-native-host
           - name: windows
             os: windows-2022
             binary: bun-native-host.exe
@@ -43,6 +82,29 @@ jobs:
       # apt retries each fetch with backoff and gives up on a dead mirror after
       # 30 s; the step limit sits above the slowest recorded throttled download
       # (20m42s) so a mirror outage cannot consume the whole job (job 130605231985).
+      - name: Install Linux build prerequisites
+        timeout-minutes: 25
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' \
+            | sudo tee /etc/apt/apt.conf.d/80-bounded-fetch > /dev/null
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            pkg-config libfontconfig-dev libglib2.0-dev libssl-dev libwayland-dev \
+            libx11-xcb-dev libxkbcommon-x11-dev libvulkan1 libzstd-dev
+      - name: Verify Xcode and precompiled Metal tools
+        if: runner.os == 'macOS'
+        run: |
+          xcodebuild -version
+          if ($LASTEXITCODE -ne 0) { throw 'A complete Xcode toolchain is required' }
+          xcrun --sdk macosx metal --version
+          if ($LASTEXITCODE -ne 0) {
+            xcodebuild -downloadComponent MetalToolchain
+            if ($LASTEXITCODE -ne 0) { throw 'The hosted Xcode Metal component could not be installed' }
+          }
+          xcrun --sdk macosx --find metallib
+          if ($LASTEXITCODE -ne 0) { throw 'GPUI requires the Xcode metallib linker' }
       - name: Locate the installed Windows SDK shader compiler
         if: runner.os == 'Windows'
         run: |
@@ -57,35 +119,73 @@ jobs:
           "GPUI_FXC_PATH=$fxc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build the release native host from a clean target directory
         run: |
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
-          $roots = & $vswhere -all -products '*' -property installationPath
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate Visual Studio instances' }
-          $available = foreach ($root in $roots) {
-            Get-ChildItem -Directory (Join-Path $root 'VC/Tools/MSVC') -ErrorAction SilentlyContinue
+          if ($IsWindows) {
+            $sharedMsvc = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-shared-msvc }}' -eq 'true'
+            $expectedLinker = 'link.exe'
+            $recordLibraries = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-lld-libraries }}' -eq 'true'
+            if ($recordLibraries -and '${{ inputs.windows-rust-lld }}' -ne 'true') { throw 'Library tracing requires windows-rust-lld' }
+            if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-rust-lld }}' -eq 'true') {
+              if ($sharedMsvc) { throw 'Choose either shared MSVC or Rust LLD' }
+              $lld = Join-Path (rustc --print sysroot) 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
+              if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $lld -PathType Leaf)) { throw 'Rust LLD is unavailable' }
+              $separator = [string][char]31
+              $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$lld${separator}-C${separator}linker-flavor=lld-link"
+              $expectedLinker = 'rust-lld.exe'
+            } elseif ($sharedMsvc) {
+              $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+              $roots = & $vswhere -all -products '*' -property installationPath
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate Visual Studio instances' }
+              $available = foreach ($root in $roots) {
+                Get-ChildItem -Directory (Join-Path $root 'VC/Tools/MSVC') -ErrorAction SilentlyContinue
+              }
+              $shared = $available | Where-Object { $_.Name -like '14.44.*' } |
+                Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+              if (!$shared) { throw 'No preinstalled 14.44 CRT on this image' }
+              $lib = Join-Path $shared.FullName 'lib/x64'
+              $link = Join-Path $shared.FullName 'bin/Hostx64/x64/link.exe'
+              if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw 'No shared MSVC linker' }
+              $separator = [string][char]31
+              $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$link${separator}-L${separator}native=$lib"
+            }
+            # Rust logs the command it actually executes. Keep the raw trace
+            # private because it also includes environment and command paths.
+            $trace = Join-Path $env:RUNNER_TEMP 'private-rustc-linker.log'
+            $env:RUSTC_LOG = 'rustc_codegen_ssa::back::link=info'
+            if ($recordLibraries) {
+              cargo rustc --locked --release -p bun-native-host -- -C link-arg=/verbose 2> $trace
+            } elseif ($sharedMsvc) {
+              cargo rustc --locked --release -p bun-native-host -- -C link-arg=/VERBOSE:LIB 2> $trace
+            } else {
+              cargo build --locked --release -p bun-native-host 2> $trace
+            }
+            $buildExit = $LASTEXITCODE
+            Remove-Item Env:RUSTC_LOG
+            if ($buildExit -ne 0) {
+              Get-Content $trace | Where-Object { $_ -notmatch 'rustc_codegen_ssa::back::link' } | Select-Object -Last 100
+              throw "Native host build failed: $buildExit"
+            }
+            $linker = python scripts/quality/windows-host-linker.py $trace $expectedLinker
+            if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $linker -PathType Leaf)) { throw 'Actual host linker could not be verified' }
+            "BN_HOST_LINKER=$linker" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            if ($recordLibraries) {
+              $libraries = Join-Path $env:RUNNER_TEMP 'host-libraries.json'
+              python scripts/quality/windows-lld-library-inputs.py $trace $libraries "$env:ProgramFiles" "${env:ProgramFiles(x86)}"
+              if ($LASTEXITCODE -ne 0) { throw 'System library input recording failed' }
+              "BN_HOST_LIBRARIES=$libraries" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+            if ($sharedMsvc) {
+              if ((Resolve-Path $linker).Path -ne (Resolve-Path $link).Path) { throw 'Wrong MSVC linker' }
+              foreach ($name in 'msvcrt.lib','vcruntime.lib') {
+                $path = (Resolve-Path (Join-Path $lib $name)).Path
+                if (!(Select-String -Path $trace -SimpleMatch $path -Quiet)) { throw "Missing $name in MSVC trace" }
+              }
+              "BN_SHARED_CRT=$lib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+            Remove-Item $trace
+          } else {
+            cargo build --locked --release -p bun-native-host
           }
-          $available | ForEach-Object { Write-Host $_.FullName }
-          $shared = $available | Where-Object { $_.Name -like '14.44.*' } |
-            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
-          if (!$shared) { throw 'No preinstalled 14.44 CRT on this image' }
-          $lib = Join-Path $shared.FullName 'lib/x64'
-          $link = Join-Path $shared.FullName 'bin/Hostx64/x64/link.exe'
-          if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw 'No shared MSVC linker' }
-          $separator = [string][char]31
-          $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$link${separator}-L${separator}native=$lib"
-          $trace = Join-Path $env:RUNNER_TEMP 'private-rustc-linker.log'
-          $env:RUSTC_LOG = 'rustc_codegen_ssa::back::link=info'
-          cargo rustc --locked --release -p bun-native-host -- -C link-arg=/VERBOSE:LIB 2> $trace
-          if ($LASTEXITCODE -ne 0) { throw 'MSVC build failed' }
-          Remove-Item Env:RUSTC_LOG
-          $actual = python scripts/quality/windows-host-linker.py $trace link.exe
-          if ($LASTEXITCODE -ne 0 -or (Resolve-Path $actual).Path -ne (Resolve-Path $link).Path) { throw 'Wrong host linker' }
-          "BN_HOST_LINKER=$actual" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          foreach ($name in 'msvcrt.lib','vcruntime.lib') {
-            $path = (Resolve-Path (Join-Path $lib $name)).Path
-            $seen = Select-String -Path $trace -SimpleMatch $path -Quiet
-            Write-Host "$name $((Get-FileHash -Algorithm SHA256 $path).Hash) trace=$seen"
-          }
-          Remove-Item $trace
+          if ($LASTEXITCODE -ne 0) { throw "Native host build failed: $LASTEXITCODE" }
       - name: Record the host hash and the toolchain that built it
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'host-record'
@@ -102,10 +202,35 @@ jobs:
             '--tool', "cargo=$(cargo --version)",
             '--tool', "bun=$(bun --revision)"
           )
-          $tools += '--tool', "host-linker=$env:BN_HOST_LINKER"
-          $tools += '--tool', "host-linker-sha256=$((Get-FileHash -Algorithm SHA256 $env:BN_HOST_LINKER).Hash.ToLowerInvariant())"
-          $tools += '--tool', "fxc=$env:GPUI_FXC_PATH"
-          $tools += '--tool', "fxc-sha256=$((Get-FileHash -Algorithm SHA256 $env:GPUI_FXC_PATH).Hash.ToLowerInvariant())"
+          if ($IsMacOS) {
+            $tools += '--tool', "xcode=$((xcodebuild -version) -join '; ')"
+            $tools += '--tool', "sdk=$(xcrun --sdk macosx --show-sdk-version)"
+          }
+          if ($IsLinux) {
+            $tools += '--tool', "cc=$((cc --version | Select-Object -First 1))"
+            $tools += '--tool', "ld=$((ld --version | Select-Object -First 1))"
+          }
+          if ($IsWindows) {
+            if ($env:BN_SHARED_CRT) {
+              $tools += '--tool', 'shared-msvc=14.44'
+              foreach ($name in 'msvcrt.lib','vcruntime.lib') {
+                $path = Join-Path $env:BN_SHARED_CRT $name
+                $tools += '--tool', "$name-sha256=$((Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant())"
+              }
+            }
+            if ($env:BN_HOST_LIBRARIES) {
+              Copy-Item $env:BN_HOST_LIBRARIES (Join-Path $out 'windows-${{ matrix.attempt }}-library-inputs.json')
+            }
+            $tools += '--tool', "host-linker=$env:BN_HOST_LINKER"
+            $tools += '--tool', "host-linker-sha256=$((Get-FileHash -Algorithm SHA256 $env:BN_HOST_LINKER).Hash.ToLowerInvariant())"
+            $tools += '--tool', "fxc=$env:GPUI_FXC_PATH"
+            $tools += '--tool', "fxc-sha256=$((Get-FileHash -Algorithm SHA256 $env:GPUI_FXC_PATH).Hash.ToLowerInvariant())"
+            $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+            if (!(Test-Path -LiteralPath $vswhere)) { throw 'Visual Studio discovery tool is unavailable' }
+            $visualStudio = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -format json | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or !$visualStudio) { throw 'Visual Studio C++ toolchain is unavailable' }
+            $tools += '--tool', "visual-studio=$($visualStudio.installationVersion) $($visualStudio.installationPath)"
+          }
           bun scripts/quality/host-reproducibility.ts record `
             --host $host_path --archive $archive `
             --out (Join-Path $out '${{ matrix.name }}-${{ matrix.attempt }}.host-record.json') `
@@ -147,7 +272,7 @@ jobs:
         run: |
           set -o pipefail
           bun scripts/quality/host-reproducibility.ts compare "$RUNNER_TEMP/records" \
-            --require windows --output "$RUNNER_TEMP/host-reproducibility.json" \
+            --require linux,macos,windows --output "$RUNNER_TEMP/host-reproducibility.json" \
             | tee "$RUNNER_TEMP/summary.md"
           { echo '## Native host reproducibility'; echo; cat "$RUNNER_TEMP/summary.md"; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
