@@ -107,10 +107,12 @@ test('macOS open sampling requires an explicit diagnostic dispatch', () => {
     jobs: Record<string, { steps: { name?: string; env?: Record<string, string> }[] }>
   }
   expect(workflow.on.workflow_dispatch.inputs['macos-open-sample']?.default).toBe(false)
-  const smoke = workflow.jobs['macos-x64']?.steps.find(
-    (step) => step.name === 'Development actual native paint and lifecycle'
-  )
-  expect(smoke?.env?.['BUN_NATIVE_MACOS_OPEN_SAMPLE']).toBe(
-    "${{ github.event_name == 'workflow_dispatch' && inputs.macos-open-sample && '1' || '0' }}"
-  )
+  for (const mode of ['Development', 'AOT']) {
+    const smoke = workflow.jobs['macos-x64']?.steps.find(
+      (step) => step.name === `${mode} actual native paint and lifecycle`
+    )
+    expect(smoke?.env?.['BUN_NATIVE_MACOS_OPEN_SAMPLE']).toBe(
+      "${{ github.event_name == 'workflow_dispatch' && inputs.macos-open-sample && '1' || '0' }}"
+    )
+  }
 })

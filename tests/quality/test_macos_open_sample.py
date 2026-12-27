@@ -20,12 +20,12 @@ class OpenSampleTests(unittest.TestCase):
             "request_id": 2,
         }
         done = {**enter, "phase": "open_window_returned"}
-        self.assertEqual(sample.pending_open([enter]), (12, 2))
-        self.assertIsNone(sample.pending_open([enter, done]))
+        self.assertEqual(sample.pending_request([enter]), (12, 2, "open"))
+        self.assertIsNone(sample.pending_request([enter, done]))
         self.assertEqual(
-            sample.pending_open([enter, {**done, "request_id": 3}]), (12, 2)
+            sample.pending_request([enter, {**done, "request_id": 3}]), (12, 2, "open")
         )
-        self.assertIsNone(sample.pending_open([{**enter, "source": "transport"}]))
+        self.assertIsNone(sample.pending_request([{**enter, "source": "transport"}]))
 
     def test_flushed_open_remains_pending_until_matching_response(self):
         flush = {
@@ -48,25 +48,45 @@ class OpenSampleTests(unittest.TestCase):
             "host_pid": 12,
             "request_id": 6,
         }
-        self.assertEqual(sample.pending_open([flush]), (12, 6))
-        self.assertEqual(sample.pending_open([flush, enter, returned]), (12, 6))
+        self.assertEqual(sample.pending_request([flush]), (12, 6, "open"))
         self.assertEqual(
-            sample.pending_open([flush, {**response, "request_id": 7}]), (12, 6)
+            sample.pending_request([flush, enter, returned]), (12, 6, "open")
         )
-        self.assertIsNone(sample.pending_open([flush, enter, returned, response]))
+        self.assertEqual(
+            sample.pending_request([flush, {**response, "request_id": 7}]),
+            (12, 6, "open"),
+        )
+        self.assertIsNone(sample.pending_request([flush, enter, returned, response]))
         self.assertIsNone(
-            sample.pending_open(
+            sample.pending_request(
                 [flush, {"source": "transport", "phase": "transport_failed"}]
             )
         )
         for terminal in ("transport_failed", "transport_finished"):
             self.assertIsNone(
-                sample.pending_open(
+                sample.pending_request(
                     [flush, {"source": "transport", "phase": terminal}, enter]
                 )
             )
-        self.assertIsNone(sample.pending_open([{**flush, "host_pid": True}]))
-        self.assertIsNone(sample.pending_open([{**flush, "command": "close"}]))
+        self.assertIsNone(sample.pending_request([{**flush, "host_pid": True}]))
+        self.assertIsNone(sample.pending_request([{**flush, "command": "close"}]))
+
+    def test_batch_needs_its_own_response_and_never_replaces_an_older_open(self):
+        flush = {
+            "source": "transport",
+            "phase": "stdin_flushed",
+            "command": "open",
+            "host_pid": 12,
+            "request_id": 2,
+        }
+        batch = {**flush, "command": "batch", "request_id": 3}
+        events = [flush, batch]
+        self.assertEqual(sample.pending_request(events), (12, 2, "open"))
+        events.append({**flush, "phase": "response_received"})
+        events.append({**batch, "phase": "response_received", "host_pid": 13})
+        self.assertEqual(sample.pending_request(events), (12, 3, "batch"))
+        events.append({**batch, "phase": "response_received"})
+        self.assertIsNone(sample.pending_request(events))
 
     def test_completed_open_is_rechecked_before_sampling(self):
         flush = {
@@ -98,7 +118,14 @@ class OpenSampleTests(unittest.TestCase):
             ):
                 sample.watch(app, Path("/host"), directory, "nonce", stop)
             run.assert_not_called()
-            self.assertEqual(list(Path(directory).iterdir()), [])
+            coverage = json.loads(
+                (Path(directory) / "request-sampler.json").read_text()
+            )
+            self.assertEqual(coverage["completedDuringRecheck"], 1)
+            self.assertEqual(
+                coverage["longestObservedMs"], {"open": 3000, "batch": None}
+            )
+            self.assertEqual(coverage["sampleAttempts"], 0)
 
     def test_samples_each_slow_request_once_with_separate_evidence(self):
         first = {
@@ -114,7 +141,7 @@ class OpenSampleTests(unittest.TestCase):
             "host_pid": 12,
             "request_id": 2,
         }
-        second = {**first, "request_id": 6}
+        second = {**first, "request_id": 6, "command": "batch"}
         row = {"pid": 12, "started": "start", "executable": "/host"}
         app = SimpleNamespace(pid=11, poll=lambda: None)
         stop = SimpleNamespace(
@@ -154,7 +181,7 @@ class OpenSampleTests(unittest.TestCase):
                 2,
             )
             self.assertEqual(
-                json.loads((Path(directory) / "open-stall-sample-6.json").read_text())[
+                json.loads((Path(directory) / "batch-stall-sample-6.json").read_text())[
                     "requestId"
                 ],
                 6,
@@ -405,7 +432,11 @@ class OpenSampleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with patch.object(sample.subprocess, "run") as run:
                 sample.watch(app, Path("/host"), directory, "nonce", stop)
-            self.assertEqual(list(Path(directory).iterdir()), [])
+            coverage = json.loads(
+                (Path(directory) / "request-sampler.json").read_text()
+            )
+            self.assertEqual(coverage["polls"], 0)
+            self.assertEqual(coverage["sampleAttempts"], 0)
             run.assert_not_called()
 
     def test_reports_failed_process_listing(self):
