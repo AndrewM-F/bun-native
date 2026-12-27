@@ -220,10 +220,20 @@ Since June 2023 the CA/Browser Forum requires the private key of a publicly trus
 
 An EV certificate or Trusted Signing gives immediate SmartScreen reputation; an OV certificate builds reputation with downloads. Neither has been tested here.
 
+### Windows MSIX packaging control
+
+On hosted Windows x64, shard 1 also uses the throwaway identity to package the
+signed Solid AOT application and GPUI host with the Windows SDK. It verifies
+the package signature, unpacks it and compares both executable hashes with
+the signed inputs. The artifact contains `signed-template/msix.json` with
+the SDK versions and hashes. This check does not install or activate an MSIX,
+publish a package or use production credentials. The supported Windows
+installer remains the ZIP with its PowerShell install script.
+
 ### Still not covered by any identity
 
 - A macOS `.app` bundle that holds the release itself, `.pkg` installers, Finder drag-and-drop installation and a Gatekeeper run on a downloaded (quarantined) image. The disk image holds the bundle and `install.sh`, and `integrate` creates an unsigned script wrapper `.app` locally.
-- MSI or MSIX packages, `.lnk` shortcuts and replacing a running Windows executable.
+- MSI packages, MSIX installation and activation, `.lnk` shortcuts and replacing a running Windows executable.
 - Linux `.deb`, AppImage and package-repository signatures; the tar.gz with `install.sh` is the supported Linux platform installer.
 - Clean physical machines; the CI evidence is from hosted runners.
 

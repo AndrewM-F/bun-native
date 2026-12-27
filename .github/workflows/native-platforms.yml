@@ -970,6 +970,10 @@ jobs:
           Copy-Item -LiteralPath $second (Join-Path $evidence 'update-2.json')
           "SIGNED_INSTALLER=$installer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "SIGNED_SECOND_UPDATE=$second" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Round-trip the signed Windows template through MSIX
+        if: ${{ matrix.shard == 1 && runner.os == 'Windows' && !cancelled() && steps.signed-template.outcome == 'success' && env.SIGNING_KIND == 'throwaway' }}
+        timeout-minutes: 4
+        run: ./scripts/quality/windows-msix-template.ps1
       - name: Notarize and staple the template disk image when Apple credentials exist (#249)
         if: ${{ matrix.shard == 1 && runner.os == 'macOS' && (!cancelled() && steps.signed-template.outcome == 'success') }}
         timeout-minutes: 50
