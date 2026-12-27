@@ -307,6 +307,11 @@ static NSDictionary *inspect(CGPoint point) {
     return evidence;
 }
 
+static BOOL tracked_position(CGPoint point, NSInteger after) {
+    CGPoint at;
+    return session_moves(&at) > after && fabs(at.x - point.x) <= 2 && fabs(at.y - point.y) <= 2;
+}
+
 /// Waits until the session has tracked a move past `after` that ends within
 /// two points of `point`, reposting that same position every 100 ms. A
 /// session whose tracking starts after the posted motion (a 65-item session
@@ -316,8 +321,7 @@ static NSInteger track_to(CGPoint point, NSInteger after) {
     NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + Wait / (double)NSEC_PER_SEC;
     for (NSInteger reposts = 0;; reposts++) {
         for (int poll = 0; poll < 4; poll++) {
-            CGPoint at;
-            if (session_moves(&at) > after && fabs(at.x - point.x) <= 2 && fabs(at.y - point.y) <= 2)
+            if (tracked_position(point, after))
                 return reposts;
             pause_ms(25);
         }
@@ -395,21 +399,19 @@ static NSDictionary *command(NSString *line) {
             fail(@"AppKit did not deliver the source mouse-down or begin a dragging session");
         }
         dragging = YES;
-        // Leave the source by a few points so AppKit tracks a drag.
+        // A large offer can still be starting when the initial motion is
+        // posted. Confirm the last in-source position before crossing (#683).
+        CGPoint inside = start;
         for (int step = 1; step <= 3; step++) {
-            post_mouse(kCGEventLeftMouseDragged, CGPointMake(start.x + 4 * step, start.y));
+            inside.x = start.x + 4 * step;
+            post_mouse(kCGEventLeftMouseDragged, inside);
             pause_ms(20);
         }
-        // Diagnostic only. Confirm AppKit has tracked the last position inside
-        // the source before crossing into the independent destination.
         NSInteger priorMoves = session_moves(NULL);
-#ifdef TRACK_BEFORE_CROSSING
-        NSInteger sourceReposts = track_to(CGPointMake(start.x + 12, start.y), 0);
-#else
-        NSInteger sourceReposts = 0;
-#endif
+        NSInteger sourceReposts = track_to(inside, 0);
         NSInteger reposts = drag_to(point);
-        return @{@"priorMoves": @(priorMoves), @"sourceReposts": @(sourceReposts), @"entered": @YES, @"legacyFilenames": @(legacyFilenames),
+        return @{@"priorMoves": @(priorMoves), @"sourceReposts": @(sourceReposts),
+            @"entered": @YES, @"legacyFilenames": @(legacyFilenames),
             @"screenPoint": @[@(point.x), @(point.y)], @"sessionMoves": @(session_moves(NULL)),
             @"reposts": @(reposts)};
     }

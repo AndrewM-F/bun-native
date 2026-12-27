@@ -66,6 +66,13 @@ int main(void) {
             fprintf(stderr, "Second session movement was not recorded\n");
             return 5;
         }
+        if (!tracked_position(CGPointMake(120, 150), 0) ||
+            tracked_position(CGPointMake(120, 150), 1) ||
+            tracked_position(CGPointMake(124, 150), 0) ||
+            tracked_position(CGPointMake(120, 154), 0)) {
+            fprintf(stderr, "Source tracking accepted stale movement or an earlier drag step\n");
+            return 8;
+        }
         NSDictionary *bounds = CFBridgingRelease(CGRectCreateDictionaryRepresentation(
             CGRectMake(100, 100, 80, 80)));
         NSMutableArray *windows = [NSMutableArray array];
