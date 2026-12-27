@@ -506,6 +506,36 @@ jobs:
         run: |
           python -m unittest tests.quality.test_native_baseline.ProvenanceTests.test_sigterm_after_wait_lock_acquisition_does_not_strand_child -v
           python scripts/quality/baseline-signal-lock-control.py --output "$RUNNER_TEMP/baseline-signal-lock.json"
+      - name: Replay the unchanged cancellation test at the CPython wait boundary
+        run: |
+          set -euo pipefail
+          python --version
+          root=$(mktemp -d "$RUNNER_TEMP/schedule.XXXXXXXX")
+          mkdir "$root"/{before,after,probe}
+          git archive fe9c52186c761b4d5bae1fc241c5f56fb7c032ab scripts/quality tests/quality/test_native_baseline.py | tar x -C "$root/before"
+          git archive HEAD scripts/quality | tar x -C "$root/after"
+          cp -r "$root/before/tests" "$root/after/"
+          cp scripts/quality/baseline-wait-schedule.py "$root/probe/sitecustomize.py"
+          export PYTHONPATH="$root/probe"
+          for version in before after; do
+            cd "$root/$version"
+            echo '7b3453b751485d9ebb69398e1e36dd2115b38d93dbdc68ae5aee653a1caa48c1  tests/quality/test_native_baseline.py' | sha256sum -c -
+            sha256sum scripts/quality/native_harness/native_baseline.py
+            export SCHEDULE_TRACE="$root/$version.trace"
+            outcome=0
+            python -m unittest tests.quality.test_native_baseline.ProvenanceTests.test_supervisor_sigterm_stops_and_reaps_the_running_trial -v > "$root/$version.log" 2>&1 || outcome=$?
+            cat "$root/$version.log" "$SCHEDULE_TRACE"
+            grep -q 'lock held: True' "$SCHEDULE_TRACE"
+            if [[ $version == before ]]; then
+              test "$outcome" = 1
+              grep -Fq 'supervisor.communicate(timeout=5)' "$root/$version.log"
+              grep -q '^subprocess.TimeoutExpired:' "$root/$version.log"
+              grep -q 'line 295 in run_trial' "$SCHEDULE_TRACE"
+            else
+              test "$outcome" = 0
+              grep -qx OK "$root/$version.log"
+            fi
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
