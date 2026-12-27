@@ -98,7 +98,10 @@ and UI return markers can appear in either order because they run concurrently. 
 marker. A missing reader record does not distinguish a blocked read from failed
 trace setup. This synchronous, opt-in trace can affect timing; the normal smoke
 timeout and assertions remain unchanged. The `native-architectures` manual
-workflow's `macos-batch-trace` input enables and verifies it on macOS x64.
+workflow's `macos-batch-trace` input enables it on macOS x64 for both development
+(`batch-trace.jsonl`) and inspected AOT (`aot-batch-trace.jsonl`). Each trace
+must match its own native host PID, nonce and three windows. Verification
+checks both mount and update through writer flush in each window.
 
 ## Bounds, errors and verification
 

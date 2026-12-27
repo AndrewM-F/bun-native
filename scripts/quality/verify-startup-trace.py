@@ -1,11 +1,57 @@
 """Require correlated startup milestones after a successful native smoke."""
 
 import json
+import os
 import sys
+from collections import Counter
 from pathlib import Path
 
 
-def verify(path):
+def verify_batches(path, host, windows):
+    """Three smoke windows each mount and update once. Writer and UI run concurrently."""
+    phases = {}
+    previous = -1
+    with Path(path).open() as stream:
+        for index, line in enumerate(stream, 1):
+            row = json.loads(line)
+            request, window = row["request_id"], row["window_id"]
+            elapsed = row["elapsed_ns"]
+            if (
+                index >= 256
+                or row["index"] != index
+                or row["stage"] != "batch-diagnostic"
+                or row["clock"] != "host_monotonic_relative"
+                or (row["nonce"], row["pid"]) != host
+                or type(request) is not int
+                or request <= 0
+                or type(window) is not int
+                or window not in windows
+                or not isinstance(elapsed, str)
+                or not elapsed.isdecimal()
+                or int(elapsed) < previous
+            ):
+                raise ValueError(f"Invalid batch trace record {index}")
+            previous = int(elapsed)
+            phases.setdefault((window, request), []).append(row["phase"])
+    if (
+        len(windows) != 3
+        or len({request for _, request in phases}) != 6
+        or Counter(w for w, _ in phases) != {w: 2 for w in windows}
+    ):
+        raise ValueError("Expected mount and update batches for three smoke windows")
+    for identity, events in phases.items():
+        # Sending the reply wakes the writer before the UI logs its return.
+        if (
+            events[:4]
+            != ["reader_received", "batch_dispatch", "batch_prepared", "batch_applied"]
+            or events.count("batch_reply_send_returned") != 1
+            or [event for event in events[4:] if event != "batch_reply_send_returned"]
+            != ["writer_enter", "writer_flushed"]
+        ):
+            raise ValueError(f"Incomplete or out-of-order batch {identity}: {events}")
+
+
+def verify(path, batch_path=None):
     rows = [json.loads(line) for line in Path(path).read_text().splitlines()]
     native = [
         row
@@ -41,6 +87,14 @@ def verify(path):
             for row in rows
         )
         if returned and logger:
+            if batch_path:
+                windows = {
+                    row["window_id"]
+                    for row in native
+                    if row.get("phase") == "open_window_returned"
+                    and (row.get("nonce"), row.get("pid")) == identity[:2]
+                }
+                verify_batches(batch_path, identity[:2], windows)
             return
     raise ValueError(
         "Matching host startup, window-open and logger evidence is required"
@@ -50,4 +104,4 @@ def verify(path):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("Expected a native JSONL evidence path")
-    verify(sys.argv[1])
+    verify(sys.argv[1], os.environ.get("BUN_NATIVE_BATCH_TRACE"))
