@@ -103,7 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           round=0
-          for variant in before after after before; do
+          for variant in after before before after; do
             round=$((round + 1))
             bun tests/native/macos-drag-appkit-control.ts "$RUNNER_TEMP/drag-target" "$RUNNER_TEMP/drag-source-$variant" "$RUNNER_TEMP/control-results-$round-$variant.json" 100
           done
