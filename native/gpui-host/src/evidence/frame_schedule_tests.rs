@@ -36,6 +36,7 @@ pub(super) fn make_log(enabled: bool) -> (TemporaryLog, Evidence) {
         presentation_records: 0,
         started: Instant::now(),
         batch_paint_trace: false,
+        ime_records: enabled.then_some(0),
     };
     (
         TemporaryLog(path),
@@ -192,4 +193,27 @@ fn batch_and_paint_share_a_producer_clock_only_when_requested() {
             assert!(elapsed(&records[0]) <= elapsed(&records[1]));
         }
     }
+}
+
+#[test]
+fn ime_trace_limits_callbacks_and_preserves_range_units() {
+    let window = WindowId::try_from(1).unwrap();
+    let node = NodeId::try_from(2).unwrap();
+    let (off, disabled) = make_log(false);
+    disabled.ime_callback(window, node, "unmark", None, None);
+    assert!(std::fs::read(&off.0).unwrap().is_empty());
+    let (file, enabled) = make_log(true);
+    for _ in 0..140 {
+        enabled.ime_callback(window, node, "mark", Some(&(0..3)), Some(&(0..1)));
+    }
+    let text = std::fs::read_to_string(&file.0).unwrap();
+    let rows: Vec<Value> = text
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(rows.len(), 129);
+    assert_eq!(rows[0]["marked_bytes"], json!({"start":0,"end":3}));
+    assert_eq!(rows[0]["requested_utf16"], json!({"start":0,"end":1}));
+    assert_eq!(rows[128]["action"], "record_limit");
+    assert!(rows[128].get("marked_bytes").is_none());
 }

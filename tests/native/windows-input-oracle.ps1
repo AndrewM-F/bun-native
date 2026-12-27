@@ -14,7 +14,8 @@
 param(
   [Parameter(Mandatory = $true)][ValidateSet('foreground', 'key', 'ime', 'imestate')][string]$Command,
   [Parameter(Mandatory = $true)][string]$Title,
-  [string]$Argument = ''
+  [string]$Argument = '',
+  [switch]$TraceIme
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3.0
@@ -147,10 +148,19 @@ switch ($Command) {
     $inputs.Add([BunNativeInput]::Key([uint16]$vk, $true, $isExtended))
     if ($shift) { $inputs.Add([BunNativeInput]::Key(0x10, $true, $false)) }
     if ($insert) { $inputs.Add([BunNativeInput]::Key(0x2D, $true, $true)) }
+    if ($TraceIme) { $before = Get-ImeState }
     if ([BunNativeInput]::GetForegroundWindow() -ne $window) { throw 'The foreground window changed before input' }
     $sent = [BunNativeInput]::Send($inputs.ToArray())
     if ($sent -ne $inputs.Count) { throw "SendInput inserted $sent of $($inputs.Count) events" }
-    ConvertTo-Json -Compress -InputObject ([ordered]@{ key = $Argument; method = 'SendInput'; events = $sent })
+    $result = [ordered]@{ key = $Argument; method = 'SendInput'; events = $sent }
+    if ($TraceIme) {
+      $result['hostPid'] = $process
+      $result['thread'] = $thread
+      $result['before'] = $before
+      $result['afterSend'] = Get-ImeState
+      $result['stillForeground'] = [BunNativeInput]::GetForegroundWindow() -eq $window
+    }
+    ConvertTo-Json -Compress -Depth 4 -InputObject $result
   }
   'ime' {
     if ($Argument -notmatch '^[0-9A-Fa-f]{8}$') { throw 'A keyboard layout identifier such as 00000412 is required' }

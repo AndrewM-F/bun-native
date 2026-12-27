@@ -13,7 +13,7 @@
  */
 import { createApplication, type NativeNode } from '@bun-native/core'
 import assert from 'node:assert/strict'
-import { statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 
 const output = process.env['BUN_NATIVE_IME_EVIDENCE']
@@ -109,6 +109,24 @@ if (mac) {
   record('inputSource', selected)
   assert.equal(selected.selected.id, KOREAN_SOURCE)
 }
+// The host and fixture append to one ordered log. The native records carry
+// pre-edit ranges, while the public events carry the resulting fixture value.
+const trace = join(output, 'composition.jsonl')
+const nonce = crypto.randomUUID()
+if (!mac) {
+  process.env['BUN_NATIVE_EVIDENCE_LOG'] = trace
+  process.env['BUN_NATIVE_EVIDENCE_NONCE'] = nonce
+  process.env['BUN_NATIVE_IME_TRACE'] = '1'
+}
+let windowsHost: number | undefined
+let stepIndex = 0
+function mark(phase: string, data: unknown) {
+  if (!mac)
+    appendFileSync(
+      trace,
+      JSON.stringify({ nonce, type: 'ime_fixture', stepIndex, phase, data }) + '\n'
+    )
+}
 const app = await createApplication({ executable: host })
 try {
   const window = await app.openWindow({ title: TITLE, width: 420, height: 160 })
@@ -126,12 +144,24 @@ try {
     return node
   })
   const values: string[] = []
-  window.onInput(input, (event) => void values.push(event.value))
+  window.onInput(input, (event) => {
+    values.push(event.value)
+    if (values.length <= 128)
+      mark('input', { value: event.value.slice(0, 64), focused: focused === input })
+  })
   await waitFor(() => focused === input, 'initial input focus')
 
   const pid = mac ? await hostPid() : ''
-  const press = (key: string) =>
-    run(oracle(mac ? ['key', pid, key] : ['key', TITLE, '-Argument', key]))
+  const press = async (key: string) => {
+    if (mac) return run(oracle(['key', pid, key]))
+    stepIndex++
+    mark('press', { key, focused: focused === input })
+    const sent = await run(oracle(['key', TITLE, '-Argument', key, '-TraceIme']))
+    const state = JSON.parse(sent) as { hostPid: number }
+    mark('sent', state)
+    assert.equal(state.hostPid, windowsHost, 'same host received every key')
+    return sent
+  }
   if (mac) {
     await run(oracle(['activate', pid]))
     // A fresh process reads the system's current source with the host in front.
@@ -139,7 +169,9 @@ try {
     record('inputSourceWithHostFrontmost', current)
     assert.equal(current.id, KOREAN_SOURCE, 'the Korean input mode is still selected')
   } else {
-    await run(oracle(['foreground', TITLE]))
+    const owner = JSON.parse(await run(oracle(['foreground', TITLE]))) as { process: number }
+    windowsHost = owner.process
+    assert(Number.isSafeInteger(windowsHost) && windowsHost > 0)
     let state = JSON.parse(await run(oracle(['ime', TITLE, '-Argument', KOREAN_LAYOUT]))) as {
       after: { language: string; open: number | null; conversionMode: number | null }
     }
@@ -188,6 +220,30 @@ try {
   if (mac && previousSource) await run(oracle(['select', previousSource])).catch(() => '')
   await app.shutdown()
   await app.closed
+}
+if (!mac) {
+  const callbacks = readFileSync(trace, 'utf8')
+    .trim()
+    .split('\n')
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          type: string
+          pid: number
+          nonce: string
+          action: string
+          index: number
+        }
+    )
+    .filter((row) => row.type === 'ime_callback')
+  assert(callbacks.length > 0 && callbacks.length <= 128, 'complete host composition trace')
+  for (const [index, row] of callbacks.entries()) {
+    assert.equal(row.nonce, nonce)
+    assert.equal(row.pid, windowsHost)
+    assert.equal(row.index, index)
+    assert(['mark', 'replace', 'unmark'].includes(row.action))
+  }
+  record('imeCallbacks', callbacks.length)
 }
 assert(Object.values(app.diagnostics).every((count) => count === 0))
 writeFileSync(

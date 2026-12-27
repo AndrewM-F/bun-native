@@ -297,6 +297,8 @@ impl NativeView {
                         }
                     } else {
                         let binding = InputBinding {
+                            #[cfg(target_os = "windows")]
+                            evidence: self.evidence.clone(),
                             state: Rc::downgrade(&self.state),
                             window_id: self.window_id,
                             node_id,
