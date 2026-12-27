@@ -566,6 +566,7 @@ impl Session {
             width,
             height,
         } = request;
+        crate::batch_trace::point("open_dispatch", id, window_id);
         self.evidence.startup("open_dispatched", id, window_id);
         if self.windows.borrow().len() >= MAX_WINDOWS {
             self.error(

@@ -7,8 +7,9 @@ from collections import Counter
 from pathlib import Path
 
 
-def verify_batches(path, host, windows):
+def verify_requests(path, host, opens):
     """Three smoke windows each mount and update once. Writer and UI run concurrently."""
+    windows = {window for window, _ in opens}
     phases = {}
     previous = -1
     with Path(path).open() as stream:
@@ -33,11 +34,17 @@ def verify_batches(path, host, windows):
                 raise ValueError(f"Invalid batch trace record {index}")
             previous = int(elapsed)
             phases.setdefault((window, request), []).append(row["phase"])
-    if (
-        len(windows) != 3
-        or len({request for _, request in phases}) != 6
-        or Counter(w for w, _ in phases) != {w: 2 for w in windows}
-    ):
+    if len(opens) != 3 or len(windows) != 3 or len({r for _, r in phases}) != 9:
+        raise ValueError("Expected three opens and six distinct batches")
+    for identity in opens:
+        if phases.pop(identity, None) != [
+            "reader_received",
+            "open_dispatch",
+            "writer_enter",
+            "writer_flushed",
+        ]:
+            raise ValueError(f"Incomplete or out-of-order open {identity}")
+    if Counter(w for w, _ in phases) != {w: 2 for w in windows}:
         raise ValueError("Expected mount and update batches for three smoke windows")
     for identity, events in phases.items():
         # Sending the reply wakes the writer before the UI logs its return.
@@ -88,13 +95,13 @@ def verify(path, batch_path=None):
         )
         if returned and logger:
             if batch_path:
-                windows = {
-                    row["window_id"]
+                opens = [
+                    (row["window_id"], row["request_id"])
                     for row in native
                     if row.get("phase") == "open_window_returned"
                     and (row.get("nonce"), row.get("pid")) == identity[:2]
-                }
-                verify_batches(batch_path, identity[:2], windows)
+                ]
+                verify_requests(batch_path, identity[:2], opens)
             return
     raise ValueError(
         "Matching host startup, window-open and logger evidence is required"

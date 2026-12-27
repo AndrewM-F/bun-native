@@ -147,7 +147,8 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
                 Err(_) => Incoming::InvalidFrame,
             };
             if let Incoming::Command(command) = &incoming
-                && let Command::Batch { id, window_id, .. } = command.command()
+                && let Command::Batch { id, window_id, .. } | Command::Open { id, window_id, .. } =
+                    command.command()
             {
                 crate::batch_trace::point("reader_received", *id, *window_id);
             }
@@ -185,22 +186,24 @@ pub(crate) fn connect() -> (Receiver<Incoming>, EventSink) {
     )
 }
 
-/// Trace only batch acknowledgements while preserving the writer's result.
+/// Trace open and batch acknowledgements while preserving the writer's result.
 fn write_event(
     writer: &mut EventWriter,
     output: &mut impl io::Write,
     event: &Event,
     trace: impl Fn(&'static str, RequestId, WindowId),
 ) -> Result<(), ProtocolError> {
-    let batch = match event {
-        Event::Applied { id, window_id, .. } => Some((*id, *window_id)),
+    let request = match event {
+        Event::Applied { id, window_id, .. } | Event::Opened { id, window_id, .. } => {
+            Some((*id, *window_id))
+        }
         _ => None,
     };
-    if let Some((id, window_id)) = batch {
+    if let Some((id, window_id)) = request {
         trace("writer_enter", id, window_id);
     }
     let result = writer.write(output, event);
-    if let Some((id, window_id)) = batch {
+    if let Some((id, window_id)) = request {
         trace(
             if result.is_ok() {
                 "writer_flushed"
@@ -235,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn batch_writer_traces_success_and_write_or_flush_failure() {
+    fn request_writer_traces_success_and_write_or_flush_failure() {
         use std::cell::RefCell;
         use std::io::Write;
 
@@ -256,37 +259,47 @@ mod tests {
         }
         let id = RequestId::try_from(3).unwrap();
         let window = WindowId::try_from(1).unwrap();
-        let event = Event::Applied {
-            id,
-            window_id: window,
-            tree_revision: 1,
-        };
-        let records = RefCell::new(Vec::new());
-        let trace = |phase, request, target| records.borrow_mut().push((phase, request, target));
-        let mut bytes = Vec::new();
-        write_event(&mut EventWriter::default(), &mut bytes, &event, trace).unwrap();
-        assert_eq!(
-            records.take(),
-            vec![("writer_enter", id, window), ("writer_flushed", id, window)]
-        );
-        assert_eq!(bytes.last(), Some(&b'\n'));
-        for fail_flush in [false, true] {
-            assert!(
-                write_event(
-                    &mut EventWriter::default(),
-                    &mut Fails { fail_flush },
-                    &event,
-                    trace
-                )
-                .is_err()
-            );
+        for event in [
+            Event::Applied {
+                id,
+                window_id: window,
+                tree_revision: 1,
+            },
+            Event::Opened {
+                id,
+                window_id: window,
+                root_id: bun_native_protocol::NodeId::try_from(1).unwrap(),
+                tree_revision: 0,
+            },
+        ] {
+            let records = RefCell::new(Vec::new());
+            let trace =
+                |phase, request, target| records.borrow_mut().push((phase, request, target));
+            let mut bytes = Vec::new();
+            write_event(&mut EventWriter::default(), &mut bytes, &event, trace).unwrap();
             assert_eq!(
                 records.take(),
-                vec![("writer_enter", id, window), ("writer_failed", id, window)]
+                vec![("writer_enter", id, window), ("writer_flushed", id, window)]
             );
+            assert_eq!(bytes.last(), Some(&b'\n'));
+            for fail_flush in [false, true] {
+                assert!(
+                    write_event(
+                        &mut EventWriter::default(),
+                        &mut Fails { fail_flush },
+                        &event,
+                        trace
+                    )
+                    .is_err()
+                );
+                assert_eq!(
+                    records.take(),
+                    vec![("writer_enter", id, window), ("writer_failed", id, window)]
+                );
+            }
+            write_event(&mut EventWriter::default(), &mut Vec::new(), &ack(7), trace).unwrap();
+            assert!(records.take().is_empty());
         }
-        write_event(&mut EventWriter::default(), &mut Vec::new(), &ack(7), trace).unwrap();
-        assert!(records.take().is_empty());
     }
 
     #[test]
