@@ -1,0 +1,219 @@
+"""Enable a source-pinned native Windows trim build for disposable diagnostics."""
+
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+
+def patch_exact(original, expected, marker, replacement):
+    if hashlib.sha256(original).hexdigest() != expected or original.count(marker) != 1:
+        raise ValueError("Unexpected pinned source or ambiguous marker")
+    return original.replace(marker, replacement, 1)
+
+
+def modify_spawn(original):
+    marker = b"      const linked = spawnSync(compiler, [...request.first, ...rewritten, ...request.last], {"
+    replacement = rb"""      const linkArgs = [...request.first, ...rewritten, ...request.last];
+      let spawnArgs = linkArgs;
+      if (process.platform === "win32" && isCoff) {
+        const boundary = linkArgs.indexOf("/link");
+        if (boundary < 0 || boundary !== linkArgs.lastIndexOf("/link"))
+          throw new BuildError("expected one Windows linker boundary");
+        const quote = (arg: string) => {
+          if (/[\r\n\0]/.test(arg)) throw new BuildError("invalid response-file argument");
+          return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/g, '$1$1') + '"';
+        };
+        const driverResponse = join(work, `${request.name}.driver-arguments.rsp`);
+        const linkerResponse = join(work, `${request.name}.linker-arguments.rsp`);
+        if (linkerResponse.includes(",")) throw new BuildError("response path contains a comma");
+        writeFileSync(driverResponse, linkArgs.slice(0, boundary).map(quote).join("\n") + "\n");
+        writeFileSync(linkerResponse, linkArgs.slice(boundary + 1).map(quote).join("\n") + "\n");
+        spawnArgs = [`@${driverResponse}`, `/clang:-Wl,@${linkerResponse}`];
+        if (process.env.RUNNER_TEMP) writeFileSync(join(process.env.RUNNER_TEMP, `canary-trim-${request.name}-invocation.json`), JSON.stringify({ count: linkArgs.length, characters: linkArgs.reduce((n, arg) => n + arg.length, 0), driverCount: boundary, linkerCount: linkArgs.length - boundary - 1 }));
+      }
+      const linked = spawnSync(compiler, spawnArgs, {"""
+    return patch_exact(
+        original,
+        "1ede9c93d05ffae3e35fa465161205d6239de963486780a0f2f41188cf966f09",
+        marker,
+        replacement,
+    )
+
+
+CHANGES = {
+    "scripts/build/aot.ts": (
+        "378856d99a414ab544dbd7ed0e2146c0469fd22c0a5136d694c15577fb23d51e",
+        (
+            (
+                'import { resolve } from "node:path";',
+                'import { relative, resolve } from "node:path";',
+            ),
+            ("`${crateOf(src)}=${src}`", "`${crateOf(src)}=${relative(cfg.cwd, src)}`"),
+        ),
+    ),
+    "src/codegen/builtins/index.ts": (
+        "bcf3d833652cfcd6bb71c37c3d976c9f2795628e5566cbb541385f141b667d25",
+        (
+            (
+                "bindgenSources: listOf(sources).sort(compareBytes),",
+                'bindgenSources: listOf(sources).map(source => { const at = source.indexOf("="); return source.slice(0, at + 1) + resolve(source.slice(at + 1)); }).sort(compareBytes),',
+            ),
+        ),
+    ),
+    "scripts/build/codegen.ts": (
+        "e54421eb92dfe1a5fe270f5d51940399eef6ba872ea0ac6a8a5c1db696ce10a7",
+        (
+            (
+                "`${crates.get(src)}=${src}`",
+                "`${crates.get(src)}=${relative(cfg.cwd, src)}`",
+            ),
+        ),
+    ),
+    "src/codegen/bindgen.ts": (
+        "0ee01d998363b21689ad8d6f51c93e6789ecef191105a359b1c5465e2cc5d764",
+        (
+            (
+                "  .filter(source => source.length > 0)\n  .sort();",
+                '  .filter(source => source.length > 0)\n  .map(source => { const at = source.indexOf("="); return source.slice(0, at + 1) + path.resolve(source.slice(at + 1)); })\n  .sort();',
+            ),
+        ),
+    ),
+}
+
+
+def changes_for(root):
+    changes = {}
+    for name, (expected, replacements) in CHANGES.items():
+        path = root / name
+        original = path.read_bytes()
+        if hashlib.sha256(original).hexdigest() != expected:
+            raise ValueError(f"Unexpected upstream source identity: {name}")
+        changed = original.decode("utf-8")
+        for old, new in replacements:
+            if changed.count(old) != 1:
+                raise ValueError(f"Expected exactly one replacement in {name}")
+            changed = changed.replace(old, new)
+        changes[name] = (original, changed.encode("utf-8"))
+    return changes
+
+
+def modify_neutral_objects(original):
+    if hashlib.sha256(original).hexdigest() != "f911f5a3bd16e7fe0e1c86ec523f651483e342a103abc0f8fbcc2e20b6498619":
+        raise ValueError("Unexpected pinned COFF object parser")
+    marker = b"""    } else if (machine !== 0x8664 && machine !== 0xaa64) return undefined;
+    return new CoffObject(fd, base, header);"""
+    if original.count(marker) != 1:
+        raise ValueError("Expected exactly one COFF machine guard")
+    replacement = b"""    } else if (machine === 0) {
+      // Neutral COFF is supported only for data sections without relocations.
+      const count = header.readUInt16LE(2);
+      const tableAt = 20 + header.readUInt16LE(16);
+      if (count === 0 || tableAt + count * 40 > size) return undefined;
+      const table = readAt(fd, base + tableAt, count * 40);
+      for (let at = 0; at < table.length; at += 40) {
+        if (table.readUInt16LE(at + 32) !== 0 || (table.readUInt32LE(at + 36) & 0x20000020) !== 0)
+          return undefined;
+      }
+    } else if (machine !== 0x8664 && machine !== 0xaa64) return undefined;
+    return new CoffObject(fd, base, header);"""
+    return original.replace(marker, replacement)
+
+
+# oven-sh/bun b6d1433734cd3f66cfcc57f3037f2bad55a58264
+PATCH = b'--- a/src/win/core.c\n+++ b/src/win/core.c\n@@ -459,7 +459,7 @@ int uv_backend_timeout(const uv_loop_t* loop) {\n }\n \n \n-static void uv__poll(uv_loop_t* loop, DWORD timeout) {\n+__declspec(noinline) static void uv__poll(uv_loop_t* loop, DWORD timeout) {\n   uv__loop_internal_fields_t* lfields;\n   BOOL success;\n   uv_req_t* req;\n'
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: prepare.py BUN_SOURCE MANIFEST")
+    workspace = Path(os.environ.get("GITHUB_WORKSPACE", ".")).resolve(strict=True)
+    temp = Path(os.environ.get("RUNNER_TEMP", ".")).resolve(strict=True)
+    root = Path(sys.argv[1]).resolve(strict=True)
+    manifest = Path(sys.argv[2]).resolve()
+    if (
+        os.name != "nt"
+        or os.environ.get("GITHUB_ACTIONS") != "true"
+        or root != workspace / "bun-source"
+    ):
+        raise ValueError("Control requires the disposable Windows Actions checkout")
+    if manifest.parent != temp or manifest.exists():
+        raise ValueError("Unexpected manifest path")
+    paths = {
+        "config": root / "scripts/build/config.ts",
+        "linker": root / "scripts/build/trim/linker-coff.ts",
+        "objects": root / "scripts/build/trim/coff-objects.ts",
+        "spawn": root / "scripts/build/trim/link.ts",
+    }
+    original = {name: path.read_bytes() for name, path in paths.items()}
+    config = patch_exact(
+        original["config"],
+        "9741dea6b0247e95401ec67f188d22d4cb9160a0607f56b622e112936a221660",
+        b'      linksWithLld({ darwin, crossTarget }) &&\n      host.os !== "windows",',
+        b"      linksWithLld({ darwin, crossTarget }),",
+    )
+    linker = patch_exact(
+        original["linker"],
+        "2563d517c2f68f6c8a111db90895a62165a105ba4b6ca0c1ff5f8fd0e9faf606",
+        b'  const libraryFolders = [\n    ...getFlagValues("/libpath:"),',
+        b'  const libraryFolders = [\n    ...(process.platform === "win32" ? (process.env.LIB ?? "").split(";").filter(Boolean) : []),\n    ...getFlagValues("/libpath:"),',
+    )
+    objects = modify_neutral_objects(original["objects"])
+    adjusted = {
+        "config": config,
+        "linker": linker,
+        "objects": objects,
+        "spawn": modify_spawn(original["spawn"]),
+    }
+    for name, (before, after) in changes_for(root).items():
+        original[name], adjusted[name], paths[name] = before, after, root / name
+    webkit = "499846f18f75962fd6e2ba01065d00305ce72c4a"
+    archive = "b0369f7f02e3108f1c3122e81533ead9ab99b55eda74603c7b95a1665653f751"
+    deps = root / "scripts/build/deps"
+    assert f'WEBKIT_VERSION = "{webkit}"' in (deps / "webkit.ts").read_text()
+    assert f"{archive}  autobuild-{webkit}/bun-webkit-windows-amd64-lto-aot.tar.gz" in (deps / "webkit.sha256").read_text().splitlines()
+    variant = os.environ["VARIANT"]
+    assert variant in ("baseline", "noinline")
+    paths["libuv"] = deps / "libuv.ts"
+    original["libuv"] = paths["libuv"].read_bytes()
+    marker = b'    "patches/libuv/win-poll-no-reendgame-after-close.patch",\n'
+    candidate = patch_exact(
+        original["libuv"],
+        "41a30294437a2dcb4dc0fef635aa2625afea4ae87ae12a682f46f52fa84234c0",
+        marker,
+        marker + b'    "patches/libuv/win-poll-out-of-line.patch",\n',
+    )
+    patch_file = root / "patches/libuv/win-poll-out-of-line.patch"
+    assert not patch_file.exists()
+    adjusted["libuv"] = original["libuv"]
+    if variant == "noinline":
+        adjusted["libuv"] = candidate
+        assert hashlib.sha256(PATCH).hexdigest() == "0f9a4d9f6a917e6e7baa8193826b9f175939a5fda1bbed51ffd80be3adb09d1e"
+        patch_file.write_bytes(PATCH)
+    for name, path in paths.items():
+        path.write_bytes(adjusted[name])
+    manifest.write_text(
+        json.dumps(
+            {
+                "variant": variant,
+                "webkit": webkit,
+                "archive": archive,
+                "kind": "diagnostic-only: native Windows trimmable build",
+                "originalSha256": {
+                    name: hashlib.sha256(data).hexdigest()
+                    for name, data in original.items()
+                },
+                "adjustedSha256": {
+                    name: hashlib.sha256(data).hexdigest()
+                    for name, data in adjusted.items()
+                },
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+
+
+if __name__ == "__main__":
+    main()
