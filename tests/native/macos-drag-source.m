@@ -400,8 +400,16 @@ static NSDictionary *command(NSString *line) {
             post_mouse(kCGEventLeftMouseDragged, CGPointMake(start.x + 4 * step, start.y));
             pause_ms(20);
         }
+        // Diagnostic only. Confirm AppKit has tracked the last position inside
+        // the source before crossing into the independent destination.
+        NSInteger priorMoves = session_moves(NULL);
+#ifdef TRACK_BEFORE_CROSSING
+        NSInteger sourceReposts = track_to(CGPointMake(start.x + 12, start.y), 0);
+#else
+        NSInteger sourceReposts = 0;
+#endif
         NSInteger reposts = drag_to(point);
-        return @{@"entered": @YES, @"legacyFilenames": @(legacyFilenames),
+        return @{@"priorMoves": @(priorMoves), @"sourceReposts": @(sourceReposts), @"entered": @YES, @"legacyFilenames": @(legacyFilenames),
             @"screenPoint": @[@(point.x), @(point.y)], @"sessionMoves": @(session_moves(NULL)),
             @"reposts": @(reposts)};
     }
