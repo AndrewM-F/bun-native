@@ -138,7 +138,7 @@ def main():
         or root != workspace / "bun-source"
     ):
         raise ValueError("Control requires the disposable Windows Actions checkout")
-    if manifest.parent != temp or manifest.exists():
+    if manifest != temp / "runtime" / "manifest.json" or manifest.exists():
         raise ValueError("Unexpected manifest path")
     paths = {
         "config": root / "scripts/build/config.ts",
