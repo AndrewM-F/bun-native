@@ -92,6 +92,7 @@ if (iterations % 10 !== 0) throw new Error('iterations must be a multiple of 10'
 assert.equal(Bun.revision, toolchain.bun.revision, 'Use the checksum-pinned Bun compiler')
 const source = resolve(import.meta.dir, '../..')
 const output = values.output
+const controlHost = process.env['CONTROL_HOST']!
 const host = values.host
 if (!statSync(host).isFile()) throw new Error('The native host must be an existing file')
 mkdirSync(output) // Refuse to overwrite any previous comparison directory.
@@ -397,11 +398,12 @@ function workloadArguments(
   nonce: string,
   mode: Mode,
   calibration: boolean,
-  input = false
+  input = false,
+  selected = host
 ) {
   return [
     '--host',
-    host,
+    selected,
     '--output',
     path,
     '--nonce',
@@ -542,7 +544,7 @@ const report: Record<string, unknown> = {
 }
 const built: Built[] = []
 const builds: Record<string, unknown> = {}
-const launches: Launch[] = []
+const launches: (Launch & { selected: string })[] = []
 const calibrations: Record<string, unknown>[] = []
 const loads: Record<string, string> = {}
 const inputLaunches: InputLaunch[] = []
@@ -636,19 +638,20 @@ async function runInput(build: Built, name: string, trial: number) {
   console.log(JSON.stringify({ name, status: error ? 'failed' : 'passed', error, latency }))
 }
 
-async function run(build: Built, name: string, trial: number, warmup: boolean) {
+async function run(build: Built, name: string, trial: number, warmup: boolean, selected = host) {
   assert.deepEqual(await digest(build.argv.at(-1)!), build.artifact, 'Artifact changed')
   const path = join(launchesDirectory, `${name}.json`)
   const nonce = crypto.randomUUID()
   recordLoad(join(output, 'load-before-launch.jsonl'), loads, name, loadAverage)
   const processResult = await launch(
     name,
-    [...build.argv, ...workloadArguments(path, nonce, build.mode, false)],
+    [...build.argv, ...workloadArguments(path, nonce, build.mode, false, false, selected)],
     { BUN_NATIVE_EVIDENCE_LOG: undefined, BUN_NATIVE_EVIDENCE_NONCE: undefined }
   )
   const checked = childReport(build, path, nonce)
   const passed = processResult.exitCode === 0 && !checked.error
   launches.push({
+    selected,
     name,
     adapter: build.adapter,
     mode: build.mode,
@@ -730,37 +733,45 @@ try {
   }
   assert.deepEqual(await sourceFiles(), sourceBefore, 'Source changed during compilation')
 
+  const controlHash = await digest(controlHost)
+  assert.notEqual(nativeHost.sha256, controlHash.sha256)
+  report['controlHost'] = controlHash
+  for (const build of built)
+    await run(build, 'control-' + build.adapter + '-' + build.mode + '-first', 0, true, controlHost)
   // Trial 0: the first process launch of every freshly built artifact.
   for (const build of built) await run(build, `${build.adapter}-${build.mode}-first`, 0, true)
 
-  // Instrumented calibrations prove the identical native tree and renderer.
-  for (const build of built) {
-    const name = `${build.adapter}-${build.mode}-calibration`
-    const nonce = crypto.randomUUID()
-    const resultPath = join(output, `${name}.json`)
-    const evidencePath = join(output, `${name}.jsonl`)
-    const processResult = await launch(
-      name,
-      [...build.argv, ...workloadArguments(resultPath, nonce, build.mode, true)],
-      {
-        BUN_NATIVE_EVIDENCE_LOG: evidencePath,
-        BUN_NATIVE_EVIDENCE_NONCE: nonce,
-        ...(build.mode === 'development' ? { BUN_JSC_useDFGJIT: '0' } : {}),
-      }
-    )
-    const checked = childReport(build, resultPath, nonce)
-    if (processResult.exitCode !== 0 || checked.error)
-      throw new Error(`${name} failed: ${checked.error ?? `exit ${processResult.exitCode}`}`)
-    calibrations.push({
-      name,
-      adapter: build.adapter,
-      mode: build.mode,
-      report: await digest(resultPath),
-      nativeEvidence: await digest(evidencePath),
-      initial: checked.item!['initialNativePaint'],
-      final: checked.item!['finalNativePaint'],
-    })
-    console.log(JSON.stringify({ name, status: 'passed' }))
+  for (const selected of [host, controlHost]) {
+    // Instrumented calibrations prove the identical native tree and renderer.
+    for (const build of built) {
+      const name =
+        (selected === host ? '' : 'control-') + `${build.adapter}-${build.mode}-calibration`
+      const nonce = crypto.randomUUID()
+      const resultPath = join(output, `${name}.json`)
+      const evidencePath = join(output, `${name}.jsonl`)
+      const processResult = await launch(
+        name,
+        [...build.argv, ...workloadArguments(resultPath, nonce, build.mode, true, false, selected)],
+        {
+          BUN_NATIVE_EVIDENCE_LOG: evidencePath,
+          BUN_NATIVE_EVIDENCE_NONCE: nonce,
+          ...(build.mode === 'development' ? { BUN_JSC_useDFGJIT: '0' } : {}),
+        }
+      )
+      const checked = childReport(build, resultPath, nonce)
+      if (processResult.exitCode !== 0 || checked.error)
+        throw new Error(`${name} failed: ${checked.error ?? `exit ${processResult.exitCode}`}`)
+      calibrations.push({
+        name,
+        adapter: build.adapter,
+        mode: build.mode,
+        report: await digest(resultPath),
+        nativeEvidence: await digest(evidencePath),
+        initial: checked.item!['initialNativePaint'],
+        final: checked.item!['finalNativePaint'],
+      })
+      console.log(JSON.stringify({ name, status: 'passed' }))
+    }
   }
   assertEquivalentPaint(calibrations as { name: string; initial: unknown; final: unknown }[])
 
@@ -768,8 +779,21 @@ try {
     const offset = trial % built.length
     const rotated = [...built.slice(offset), ...built.slice(0, offset)]
     const ordered = trial % 2 ? rotated.reverse() : rotated
-    for (const build of ordered)
-      await run(build, `${build.adapter}-${build.mode}-${trial}`, trial, false)
+    for (const build of ordered) {
+      const name = `${build.adapter}-${build.mode}-${trial}`
+      const same = trial % 3 === 0
+      const controlFirst =
+        (trial + adapters.indexOf(build.adapter) + Number(build.mode === 'aot')) % 2 === 1
+      for (const control of [controlFirst, !controlFirst]) {
+        await run(
+          build,
+          control ? 'control-' + name : name,
+          trial,
+          false,
+          control && !same ? controlHost : host
+        )
+      }
+    }
   }
   for (let trial = 1; trial <= inputTrials; trial++) {
     const offset = trial % built.length
@@ -784,7 +808,8 @@ try {
     { bytes: nativeHost.bytes, sha256: nativeHost.sha256 },
     'Native host changed during trials'
   )
-  report['summary'] = summarize(launches)
+  assert.deepEqual(await digest(controlHost), controlHash)
+  report['summary'] = summarize(launches.filter((l) => !l.name.startsWith('control-')))
   if (inputTrials) report['inputLatency'] = summarizeInputLatency(inputLaunches)
   const failed = [...launches, ...inputLaunches]
     .filter((item) => item.status === 'failed')
