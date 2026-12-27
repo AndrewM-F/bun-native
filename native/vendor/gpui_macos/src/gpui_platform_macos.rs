@@ -140,3 +140,47 @@ unsafe impl RefEncode for NSRange {
 fn ns_string(string: &str) -> *mut AnyObject {
     Retained::autorelease_ptr(NSString::from_str(string)).cast()
 }
+
+thread_local! {
+    static TRACE: std::cell::RefCell<Option<Vec<(&'static str, std::time::Instant)>>> = const { std::cell::RefCell::new(None) };
+}
+
+struct InitSpan(&'static str);
+impl InitSpan {
+    fn start(name: &'static str) -> Self {
+        TRACE.with_borrow_mut(|t| {
+            if let Some(points) = t {
+                points.push((name, std::time::Instant::now()));
+            }
+        });
+        Self(name)
+    }
+}
+impl Drop for InitSpan {
+    fn drop(&mut self) {
+        TRACE.with_borrow_mut(|t| {
+            if let Some(points) = t {
+                points.push((self.0, std::time::Instant::now()));
+            }
+        });
+    }
+}
+
+pub fn trace_init<T>(f: impl FnOnce() -> T) -> T {
+    let Some(path) = std::env::var_os("BN_INIT_TRACE") else {
+        return f();
+    };
+    TRACE.set(Some(Vec::with_capacity(64)));
+    let start = std::time::Instant::now();
+    let result = f();
+    let elapsed = start.elapsed();
+    let mut log = format!("total {}\n", elapsed.as_nanos());
+    for (name, time) in TRACE.take().unwrap() {
+        log.push_str(&format!(
+            "{name} {}\n",
+            time.duration_since(start).as_nanos()
+        ));
+    }
+    std::fs::write(path, log).unwrap();
+    result
+}
