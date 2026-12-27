@@ -5,14 +5,17 @@
   "package": "crates/gpui_platform_linux",
   "workspace_manifest_sha256": "6d505a0b2f0154388b4101ef48c8a5a36ad24a45d1d8de46a4a668bd5f486607",
   "patched": [
+    "src/gpui_platform_linux.rs",
+    "src/linux.rs",
     "src/linux/platform.rs",
     "src/linux/wayland/window.rs",
-    "src/linux/x11/window.rs",
-    "src/linux.rs"
+    "src/linux/x11/client.rs",
+    "src/linux/x11/window.rs"
   ],
-  "added": ["src/linux/accesskit_delta.rs"],
+  "added": ["src/click_frame.rs", "src/linux/accesskit_delta.rs"],
   "patches": {
-    "migration.patch": "1f8c1c0df469153c79aafdf89f75d2d62156e75fd41cf73fd449ee2a0bc96ce8"
+    "migration.patch": "1f8c1c0df469153c79aafdf89f75d2d62156e75fd41cf73fd449ee2a0bc96ce8",
+    "click-frame.patch": "7e87f9f29351f08c0a04c3103739af7a9d7d8dfe527e90a320fbf47ae27e2b27"
   },
   "files": {
     "Cargo.toml": {
