@@ -11,6 +11,8 @@ pub mod context_menu;
 pub mod context_menu_spec;
 #[cfg(windows)]
 pub mod fs;
+#[cfg(windows)]
+pub mod ime_dispatch;
 pub mod names;
 #[cfg(windows)]
 pub mod process;

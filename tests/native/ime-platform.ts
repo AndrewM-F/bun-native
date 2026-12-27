@@ -232,6 +232,7 @@ if (!mac) {
           pid: number
           nonce: string
           action: string
+          wm_ime_composition_flags: number | null
           index: number
         }
     )
@@ -242,6 +243,14 @@ if (!mac) {
     assert.equal(row.pid, windowsHost)
     assert.equal(row.index, index)
     assert(['mark', 'replace', 'unmark'].includes(row.action))
+  }
+  // A result string and new marked text can share one WM_IME_COMPOSITION.
+  // Callbacks outside that dispatch (including a plain space) carry null.
+  const marked = callbacks.filter((row) => row.action === 'mark')
+  assert(marked.length > 0, 'observed a native marked-text callback')
+  for (const row of marked) {
+    const flags = row.wm_ime_composition_flags
+    assert(typeof flags === 'number' && (flags & 8) !== 0, 'GCS_COMPSTR dispatch for marked text')
   }
   record('imeCallbacks', callbacks.length)
 }

@@ -114,6 +114,27 @@ impl Evidence {
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn observe_ime(&self, id: WindowId, window: &gpui::Window) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if !self
+            .0
+            .as_ref()
+            .is_some_and(|log| log.borrow().ime_records.is_some())
+        {
+            return;
+        }
+        let attached = match HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(handle)) => {
+                bun_native_windows_services::ime_dispatch::observe(handle.hwnd.get(), id.get())
+            }
+            _ => false,
+        };
+        if !attached {
+            eprintln!("Bun Native IME dispatch observation unavailable");
+        }
+    }
+
     /// GPUI text callbacks, before mutation. Never include the replacement text.
     #[cfg(any(target_os = "windows", test))]
     pub(crate) fn ime_callback(
@@ -138,6 +159,12 @@ impl Evidence {
             "action": if index == LIMIT { "record_limit" } else { action },
         });
         if index < LIMIT {
+            #[cfg(windows)]
+            {
+                record["wm_ime_composition_flags"] = json!(
+                    bun_native_windows_services::ime_dispatch::composition_flags(window.get())
+                );
+            }
             record["marked_bytes"] = json!(marked_bytes);
             record["requested_utf16"] = json!(requested_utf16);
         }
