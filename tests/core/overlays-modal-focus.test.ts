@@ -87,12 +87,24 @@ describe('active modal scope for focus requests (headless subprocess)', () => {
         window.batch((batch) => batch.focus(nodes.disabled)),
         state('invalid_state')
       )
+      // A valid first request cannot authorize a later target outside the modal.
+      await assert.rejects(
+        window.batch((batch) => {
+          batch.focus(nodes.confirmField)
+          batch.focus(nodes.outerButton)
+        }),
+        state('invalid_state')
+      )
+      await window.batch((batch) => {
+        batch.focus(nodes.confirmField)
+        batch.focus(nodes.menuItem)
+      })
       // Closing the inner modal hands the scope back to its parent.
       await window.batch((batch) => {
         batch.remove(nodes.confirm)
         batch.focus(nodes.outerButton)
       })
-      expect(window.revision).toBe(4)
+      expect(window.revision).toBe(5)
     }))
 
   test('a modal created in the same batch already scopes that batch', () =>

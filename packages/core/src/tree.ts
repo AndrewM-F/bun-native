@@ -590,6 +590,8 @@ export class Transaction implements NativeBatch {
   }
 
   private validateRequests(requests: readonly Request[] = this.requests): void {
+    // The candidate tree stays fixed while checking this list of requests.
+    let modal: number | undefined | null = null
     for (const request of requests) {
       const node = this.nodes.get(request.id)
       if (!node)
@@ -601,7 +603,7 @@ export class Transaction implements NativeBatch {
             'invalid_state',
             'Only an enabled button or an enabled input can take focus'
           )
-        const modal = this.activeModal()
+        if (modal === null) modal = this.activeModal()
         let ancestor: NodeState | undefined = node
         while (modal !== undefined && ancestor && ancestor.id !== modal)
           ancestor = ancestor.parent === undefined ? undefined : this.nodes.get(ancestor.parent)
