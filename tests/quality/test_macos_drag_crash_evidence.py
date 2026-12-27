@@ -39,7 +39,7 @@ class CrashEvidenceTests(unittest.TestCase):
         self.body = {
             "pid": 123,
             "procPath": str(self.host),
-            "procStart": stamp,
+            "procLaunch": stamp,
             "captureTime": stamp,
             "exception": {
                 "type": "EXC_BREAKPOINT",
@@ -125,7 +125,7 @@ class CrashEvidenceTests(unittest.TestCase):
         stamp = datetime.fromtimestamp(self.now, UTC).strftime(
             "%Y-%m-%d %H:%M:%S.%f %z"
         )
-        self.body["procStart"] = stamp
+        self.body["procLaunch"] = stamp
         self.body["captureTime"] = stamp
         self.write_report()
         self.assertIsNotNone(
@@ -186,7 +186,7 @@ class ReceiptTests(unittest.TestCase):
         self.body = {
             "procStartAbsTime": 10,
             "procExitAbsTime": 30,
-            "procStart": datetime.fromtimestamp(self.start, UTC).isoformat(),
+            "procLaunch": datetime.fromtimestamp(self.start, UTC).isoformat(),
             "captureTime": datetime.fromtimestamp(self.start + 2, UTC).isoformat(),
             "usedImages": [{"uuid": self.uuid, "arch": "arm64"}],
         }
@@ -210,11 +210,15 @@ class ReceiptTests(unittest.TestCase):
             self.body, self.receipt, 123, 99, "pathhash", "binaryhash"
         )
 
+    def test_absolute_ticks_do_not_replace_the_launch_timestamp(self):
+        self.body["procStart"] = self.body.pop("procLaunch")
+        self.assertFalse(self.matches())
+
     def test_positive(self):
         self.assertTrue(self.matches())
 
     def test_lifetime_must_contain_the_live_sample(self):
-        self.body["procStart"] = datetime.fromtimestamp(self.start, UTC).isoformat(
+        self.body["procLaunch"] = datetime.fromtimestamp(self.start, UTC).isoformat(
             timespec="milliseconds"
         )
         self.assertTrue(self.matches())
@@ -232,7 +236,7 @@ class ReceiptTests(unittest.TestCase):
         self.assertFalse(self.matches())
 
     def test_rejection_counts_do_not_retain_report_values(self):
-        self.body["procStart"] = "2027-01-15T08:00:00+00:00"
+        self.body["procLaunch"] = "2027-01-15T08:00:00+00:00"
         reasons = {}
         self.assertFalse(
             crash.receipt_matches(
@@ -246,7 +250,7 @@ class ReceiptTests(unittest.TestCase):
         self.assertFalse(self.matches())
 
     def test_ambiguous_timestamp(self):
-        self.body["procStart"] = "2027-01-15T08:00:00+00:00"
+        self.body["procLaunch"] = "2027-01-15T08:00:00+00:00"
         self.assertFalse(self.matches())
 
     def test_late_receipt(self):

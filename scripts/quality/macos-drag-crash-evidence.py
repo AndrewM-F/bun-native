@@ -169,7 +169,7 @@ def receipt_matches(
         return reject("missing_ticks")
     if not start < ticks < end:
         return reject("outside_lifetime")
-    launched = parse_time(body.get("procStart"))
+    launched = parse_time(body.get("procLaunch"))
     capture = parse_time(body.get("captureTime"))
     if (
         launched is None
@@ -278,7 +278,7 @@ def read_candidate(
                 name = f"path_suffix_components_{min(suffix, 16)}"
                 reasons[name] = reasons.get(name, 0) + 1
             return reject("path_mismatch")
-        started = parse_time(body.get("procStart"))
+        started = parse_time(body.get("procLaunch"))
         crash = parse_time(body.get("captureTime"))
         if started is None or crash is None:
             return reject("invalid_timestamp")
@@ -286,7 +286,7 @@ def read_candidate(
             return reject("timestamp_mismatch")
         return {
             "pid": expected_pid,
-            "procStart": body["procStart"],
+            "procLaunch": body["procLaunch"],
             "captureTime": body["captureTime"],
             "reportSha256": hashlib.sha256(raw).hexdigest(),
             "identityMethod": "live-receipt-and-main-uuid"
