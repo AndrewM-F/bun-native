@@ -4,91 +4,7 @@ permissions:
   contents: read
   actions: read
 jobs:
-  build:
-    if: vars.CI_BILLING_PAUSED == 'false'
-    runs-on: windows-2022
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/native-toolchain
-        with:
-          rust: 'false'
-          install: 'false'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        env:
-          GIT_CONFIG_COUNT: '1'
-          GIT_CONFIG_KEY_0: core.autocrlf
-          GIT_CONFIG_VALUE_0: 'false'
-        with:
-          repository: oven-sh/bun
-          ref: 25c4fca9ea98ec5904587726264e4039e3e1a18f
-          path: bun-source
-          persist-credentials: false
-      - name: Prepare guarded source and record identities
-        run: |
-          if ((git -C bun-source rev-parse HEAD) -ne '25c4fca9ea98ec5904587726264e4039e3e1a18f') { throw 'Unexpected Bun source' }
-          $out = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'runtime')
-          python .github/windows-poll/prepare.py (Join-Path $env:GITHUB_WORKSPACE 'bun-source') (Join-Path $out 'manifest.json')
-          if ($LASTEXITCODE -ne 0) { throw 'Native build adjustment failed' }
-          Get-Content (Join-Path $out 'manifest.json')
-      - name: Provision verified native build tools
-        run: |
-          $installer = Join-Path $env:RUNNER_TEMP 'llvm-23.1.1.msi'
-          Invoke-WebRequest -Uri 'https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.1/LLVM-23.1.1-win64.msi' -OutFile $installer
-          if ((Get-FileHash -Algorithm SHA256 $installer).Hash -ne '11af43ba261a1158090dd6f0da40d7a34f32dbfb4a76b43240bffa1ebb140984') { throw 'LLVM installer digest mismatch' }
-          $install = Start-Process msiexec.exe -ArgumentList @('/i', $installer, '/qn', '/norestart', 'INSTALLDIR=C:\LLVM23') -Wait -PassThru
-          if ($install.ExitCode -ne 0) { throw "LLVM installer failed: $($install.ExitCode)" }
-          & ./.github/windows-poll/install-llvm-undname.ps1 -Destination 'C:\Program Files\LLVM\bin'
-          if ($LASTEXITCODE -ne 0) { throw 'Verified LLVM demangler provisioning failed' }
-          choco install nasm cygwin --yes --no-progress
-          if ($LASTEXITCODE -ne 0) { throw 'Windows build tools failed' }
-          rustup toolchain install nightly-2026-11-14 --profile minimal --component rust-src --component llvm-tools
-          if ($LASTEXITCODE -ne 0) { throw 'Rust toolchain install failed' }
-      - name: Build diagnostic runtime from source
-        run: |
-          $source = Join-Path $env:GITHUB_WORKSPACE 'bun-source'
-          if ((Test-Path 'D:\b') -or (Test-Path 'D:\w')) { throw 'Short build paths already exist' }
-          try {
-            Move-Item $source 'D:\b'
-            Set-Location 'D:\b'
-            . (Join-Path (Join-Path (Get-Location).Path 'scripts') 'vs-shell.ps1')
-            $paths = @($env:PATH, [Environment]::GetEnvironmentVariable('PATH', 'Machine'), [Environment]::GetEnvironmentVariable('PATH', 'User')) -join ';'
-            $cleanPath = ($paths -split ';' | Where-Object { $_ -and $_ -notmatch '(?i)strawberry' }) -join ';'
-            $env:PATH = "C:\LLVM23\bin;C:\Program Files\NASM;$cleanPath;C:\Program Files\Git\usr\bin;C:\cygwin64\bin"
-            $env:RUSTUP_TOOLCHAIN = 'nightly-2026-11-14'
-            $env:BUILDKITE_COMMIT = '25c4fca9ea98ec5904587726264e4039e3e1a18f'
-            $env:GITHUB_SHA = $env:BUILDKITE_COMMIT
-            $env:GIT_SHA = $env:BUILDKITE_COMMIT
-            clang --version
-            rustc --version --verbose
-            bun install --frozen-lockfile
-            if ($LASTEXITCODE -ne 0) { throw 'Bun source dependency install failed' }
-            bun scripts/build.ts --profile=release --lto=on --build-dir=build/release --trimmable=on
-            if ($LASTEXITCODE -ne 0) { throw 'Diagnostic source build failed' }
-            $runtime = Resolve-Path build/release/bun.exe
-            $revision = & $runtime -e 'process.stdout.write(Bun.revision)'
-            if ($LASTEXITCODE -ne 0 -or $revision -cne '25c4fca9ea98ec5904587726264e4039e3e1a18f') { throw 'Built runtime revision mismatch' }
-            $out = Join-Path $env:RUNNER_TEMP 'runtime'
-            Copy-Item $runtime (Join-Path $out 'bun.exe')
-            (Get-FileHash -Algorithm SHA256 $runtime).Hash | Set-Content (Join-Path $out 'sha256.txt')
-          } finally {
-            Set-Location $env:GITHUB_WORKSPACE
-            if (Test-Path 'D:\b') { Move-Item 'D:\b' $source }
-          }
-      - name: Retain diagnostic runtime and identities
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: runtime-buffer
-          path: ${{ runner.temp }}/runtime
-          if-no-files-found: error
-          retention-days: 3
   crossover:
-    needs: build
     if: vars.CI_BILLING_PAUSED == 'false'
     runs-on: windows-2022
     timeout-minutes: 30
@@ -113,10 +29,14 @@ jobs:
           host = tarfile.open(fileobj=io.BytesIO(packed)).extractfile("bun-native-host.exe").read()
           assert hashlib.sha256(host).hexdigest() == "b7e61237b5c180e5fe76f66fd14a383c833e641c8f697108353a82b79b9da128"
           (pathlib.Path(os.environ["RUNNER_TEMP"]) / "bun-native-host.exe").write_bytes(host)
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: runtime-*
-          path: ${{ runner.temp }}/runtimes
+          archive = subprocess.check_output(["gh","api","repos/AndrewM-F/bun-native/actions/artifacts/17957707536/zip"])
+          assert hashlib.sha256(archive).hexdigest() == "890e871b40e9f984651e9f8e17dc6023dce5058d835deac7411ac9262f6070d1"
+          folder = pathlib.Path(os.environ["RUNNER_TEMP"]) / "runtimes" / "runtime-buffer"
+          folder.mkdir(parents=True)
+          with zipfile.ZipFile(io.BytesIO(archive)) as files:
+              for name in ("bun.exe", "manifest.json", "sha256.txt"):
+                  (folder / name).write_bytes(files.read(name))
+          assert hashlib.sha256((folder / "bun.exe").read_bytes()).hexdigest() == "25910148ded2973a510ccf24b8cd31986bb8a05e988483446e024bbb1ab5c9c9"
       - name: Compare six modes of a single native Windows binary
         shell: python {0}
         run: |
