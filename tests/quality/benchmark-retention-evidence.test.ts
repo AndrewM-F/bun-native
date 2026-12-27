@@ -150,6 +150,10 @@ test('failure-only evidence finds a real global owner and writes bounded files',
       kind: 'mount 0 listener',
       address: cellAddress(retained).address,
     })
+    expect(report.nextTask.targets[0].probeAfterSnapshot).toEqual({
+      status: 'same-address',
+      address: cellAddress(retained).address,
+    })
     for (const phase of ['sameJob', 'nextTask']) {
       const [target] = report[phase].targets
       expect(target.presentInSnapshot).toBe(true)
@@ -184,10 +188,27 @@ test('a collected target is recorded rather than failing the evidence', async ()
   try {
     const output = join(directory, 'core-aot-first.json')
     writeFileSync(`${output}.retention-heap.json.gz`, 'existing')
+    // Simulate a cleared probe and a different address deterministically.
+    // The global owner keeps the original cell visible in the snapshot.
+    const observed = (later: object | undefined) => {
+      let first = true
+      return {
+        deref() {
+          if (!first) return later
+          first = false
+          return retained
+        },
+      } as WeakRef<object>
+    }
+    const other = {}
     const summary = await writeRetentionEvidence({
       output,
-      probes: [{ deref: () => undefined } as unknown as WeakRef<object>],
-      stillReachable: [0],
+      probes: [
+        { deref: () => undefined } as unknown as WeakRef<object>,
+        observed(undefined),
+        observed(other),
+      ],
+      stillReachable: [0, 1, 2],
       probeKinds: ['container handle'],
     })
     expect(existsSync(`${output}.retention.json`)).toBe(true)
@@ -196,6 +217,15 @@ test('a collected target is recorded rather than failing the evidence', async ()
     // The existing snapshot file is never replaced; the error is recorded instead.
     expect(report.heapSnapshot.error).toContain('EEXIST')
     expect(report.nextTask.targets[0].presentInSnapshot).toBe(false)
+    expect(report.nextTask.targets[0].probeAfterSnapshot.status).toBe('unavailable')
+    expect(report.nextTask.targets[1]).toMatchObject({
+      presentInSnapshot: true,
+      probeAfterSnapshot: { status: 'cleared' },
+    })
+    expect(report.nextTask.targets[2]).toMatchObject({
+      presentInSnapshot: true,
+      probeAfterSnapshot: { status: 'different-address', address: cellAddress(other).address },
+    })
     expect(summary['error']).toBeUndefined()
     expect(readFileSync(`${output}.retention-heap.json.gz`, 'utf8')).toBe('existing')
   } finally {

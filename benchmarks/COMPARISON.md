@@ -50,8 +50,14 @@ fails (#629). It writes two files beside that launch's report (`<report>.json`):
   retainers and one shortest strong path from a GC root per distinct owner.
   WeakRef edges are not counted as owners. It holds two analyses. `sameJob` is
   taken while the assertion's own `deref()` calls still keep the targets alive.
-  `nextTask` is taken after one timer turn. A probe that is absent from
-  `nextTask` had only a transient owner.
+  `nextTask` is taken after one timer turn. Its `presentInSnapshot` and paths
+  report matches at the original cell address. Each `nextTask.targets` entry
+  also records `probeAfterSnapshot`, read immediately after the snapshot so
+  the check cannot keep the target alive during that collection. A live probe
+  reports its address and `same-address` or `different-address`. A cleared
+  reference reports `cleared`, and a missing comparison reports `unavailable`.
+  Only a live match corroborates the original target's identity. None of
+  these later observations identifies what retained it at the checkpoints.
 - `<report>.json.retention-heap.json.gz`: the `sameJob` JSC GC-debugging heap
   snapshot (`bun:jsc` `generateHeapSnapshotForDebugging`), at most 48 MiB
   compressed.
