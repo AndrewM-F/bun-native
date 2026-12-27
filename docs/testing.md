@@ -391,8 +391,9 @@ A baseline record includes source and toolchain revisions, complete commands, OS
 Every PR also reviews removed/stale exports, dependencies, duplicate implementations, lifecycle ownership, security boundaries and documentation accuracy. Follow [engineering-quality.md](engineering-quality.md); [#259](https://github.com/AndrewM-F/bun-native/issues/259) expands regression and hygiene automation as the real application grows. A milestone closes only when its native acceptance and audit evidence are complete.
 
 For hosted macOS diagnostics, the `macos-focus-observer` manual input enables a
-PID-scoped AX focus-notification observer during the screen-reader fixture. It
-retains registration status, bounded notification timestamps and a first-Tab
+PID-scoped AX focus-notification observer before the screen-reader window opens.
+It records registration, the start of window creation, the mount interval, the
+initial focus checkpoint, activation, bounded notification timestamps and a first-Tab
 positive control alongside the unchanged speech assertions. The observer
 records no UI text and can perturb timing. A delivered AX notification does not
 prove what VoiceOver spoke; the existing last-phrase polling can miss intervening

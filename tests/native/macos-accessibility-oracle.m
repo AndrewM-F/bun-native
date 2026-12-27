@@ -288,11 +288,19 @@ static int watchFocus(pid_t pid, NSString *ready, NSString *stop) {
   AXObserverRef observer = NULL; AXUIElementRef app = AXUIElementCreateApplication(pid);
   AXError error = AXObserverCreate(pid, focusChanged, &observer);
   if (error == kAXErrorSuccess && app) error = AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification, NULL);
+  // Publish readiness only after the observer is attached to the run loop.
+  if (error == kAXErrorSuccess && app)
+    CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
   NSDictionary *status = @{@"status": error == kAXErrorSuccess && app ? @"observing" : @"unavailable", @"axError": @(error), @"wallMs": @((long long)(NSDate.date.timeIntervalSince1970 * 1000))};
   NSData *encoded = [NSJSONSerialization dataWithJSONObject:status options:0 error:NULL];
-  if (!encoded || ![encoded writeToFile:ready atomically:YES]) { if (observer) CFRelease(observer); if (app) CFRelease(app); return 4; }
+  if (!encoded || ![encoded writeToFile:ready atomically:YES]) {
+    if (error == kAXErrorSuccess && app)
+      CFRunLoopRemoveSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
+    if (observer) CFRelease(observer);
+    if (app) CFRelease(app);
+    return 4;
+  }
   if (error != kAXErrorSuccess || !app) { if (observer) CFRelease(observer); if (app) CFRelease(app); return 0; }
-  CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
   NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:45];
   while (deadline.timeIntervalSinceNow > 0 && ![[NSFileManager defaultManager] fileExistsAtPath:stop] && sameOwnedHost())
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);

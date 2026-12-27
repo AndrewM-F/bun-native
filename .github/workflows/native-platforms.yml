@@ -140,6 +140,10 @@ jobs:
               $observer = $report.macFocusObserver
               if ($process.ExitCode -ne 0) { $failures += "$mode original fixture failed" }
               if (!$observer -or $observer.status -ne 'observing' -or $observer.exit -ne 0 -or !(Test-Path (Join-Path $evidence 'mac-focus-events.jsonl'))) { $failures += "$mode observer unavailable"; continue }
+              $marks = @($observer.wallMs, $observer.openStartWallMs, $observer.mountStartWallMs, $observer.mountEndWallMs, $observer.initialFocusWallMs, $observer.activationStartWallMs, $observer.activationEndWallMs)
+              for ($i = 0; $i -lt $marks.Count; $i++) {
+                if (!$marks[$i] -or ($i -gt 0 -and $marks[$i] -lt $marks[$i - 1])) { $failures += "$mode observer registration or timing invalid"; break }
+              }
               $events = @(Get-Content (Join-Path $evidence 'mac-focus-events.jsonl') | ForEach-Object { $_ | ConvertFrom-Json })
               $positive = @($events | Where-Object { $_.event -eq 'focused-ui-element-changed' -and $_.pid -eq $observer.pid -and $_.wallMs -ge $observer.controlStartWallMs -and $_.wallMs -le $observer.controlEndWallMs })
               $ended = @($events | Where-Object { $_.event -eq 'ended' -and $_.reason -eq 'stop' -and $_.pid -eq $observer.pid })
