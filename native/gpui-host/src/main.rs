@@ -49,19 +49,46 @@ fn main() {
         trace.point(1);
     }
     #[cfg(target_os = "macos")]
-    let application = {
+    let (application, diagnostic) = {
         // Device discovery and platform setup are independent; join before
         // selecting the frame source or allowing GPUI to open a window.
-        let (platform, device) = std::thread::scope(|scope| {
-            let device = scope.spawn(bun_native_macos_surface::system_metal_device_name);
+        let output = std::env::var_os("BN_JOIN_TRACE");
+        let origin = output.as_ref().map(|_| std::time::Instant::now());
+        let at = move || origin.map_or(0, |start| start.elapsed().as_nanos() as u64);
+        gpui_macos::trace_startup_from(origin);
+        let (platform, device, spans) = std::thread::scope(|scope| {
+            let device = scope.spawn(move || {
+                let start = at();
+                let name = bun_native_macos_surface::system_metal_device_name();
+                (name, start, at())
+            });
+            let platform_start = at();
             let platform = gpui_platform::current_platform(false);
+            let before_join = at();
+            let (device, metal_start, metal_end) =
+                device.join().expect("Metal device discovery panicked");
+            let after_join = at();
             (
                 platform,
-                device.join().expect("Metal device discovery panicked"),
+                device,
+                [
+                    platform_start,
+                    before_join,
+                    after_join,
+                    metal_start,
+                    metal_end,
+                ],
             )
         });
         frame_pacing::configure(device.as_deref());
-        gpui::Application::with_platform(platform)
+        let app_start = at();
+        let application = gpui::Application::with_platform(platform);
+        let app_end = at();
+        let layouts = gpui_macos::finish_startup_trace();
+        (
+            application,
+            output.map(|path| (path, spans, app_start, app_end, layouts)),
+        )
     };
     #[cfg(not(target_os = "macos"))]
     let application = gpui_platform::application();
@@ -126,6 +153,16 @@ fn main() {
                         trace.write();
                     }
                     if session.finishing() {
+                        #[cfg(target_os = "macos")]
+                        if let Some((path, spans, app_start, app_end, layouts)) = &diagnostic {
+                            let [platform_start, before_join, after_join, metal_start, metal_end] = *spans;
+                            let report = serde_json::json!({
+                                "platform_start": platform_start, "before_join": before_join, "after_join": after_join,
+                                "metal_start": metal_start, "metal_end": metal_end,
+                                "app_start": app_start, "app_end": app_end, "layouts": layouts,
+                            });
+                            std::fs::write(path, report.to_string()).expect("write join trace");
+                        }
                         break;
                     }
                     commands_in_turn += 1;

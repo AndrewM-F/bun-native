@@ -140,3 +140,36 @@ unsafe impl RefEncode for NSRange {
 fn ns_string(string: &str) -> *mut AnyObject {
     Retained::autorelease_ptr(NSString::from_str(string)).cast()
 }
+
+// #678: capture bounded main-thread startup samples without logging from Carbon.
+thread_local! {
+    static STARTUP_CLOCK: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+    static STARTUP_LAYOUTS: std::cell::Cell<[[u64; 5]; 2]> = const { std::cell::Cell::new([[0; 5]; 2]) };
+}
+
+#[doc(hidden)]
+pub fn trace_startup_from(clock: Option<std::time::Instant>) {
+    STARTUP_CLOCK.set(clock);
+}
+
+fn startup_sample() -> u64 {
+    STARTUP_CLOCK
+        .get()
+        .map_or(0, |clock| clock.elapsed().as_nanos() as u64)
+}
+
+fn startup_layout(sample: [u64; 5]) {
+    if sample[0] != 0 {
+        let mut layouts = STARTUP_LAYOUTS.get();
+        if let Some(slot) = layouts.iter_mut().find(|entry| entry[0] == 0) {
+            *slot = sample;
+            STARTUP_LAYOUTS.set(layouts);
+        }
+    }
+}
+
+#[doc(hidden)]
+pub fn finish_startup_trace() -> [[u64; 5]; 2] {
+    STARTUP_CLOCK.set(None);
+    STARTUP_LAYOUTS.get()
+}

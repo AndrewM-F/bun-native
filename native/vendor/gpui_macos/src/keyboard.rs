@@ -53,7 +53,9 @@ impl PlatformKeyboardMapper for MacKeyboardMapper {
 impl MacKeyboardLayout {
     pub(crate) fn new() -> Self {
         unsafe {
+            let start = crate::startup_sample();
             let current_keyboard = TISCopyCurrentKeyboardLayoutInputSource();
+            let copied = crate::startup_sample();
             if current_keyboard.is_null() {
                 return Self {
                     id: String::new(),
@@ -68,6 +70,7 @@ impl MacKeyboardLayout {
             .to_str()
             .to_string();
 
+            let identified = crate::startup_sample();
             let name = TISGetInputSourceProperty(
                 current_keyboard,
                 kTISPropertyLocalizedName as *const c_void,
@@ -75,7 +78,15 @@ impl MacKeyboardLayout {
             .to_str()
             .to_string();
 
+            let localized = crate::startup_sample();
             let _: () = msg_send![current_keyboard, release];
+            crate::startup_layout([
+                start,
+                copied,
+                identified,
+                localized,
+                crate::startup_sample(),
+            ]);
 
             Self { id, name }
         }
