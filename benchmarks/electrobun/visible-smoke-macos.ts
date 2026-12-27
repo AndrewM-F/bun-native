@@ -478,6 +478,16 @@ async function main() {
   }
   // Match the sampled control's idle observation interval before the click.
   if (values['resource-control-idle'] && !resourceHelper) await Bun.sleep(1000)
+  async function motionSignal(suffix: string) {
+    const end = performance.now() + 10000
+    while (!existsSync(reportPath + suffix)) {
+      assert(performance.now() < end && child.exitCode === null, 'No motion signal ' + suffix)
+      await Bun.sleep(10)
+    }
+  }
+  writeFileSync(reportPath + '.start', '', { flag: 'wx' })
+  await motionSignal('.active')
+  await Bun.sleep(1500)
   const clickStart = performance.now()
   const injection = await helperCall({
     ...request,
@@ -585,6 +595,7 @@ async function main() {
     })
     assert(response.ok, `Reference rejected finish: ${response.status}`)
   } else {
+    await motionSignal('.done')
     closeEvidence = await helperCall({ ...request, action: 'close', expected: state })
     assert.equal(closeEvidence.status, 'ready')
   }
