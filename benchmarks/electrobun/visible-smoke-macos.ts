@@ -478,6 +478,26 @@ async function main() {
   }
   // Match the sampled control's idle observation interval before the click.
   if (values['resource-control-idle'] && !resourceHelper) await Bun.sleep(1000)
+  async function motionSignal(suffix: string) {
+    const end = performance.now() + 10000
+    while (!existsSync(reportPath + suffix)) {
+      assert(performance.now() < end && child.exitCode === null, 'No motion signal ' + suffix)
+      await Bun.sleep(10)
+    }
+  }
+  await Bun.sleep(3000)
+  writeFileSync(reportPath + '.start', '', { flag: 'wx' })
+  await motionSignal('.active')
+  const activeAt = performance.now()
+  await Bun.sleep(750)
+  if (process.env['BN_PRECLICK_OBSERVER']) {
+    const pre = await snapshot('preclick', request, state, viewport)
+    result['preCaptureEnd'] = performance.timeOrigin + performance.now()
+    verifyVisibleText(recognize(pre.path, 'preclick', region), 'Initial', 'Clicked', regionNormalized)
+    result['preOcrEnd'] = performance.timeOrigin + performance.now()
+  }
+  const remaining = activeAt + 1550 - performance.now()
+  if (remaining > 0) await Bun.sleep(remaining)
   const clickStart = performance.now()
   const injection = await helperCall({
     ...request,
@@ -585,6 +605,7 @@ async function main() {
     })
     assert(response.ok, `Reference rejected finish: ${response.status}`)
   } else {
+    await motionSignal('.done')
     closeEvidence = await helperCall({ ...request, action: 'close', expected: state })
     assert.equal(closeEvidence.status, 'ready')
   }
@@ -622,6 +643,8 @@ async function main() {
   assert.deepEqual(fingerprint(launcher), artifacts.launcher, 'Application binary changed')
   assert.deepEqual(fingerprint(host), artifacts.host, 'Host binary changed')
   result = {
+    preCaptureEnd: result["preCaptureEnd"],
+    preOcrEnd: result["preOcrEnd"],
     status: 'passed',
     stage: 'complete',
     nonce,
@@ -643,6 +666,7 @@ async function main() {
       start: changed.captureStartedAt - clickStart,
       end: changed.captureCompletedAt - clickStart,
     },
+    commandStartEpochMs: performance.timeOrigin + clickStart,
     commandToDisplayCaptureObservedMs: observedMs,
     captureMs: { initial: first.captureMs, control: second.captureMs, final: changed.captureMs },
     surfaceCaptureMs: {

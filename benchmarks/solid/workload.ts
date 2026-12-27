@@ -241,8 +241,10 @@ export async function runWorkload(adapter: 'solid' | 'core' | 'react', mount: Mo
     const applicationReadyMs = performance.now()
     const window = await application.openWindow({ title: WINDOW_TITLE, width: 640, height: 720 })
     const windowOpenedMs = performance.now()
+    let clickMs = 0
     const onClick = scenario
       ? () => {
+          clickMs = performance.now()
           clicks++
           if (inputLatency) recordClick(adapter)
           clicked ??= active!.update([INPUT_LABEL])
@@ -271,6 +273,32 @@ export async function runWorkload(adapter: 'solid' | 'core' | 'react', mount: Mo
     if (scenario) {
       // The external driver owns observation and OS close. Visible-input mode
       // deliberately leaves native paint instrumentation disabled.
+      if (scenario === 'visible-input') {
+        const path = values.output
+        while (!existsSync(path + '.start')) {
+          withinDeadline()
+          await Bun.sleep(10)
+        }
+        const start = performance.now()
+        let ordered = initial
+        const samples: number[][] = []
+        const before = active.inspect().mutations.insert
+        while (performance.now() - start < 5000) {
+          const sent = performance.now()
+          ordered = [...ordered.slice(1), ordered[0]!]
+          await active.rotate(ordered)
+          samples.push([sent - start, performance.now() - sent])
+          if (samples.length === 1) writeFileSync(path + '.active', '', { flag: 'wx' })
+        }
+        assert(clickMs > start && clickMs < start + 5000)
+        assert.equal(active.inspect().mutations.insert - before, samples.length)
+        result['motion'] = {
+          startEpochMs: performance.timeOrigin + start,
+          samples,
+          clickOffsetMs: clickMs - start,
+        }
+        writeFileSync(path + '.done', '', { flag: 'wx' })
+      }
       await window.closed
       assert.equal(clicks, 1, 'Exactly one OS click must reach the fixture button')
       await clicked
