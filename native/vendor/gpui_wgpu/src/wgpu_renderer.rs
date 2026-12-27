@@ -16,6 +16,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+#[cfg(target_os = "linux")]
+#[path = "x11_preference.rs"]
+mod x11_preference;
+
 const MAX_INSTANCE_BUFFER_SIZE: u64 = 256 * 1024 * 1024;
 
 const INSTANCE_TEXTURE_TEXEL_SIZE: u64 = 16;
@@ -311,56 +315,53 @@ impl WgpuRenderer {
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
 
-        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
-            // Fall back to the display handle already provided via InstanceDescriptor::display.
-            raw_display_handle: None,
-            raw_window_handle: window_handle.as_raw(),
-        };
-
-        // Use the existing context's instance if available, otherwise create a new one.
-        // The surface must be created with the same instance that will be used for
-        // adapter selection, otherwise wgpu will panic.
-        let instance = gpu_context
-            .borrow()
-            .as_ref()
-            .map(|ctx| ctx.instance.clone())
-            .unwrap_or_else(|| WgpuContext::instance(Some(Box::new(window.clone()))));
-
-        // Safety: The caller guarantees that the window handle is valid for the
-        // lifetime of this renderer. In practice, the RawWindow struct is created
-        // from the native window handles and the surface is dropped before the window.
-        let surface = unsafe {
-            instance
-                .create_surface_unsafe(target)
-                .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
-        };
-
-        let mut ctx_ref = gpu_context.borrow_mut();
-        let surface_configured = ctx_ref.is_none();
-        let context = match ctx_ref.as_mut() {
-            Some(context) => {
-                context.check_compatible_with_surface(&surface)?;
-                context
-            }
-            None => ctx_ref.insert(WgpuContext::new(
-                instance,
-                &surface,
+        let raw = window_handle.as_raw();
+        let build = |context: &WgpuContext, surface, configured| {
+            Self::new_internal(
+                Some(Rc::clone(&gpu_context)),
+                context,
+                surface,
                 &config,
+                configured,
                 compositor_gpu,
-            )?),
+                Arc::new(WgpuAtlas::from_context(context)),
+            )
         };
 
-        let atlas = Arc::new(WgpuAtlas::from_context(context));
+        // Each surface must use its own context's instance. A second window
+        // always reuses the selected adapter regardless of the environment.
+        if let Some(context) = gpu_context.borrow().as_ref() {
+            let surface = create_surface(&context.instance, raw)?;
+            context.check_compatible_with_surface(&surface)?;
+            return build(context, surface, false);
+        }
 
-        Self::new_internal(
-            Some(Rc::clone(&gpu_context)),
-            context,
-            surface,
-            config,
-            surface_configured,
-            compositor_gpu,
-            atlas,
-        )
+        let initialize = |instance: wgpu::Instance| -> anyhow::Result<Self> {
+            let surface = create_surface(&instance, raw)?;
+            let context = WgpuContext::new(instance, &surface, &config, compositor_gpu)?;
+            let renderer = build(&context, surface, true)?;
+            // Publish only after the entire attempt succeeds. On error the
+            // instance, surface and device are released before any retry.
+            *gpu_context.borrow_mut() = Some(context);
+            Ok(renderer)
+        };
+
+        #[cfg(target_os = "linux")]
+        if let Some(renderer) = x11_preference::try_vulkan(
+            raw,
+            compositor_gpu.is_some(),
+            |key| std::env::var_os(key),
+            || {
+                initialize(WgpuContext::instance_with_backends(
+                    Some(Box::new(window.clone())),
+                    wgpu::Backends::VULKAN,
+                ))
+            },
+        ) {
+            return Ok(renderer);
+        }
+
+        initialize(WgpuContext::instance(Some(Box::new(window.clone()))))
     }
 
     #[cfg(target_family = "wasm")]
@@ -384,7 +385,7 @@ impl WgpuRenderer {
         config: WgpuSurfaceConfig,
     ) -> anyhow::Result<Self> {
         let atlas = Arc::new(WgpuAtlas::from_context(context));
-        Self::new_internal(None, context, surface, config, false, None, atlas)
+        Self::new_internal(None, context, surface, &config, false, None, atlas)
     }
 
     /// Returns the surface configuration for `config`, along with the transparent and
@@ -491,13 +492,13 @@ impl WgpuRenderer {
         gpu_context: Option<GpuContext>,
         context: &WgpuContext,
         surface: wgpu::Surface<'static>,
-        config: WgpuSurfaceConfig,
+        config: &WgpuSurfaceConfig,
         surface_configured: bool,
         compositor_gpu: Option<CompositorGpuHint>,
         atlas: Arc<WgpuAtlas>,
     ) -> anyhow::Result<Self> {
         let (surface_config, transparent_alpha_mode, opaque_alpha_mode) =
-            Self::surface_configuration(&surface, &context.adapter, &context.device, &config)?;
+            Self::surface_configuration(&surface, &context.adapter, &context.device, config)?;
         // Adapter selection configures the surface with this same configuration when it
         // creates the context, so only configure it here when that did not happen.
         if !surface_configured {
@@ -2389,7 +2390,7 @@ impl WgpuRenderer {
             Some(gpu_context.clone()),
             context,
             surface,
-            config,
+            &config,
             needs_new_context,
             self.compositor_gpu,
             self.atlas.clone(),
@@ -2954,7 +2955,7 @@ fn create_surface(
                 raw_display_handle: None,
                 raw_window_handle,
             })
-            .map_err(|e| anyhow::anyhow!("{e}"))
+            .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))
     }
 }
 

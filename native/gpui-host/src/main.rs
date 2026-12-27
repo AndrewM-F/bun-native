@@ -13,6 +13,9 @@ mod startup_log;
 mod state;
 mod style;
 mod view;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../vendor/gpui_wgpu/src/x11_preference.rs"]
+mod x11_preference;
 
 use bun_native_protocol::{ErrorCode, Event};
 use channel::Incoming;

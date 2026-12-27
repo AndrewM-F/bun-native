@@ -31,6 +31,20 @@ X11 acceptance harness additionally needs Xvfb, Openbox, xdotool, ImageMagick,
 DBus and fonts. A software-rendered X11 window proves the native rendering/input
 path; it does not qualify physical GPU performance or physical keyboard/IME.
 
+## Linux X11 renderer startup
+
+By default GPUI ranks Vulkan and OpenGL adapters together. To try Vulkan before
+loading OpenGL, set `BUN_NATIVE_X11_PREFER_VULKAN=1` in the application environment
+before launch. Other values leave the default selection in place. Use this only
+when the intended X11 GPU supports Vulkan. On mixed systems a software Vulkan
+adapter may win over a hardware OpenGL adapter. Leave the variable unset when
+adapter selection matters more than startup time.
+
+An explicit `GPUI_DEVICE_ID` or a detected compositor GPU hint takes precedence.
+If the Vulkan attempt returns an initialization error, the host retries normal
+adapter selection once. That retry may increase startup time. Subsequent windows
+reuse the shared context. Wayland and device recovery use normal selection.
+
 ## GPUI integration
 
 GPUI 0.3 opens windows asynchronously. The host waits for each open result
