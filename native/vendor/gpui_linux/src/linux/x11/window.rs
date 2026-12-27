@@ -770,6 +770,7 @@ impl X11WindowState {
 
             xcb_flush(xcb);
 
+            crate::startup_probe::mark("renderer");
             let mut renderer = {
                 let raw_window = RawWindow {
                     connection: as_raw_xcb_connection::AsRawXcbConnection::as_raw_xcb_connection(
@@ -793,6 +794,7 @@ impl X11WindowState {
                 WgpuRenderer::new(gpu_context, &raw_window, config, compositor_gpu)?
             };
 
+            crate::startup_probe::mark("renderer_done");
             renderer.set_subpixel_layout(is_bgr);
 
             // Set max window size hints based on the GPU's maximum texture dimension.
@@ -1815,7 +1817,9 @@ impl PlatformWindow for X11Window {
             return;
         }
 
+        crate::startup_probe::mark("draw");
         renderer.draw(scene);
+        crate::startup_probe::mark("draw_done");
 
         if renderer.needs_redraw() {
             inner.force_render_after_recovery = true;

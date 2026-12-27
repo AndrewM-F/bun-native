@@ -25,6 +25,7 @@ const COMMAND_TIME_BUDGET: Duration = Duration::from_millis(4);
 const COMMAND_YIELD_DELAY: Duration = Duration::from_millis(1);
 
 fn main() {
+    gpui_platform_linux::startup_probe::init();
     let mut host_startup = host_startup::HostStartup::from_environment();
     #[cfg(windows)]
     if let Some(code) = services::console_interrupt_helper(std::env::args_os().skip(1)) {
@@ -43,11 +44,13 @@ fn main() {
     startup_log::install_from_environment();
     phases::install_from_environment();
     batch_trace::install_from_environment();
+    gpui_platform_linux::startup_probe::mark("connect");
     let (commands, events) = channel::connect();
     let evidence = evidence::Evidence::from_environment();
     if let Some(trace) = &mut host_startup {
         trace.point(1);
     }
+    gpui_platform_linux::startup_probe::mark("platform");
     #[cfg(target_os = "macos")]
     let application = {
         // Device discovery and platform setup are independent; join before
@@ -65,6 +68,7 @@ fn main() {
     };
     #[cfg(not(target_os = "macos"))]
     let application = gpui_platform::application();
+    gpui_platform_linux::startup_probe::mark("platform_done");
     if let Some(trace) = &mut host_startup {
         trace.point(2);
     }
@@ -74,6 +78,7 @@ fn main() {
             if let Some(trace) = &mut host_startup {
                 trace.point(3);
             }
+            gpui_platform_linux::startup_probe::mark("run");
             input::bind_keys(cx);
             view::bind_keys(cx);
             let mut session = Session::new(events, evidence, policy, cx);
@@ -133,6 +138,7 @@ fn main() {
                         || executor.now() - turn_started >= COMMAND_TIME_BUDGET;
                 }
                 phases::write();
+                gpui_platform_linux::startup_probe::flush();
             })
             .detach();
         });

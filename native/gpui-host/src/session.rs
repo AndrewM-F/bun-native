@@ -241,6 +241,7 @@ impl Session {
                     cx,
                 );
             } else {
+                gpui_platform_linux::startup_probe::mark("hello");
                 self.greeted = true;
                 let mut capabilities = vec![
                     Capability::Tree,
@@ -312,6 +313,7 @@ impl Session {
                     cx,
                 );
                 self.events.send(Event::Ack { id }, cx);
+                gpui_platform_linux::startup_probe::mark("hello_sent");
             }
             return None;
         }
@@ -566,6 +568,7 @@ impl Session {
             width,
             height,
         } = request;
+        gpui_platform_linux::startup_probe::mark("open");
         self.evidence.startup("open_dispatched", id, window_id);
         if self.windows.borrow().len() >= MAX_WINDOWS {
             self.error(
@@ -599,6 +602,7 @@ impl Session {
             cx,
         ));
         self.evidence.startup("open_window_enter", id, window_id);
+        gpui_platform_linux::startup_probe::mark("open_enter");
         let result = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -610,6 +614,7 @@ impl Session {
                 ..Default::default()
             },
             move |window, cx| {
+                gpui_platform_linux::startup_probe::mark("root");
                 evidence.startup("root_constructor_enter", id, window_id);
                 evidence.renderer(window_id, window);
                 let view = cx.new(|cx| {
@@ -623,6 +628,7 @@ impl Session {
                         cx,
                     )
                 });
+                gpui_platform_linux::startup_probe::mark("root_done");
                 evidence.startup("root_constructor_returned", id, window_id);
                 view
             },
@@ -651,6 +657,7 @@ impl Session {
             state,
             ..
         } = pending;
+        gpui_platform_linux::startup_probe::mark("open_return");
         self.evidence.startup("open_window_returned", id, window_id);
         match result {
             Ok(handle) => {
@@ -712,6 +719,7 @@ impl Session {
                         .expect("GPUI opens its windows on the AppKit owner thread");
                 });
                 cx.activate(true);
+                gpui_platform_linux::startup_probe::mark("activate_done");
                 self.evidence.startup("activation_returned", id, window_id);
                 self.events.send(
                     Event::Opened {
@@ -722,6 +730,7 @@ impl Session {
                     },
                     cx,
                 );
+                gpui_platform_linux::startup_probe::mark("opened_sent");
                 self.evidence
                     .startup("opened_submit_returned", id, window_id);
             }

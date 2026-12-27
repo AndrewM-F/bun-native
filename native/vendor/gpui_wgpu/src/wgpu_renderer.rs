@@ -320,6 +320,7 @@ impl WgpuRenderer {
         // Use the existing context's instance if available, otherwise create a new one.
         // The surface must be created with the same instance that will be used for
         // adapter selection, otherwise wgpu will panic.
+        crate::startup_probe::mark("instance");
         let instance = gpu_context
             .borrow()
             .as_ref()
@@ -329,12 +330,14 @@ impl WgpuRenderer {
         // Safety: The caller guarantees that the window handle is valid for the
         // lifetime of this renderer. In practice, the RawWindow struct is created
         // from the native window handles and the surface is dropped before the window.
+        crate::startup_probe::mark("surface");
         let surface = unsafe {
             instance
                 .create_surface_unsafe(target)
                 .map_err(|e| anyhow::anyhow!("Failed to create surface: {e}"))?
         };
 
+        crate::startup_probe::mark("context");
         let mut ctx_ref = gpu_context.borrow_mut();
         let surface_configured = ctx_ref.is_none();
         let context = match ctx_ref.as_mut() {
@@ -350,6 +353,7 @@ impl WgpuRenderer {
             )?),
         };
 
+        crate::startup_probe::mark("atlas");
         let atlas = Arc::new(WgpuAtlas::from_context(context));
 
         Self::new_internal(
@@ -507,6 +511,7 @@ impl WgpuRenderer {
         let surface_format = surface_config.format;
         let alpha_mode = surface_config.alpha_mode;
         let max_texture_size = context.device.limits().max_texture_dimension_2d;
+        crate::startup_probe::mark("core");
         let core = WgpuRendererCore::new(context, atlas.clone(), surface_format, alpha_mode);
 
         Ok(Self {
@@ -761,11 +766,13 @@ impl WgpuRendererCore {
         } else {
             (STORAGE_BUFFER_SHADERS, SUBPIXEL_STORAGE_BUFFER_SHADERS)
         };
+        crate::startup_probe::mark("shader");
         let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gpui_shaders"),
             source: wgpu::ShaderSource::Wgsl(shader_source.into()),
         });
 
+        crate::startup_probe::mark("subpixel");
         let subpixel_shader_module = if dual_source_blending {
             Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("gpui_subpixel_shaders"),
@@ -775,6 +782,7 @@ impl WgpuRendererCore {
             None
         };
 
+        crate::startup_probe::mark("shader_done");
         let premultiplied_alpha = alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;
         let blend_mode = if premultiplied_alpha {
             wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING
@@ -1003,6 +1011,7 @@ impl WgpuRendererCore {
             )
         };
 
+        crate::startup_probe::mark("pipelines");
         let (
             [
                 quads,
@@ -1029,6 +1038,7 @@ impl WgpuRendererCore {
             subpixel_sprites,
         );
 
+        crate::startup_probe::mark("pipelines_done");
         WgpuPipelines {
             quads,
             opaque_quads,
@@ -1326,6 +1336,7 @@ impl WgpuRendererCore {
         let rendering_params = RenderingParameters::new();
         let uses_texture_instance_data = context.uses_texture_instance_data();
         let dual_source_blending = context.supports_dual_source_blending();
+        crate::startup_probe::mark("layouts");
         let (bind_group_layouts, pipelines) = Self::shared_pipelines(
             &device,
             target_format,

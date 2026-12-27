@@ -7,3 +7,4 @@ pub use linux::{current_platform, linux_platform};
 mod click_frame;
 #[cfg(feature = "x11")]
 pub use click_frame::ClickFrame;
+pub use gpui_renderer_wgpu::startup_probe;

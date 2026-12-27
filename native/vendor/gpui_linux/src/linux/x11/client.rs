@@ -1805,6 +1805,7 @@ impl X11Client {
             .resource_database
             .get_string("Xft.rgba", "Xft.Rgba")
             .is_some_and(|v| v.eq_ignore_ascii_case("bgr"));
+        crate::startup_probe::mark("x11");
         let window = X11Window::new(
             handle,
             X11ClientStatePtr(Rc::downgrade(&self.0)),
@@ -1844,6 +1845,7 @@ impl X11Client {
         };
 
         state.windows.insert(x_window, window_ref);
+        crate::startup_probe::mark("x11_done");
         Ok(Box::new(window))
     }
 

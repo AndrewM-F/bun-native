@@ -1,4 +1,5 @@
 mod cosmic_text_system;
+pub mod startup_probe;
 mod wgpu_atlas;
 mod wgpu_context;
 mod wgpu_renderer;

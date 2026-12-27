@@ -21,6 +21,7 @@ import { count, expectedNodes, INPUT_LABEL, WINDOW_TITLE } from '../solid/worklo
 import { sharedWorkloadSources } from '../solid/sources.ts'
 import {
   assertEquivalentPaint,
+  assertEquivalentWorkloads,
   summarize,
   summarizeInputLatency,
   type InputLaunch,
@@ -636,7 +637,14 @@ async function runInput(build: Built, name: string, trial: number) {
   console.log(JSON.stringify({ name, status: error ? 'failed' : 'passed', error, latency }))
 }
 
-async function run(build: Built, name: string, trial: number, warmup: boolean) {
+const diagnostics: Launch[] = []
+const orders = ['otv', 'tvo', 'vot', 'ovt', 'vto', 'tov']
+const probe = (arm: string, name: string, nonce: string) => ({
+  BN_PROBE_FILE: arm === 'o' ? undefined : join(launchesDirectory, name + '.probe'),
+  BN_PROBE_NONCE: nonce,
+  BN_PROBE_MODE: arm === 'v' ? 'vulkan' : 'default',
+})
+async function run(build: Built, name: string, trial: number, warmup: boolean, arm = 'o') {
   assert.deepEqual(await digest(build.argv.at(-1)!), build.artifact, 'Artifact changed')
   const path = join(launchesDirectory, `${name}.json`)
   const nonce = crypto.randomUUID()
@@ -644,11 +652,16 @@ async function run(build: Built, name: string, trial: number, warmup: boolean) {
   const processResult = await launch(
     name,
     [...build.argv, ...workloadArguments(path, nonce, build.mode, false)],
-    { BUN_NATIVE_EVIDENCE_LOG: undefined, BUN_NATIVE_EVIDENCE_NONCE: undefined }
+    {
+      BUN_NATIVE_EVIDENCE_LOG: undefined,
+      BUN_NATIVE_EVIDENCE_NONCE: undefined,
+      ...probe(arm, name, nonce),
+    }
   )
   const checked = childReport(build, path, nonce)
   const passed = processResult.exitCode === 0 && !checked.error
-  launches.push({
+  const group = arm === 'o' ? launches : diagnostics
+  group.push({
     name,
     adapter: build.adapter,
     mode: build.mode,
@@ -734,34 +747,36 @@ try {
   for (const build of built) await run(build, `${build.adapter}-${build.mode}-first`, 0, true)
 
   // Instrumented calibrations prove the identical native tree and renderer.
-  for (const build of built) {
-    const name = `${build.adapter}-${build.mode}-calibration`
-    const nonce = crypto.randomUUID()
-    const resultPath = join(output, `${name}.json`)
-    const evidencePath = join(output, `${name}.jsonl`)
-    const processResult = await launch(
-      name,
-      [...build.argv, ...workloadArguments(resultPath, nonce, build.mode, true)],
-      {
-        BUN_NATIVE_EVIDENCE_LOG: evidencePath,
-        BUN_NATIVE_EVIDENCE_NONCE: nonce,
-        ...(build.mode === 'development' ? { BUN_JSC_useDFGJIT: '0' } : {}),
-      }
-    )
-    const checked = childReport(build, resultPath, nonce)
-    if (processResult.exitCode !== 0 || checked.error)
-      throw new Error(`${name} failed: ${checked.error ?? `exit ${processResult.exitCode}`}`)
-    calibrations.push({
-      name,
-      adapter: build.adapter,
-      mode: build.mode,
-      report: await digest(resultPath),
-      nativeEvidence: await digest(evidencePath),
-      initial: checked.item!['initialNativePaint'],
-      final: checked.item!['finalNativePaint'],
-    })
-    console.log(JSON.stringify({ name, status: 'passed' }))
-  }
+  for (const build of built)
+    for (const arm of ['o', 't', 'v']) {
+      const name = (arm === 'o' ? '' : arm + '-') + `${build.adapter}-${build.mode}-calibration`
+      const nonce = crypto.randomUUID()
+      const resultPath = join(output, `${name}.json`)
+      const evidencePath = join(output, `${name}.jsonl`)
+      const processResult = await launch(
+        name,
+        [...build.argv, ...workloadArguments(resultPath, nonce, build.mode, true)],
+        {
+          ...probe(arm, name, nonce),
+          BUN_NATIVE_EVIDENCE_LOG: evidencePath,
+          BUN_NATIVE_EVIDENCE_NONCE: nonce,
+          ...(build.mode === 'development' ? { BUN_JSC_useDFGJIT: '0' } : {}),
+        }
+      )
+      const checked = childReport(build, resultPath, nonce)
+      if (processResult.exitCode !== 0 || checked.error)
+        throw new Error(`${name} failed: ${checked.error ?? `exit ${processResult.exitCode}`}`)
+      calibrations.push({
+        name,
+        adapter: build.adapter,
+        mode: build.mode,
+        report: await digest(resultPath),
+        nativeEvidence: await digest(evidencePath),
+        initial: checked.item!['initialNativePaint'],
+        final: checked.item!['finalNativePaint'],
+      })
+      console.log(JSON.stringify({ name, status: 'passed' }))
+    }
   assertEquivalentPaint(calibrations as { name: string; initial: unknown; final: unknown }[])
 
   for (let trial = 1; trial <= trials; trial++) {
@@ -769,7 +784,14 @@ try {
     const rotated = [...built.slice(offset), ...built.slice(0, offset)]
     const ordered = trial % 2 ? rotated.reverse() : rotated
     for (const build of ordered)
-      await run(build, `${build.adapter}-${build.mode}-${trial}`, trial, false)
+      for (const arm of orders[(trial - 1 + built.indexOf(build)) % orders.length]!)
+        await run(
+          build,
+          (arm === 'o' ? '' : arm + '-') + `${build.adapter}-${build.mode}-${trial}`,
+          trial,
+          false,
+          arm
+        )
   }
   for (let trial = 1; trial <= inputTrials; trial++) {
     const offset = trial % built.length
@@ -784,9 +806,13 @@ try {
     { bytes: nativeHost.bytes, sha256: nativeHost.sha256 },
     'Native host changed during trials'
   )
+  const allWork = [...launches, ...diagnostics].flatMap(({ name, adapter, mode, report }) =>
+    report ? [{ name, adapter, mode, report }] : []
+  )
+  assertEquivalentWorkloads(allWork)
   report['summary'] = summarize(launches)
   if (inputTrials) report['inputLatency'] = summarizeInputLatency(inputLaunches)
-  const failed = [...launches, ...inputLaunches]
+  const failed = [...launches, ...inputLaunches, ...diagnostics]
     .filter((item) => item.status === 'failed')
     .map((item) => item.name)
   setComparisonOutcome(report, failed)
@@ -811,6 +837,17 @@ try {
     })
   )
   // Raw per-launch records: process observations plus each child's full report digest.
+  report['diagnostics'] = await Promise.all(
+    diagnostics.map(async ({ report: child, ...rest }) => {
+      const path = join(launchesDirectory, rest.name + '.json')
+      const trace = join(launchesDirectory, rest.name + '.probe')
+      return {
+        ...rest,
+        childReport: child && existsSync(path) ? await digest(path) : null,
+        trace: existsSync(trace) ? await digest(trace) : null,
+      }
+    })
+  )
   report['launches'] = await Promise.all(
     launches.map(async ({ report: child, ...rest }) => {
       const path = join(launchesDirectory, `${rest.name}.json`)

@@ -491,7 +491,11 @@ impl WgpuContext {
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+            backends: if crate::startup_probe::vulkan_only() {
+                wgpu::Backends::VULKAN
+            } else {
+                wgpu::Backends::VULKAN | wgpu::Backends::GL
+            },
             flags: wgpu::InstanceFlags::default(),
             backend_options: wgpu::BackendOptions::default(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
@@ -534,8 +538,10 @@ impl WgpuContext {
         bool,
         TextureFormat,
     )> {
+        crate::startup_probe::mark("enumerate");
         let mut adapters: Vec<_> = instance.enumerate_adapters(wgpu::Backends::all()).await;
 
+        crate::startup_probe::mark("enumerate_done");
         if adapters.is_empty() {
             anyhow::bail!("No GPU adapters found");
         }
@@ -577,6 +583,11 @@ impl WgpuContext {
 
             match Self::try_adapter_with_surface(&adapter, surface, config).await {
                 Ok((device, queue, dual_source_blending, color_atlas_texture_format)) => {
+                    crate::startup_probe::mark(match info.backend {
+                        wgpu::Backend::Vulkan => "selected_vk",
+                        wgpu::Backend::Gl => "selected_gl",
+                        _ => "selected_other",
+                    });
                     log::info!(
                         "Selected GPU (passed configuration test): {} ({:?})",
                         info.name,
@@ -665,6 +676,7 @@ impl WgpuContext {
         surface: &wgpu::Surface<'_>,
         config: &WgpuSurfaceConfig,
     ) -> anyhow::Result<(wgpu::Device, wgpu::Queue, bool, TextureFormat)> {
+        crate::startup_probe::mark("caps");
         let caps = surface.get_capabilities(adapter);
         if caps.formats.is_empty() {
             anyhow::bail!("no compatible surface formats");
@@ -673,8 +685,10 @@ impl WgpuContext {
             anyhow::bail!("no compatible alpha modes");
         }
 
+        crate::startup_probe::mark("device");
         let (device, queue, dual_source_blending, color_atlas_texture_format) =
             Self::create_device(adapter).await?;
+        crate::startup_probe::mark("device_done");
         // Test with the configuration the renderer will use, so that it doesn't need to
         // configure the surface a second time.
         let (surface_config, _, _) =
@@ -682,8 +696,10 @@ impl WgpuContext {
         let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let out_of_memory_scope = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
 
+        crate::startup_probe::mark("configure");
         surface.configure(&device, &surface_config);
 
+        crate::startup_probe::mark("configure_done");
         let out_of_memory_error = out_of_memory_scope.pop().await;
         let error = error_scope.pop().await.or(out_of_memory_error);
         if let Some(e) = error {
