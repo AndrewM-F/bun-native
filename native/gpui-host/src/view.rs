@@ -370,7 +370,47 @@ impl NativeView {
             // 43125006334: "helX" shown, the popover frame drawn 7 ms later
             // never). Redraw once more on the next frame so the last present
             // of every update is queue-ordered after the others.
-            window.on_next_frame(|window, _| window.refresh());
+            if modal_before.is_none() && self.overlays.active_modal().is_some() {
+                let requested = self.state.borrow().tree.revision();
+                let shared = self.state.clone();
+                let evidence = self.evidence.clone();
+                let id = self.window_id;
+                let nested = std::env::var_os("BN_DIAGNOSTIC_NESTED").is_some();
+                window.on_next_frame(move |window, _| {
+                    let transactional = raw_window_handle::HasWindowHandle::window_handle(window)
+                        .ok()
+                        .and_then(|handle| {
+                            bun_native_macos_surface::presentation::presentation_state(handle).ok()
+                        })
+                        .and_then(|surface| surface.presents_with_transaction)
+                        == Some(true);
+                    evidence.frame_schedule("modal_callback", id, requested);
+                    evidence.surface_presentation(
+                        "modal_callback",
+                        id,
+                        &shared.borrow().tree,
+                        window,
+                    );
+                    window.refresh();
+                    let current = shared.borrow().tree.revision();
+                    if nested && transactional && current == requested {
+                        window.on_next_frame(move |window, _| {
+                            evidence.frame_schedule("modal_followup", id, requested);
+                            evidence.surface_presentation(
+                                "modal_followup",
+                                id,
+                                &shared.borrow().tree,
+                                window,
+                            );
+                            if shared.borrow().tree.revision() == requested {
+                                window.refresh();
+                            }
+                        });
+                    }
+                });
+            } else {
+                window.on_next_frame(|window, _| window.refresh());
+            }
             let state = self.state.borrow();
             self.evidence
                 .frame_schedule(phase, self.window_id, state.tree.revision());
