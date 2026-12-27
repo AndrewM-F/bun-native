@@ -99,6 +99,8 @@ impl NativeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        #[cfg(windows)]
+        evidence.observe_ime(window_id, window);
         let owned_window = window.window_handle();
         #[cfg(target_os = "linux")]
         key_forwarding::start(cx);
