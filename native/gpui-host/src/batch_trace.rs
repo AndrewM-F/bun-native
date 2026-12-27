@@ -1,4 +1,4 @@
-//! Opt-in, bounded cross-thread evidence for a stalled native batch.
+//! Opt-in, bounded cross-thread evidence for a stalled native open or batch.
 //! The streamed diagnostic can affect timing; it never extends deadlines.
 use bun_native_protocol::{RequestId, WindowId};
 use serde_json::json;

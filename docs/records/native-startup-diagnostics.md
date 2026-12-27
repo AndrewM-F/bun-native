@@ -90,10 +90,12 @@ rendering or input implementation. A response may arrive before the application
 observes its stdin flush promise resolve; the test does not impose a false order
 between those two independent observations.
 
-For a stalled batch, set `BUN_NATIVE_BATCH_TRACE` to a new absolute file path
+For a stalled open or batch, set `BUN_NATIVE_BATCH_TRACE` to a new absolute file path
 and supply `BUN_NATIVE_EVIDENCE_NONCE` as above. The host records the validated
-reader receipt, UI dispatch, preparation, application, reply-send return, and
-writer entry and flush or failure, correlated by request and window IDs. Writer
+reader receipt, UI dispatch, writer entry and flush or failure for each open
+and batch on one monotonic clock. Match the request and window IDs to the
+startup log. Subtract timestamps only within the same trace. Batches also
+record preparation, application and reply-send return. Writer
 and UI return markers can appear in either order because they run concurrently. Records are capped at 256 with a limit
 marker. A missing reader record does not distinguish a blocked read from failed
 trace setup. This synchronous, opt-in trace can affect timing; the normal smoke
@@ -101,7 +103,7 @@ timeout and assertions remain unchanged. The `native-architectures` manual
 workflow's `macos-batch-trace` input enables it on macOS x64 for both development
 (`batch-trace.jsonl`) and inspected AOT (`aot-batch-trace.jsonl`). Each trace
 must match its own native host PID, nonce and three windows. Verification
-checks both mount and update through writer flush in each window.
+checks open, mount and update through writer flush in each window.
 
 ## Bounds, errors and verification
 

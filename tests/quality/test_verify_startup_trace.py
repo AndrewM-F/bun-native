@@ -71,6 +71,24 @@ class StartupTraceTests(unittest.TestCase):
                         "phase": phase,
                     }
                 )
+            for phase in (
+                "reader_received",
+                "open_dispatch",
+                "writer_enter",
+                "writer_flushed",
+            ):
+                batches.append(
+                    {
+                        **host,
+                        "stage": "batch-diagnostic",
+                        "clock": "host_monotonic_relative",
+                        "index": len(batches) + 1,
+                        "elapsed_ns": str(len(batches)),
+                        "window_id": window,
+                        "request_id": window * 4 - 2,
+                        "phase": phase,
+                    }
+                )
             for update in (0, 1):
                 phases = [
                     "reader_received",
@@ -104,6 +122,15 @@ class StartupTraceTests(unittest.TestCase):
                 VERIFY.verify(path, trace)
 
             check(batches)
+            for change in (
+                {"phase": "batch_dispatch"},
+                {"request_id": 3},
+                {"window_id": 2},
+            ):
+                with self.subTest(change=change), self.assertRaises(ValueError):
+                    check([batches[0], {**batches[1], **change}, *batches[2:]])
+            with self.assertRaises(ValueError):
+                check([{**r, "request_id": 42} for r in batches[:4]] + batches[4:])
             for change in (
                 {"pid": 999},
                 {"nonce": "wrong"},
