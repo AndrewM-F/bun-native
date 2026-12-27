@@ -26,25 +26,25 @@ jobs:
           { git rev-parse HEAD; sw_vers; uname -a; sysctl -n machdep.cpu.brand_string; bun --revision; rustc --version; shasum -a 256 target/release/bun-native-host; } > "$RUNNER_TEMP/startup/environment.txt"
           bun -e 'import {compileApplication} from "./scripts/native/compile.ts"; const result=compileApplication("tests/native/macos-startup-attribution.ts",process.env.RUNNER_TEMP+"/fixture",process.cwd());console.log(JSON.stringify(result))' > "$RUNNER_TEMP/startup/aot.json"
           shasum -a 256 "$RUNNER_TEMP/fixture" >> "$RUNNER_TEMP/startup/environment.txt"
-      - name: Compare four warmups then twenty alternating pairs per runtime
+      - name: Compare four warmups then forty alternating pairs per runtime
         timeout-minutes: 15
         run: |
           set -euo pipefail
           output="$RUNNER_TEMP/startup"
           host="$GITHUB_WORKSPACE/target/release/bun-native-host"
           failed=0
-          for index in $(seq 1 44); do
-            if (( index % 4 == 1 || index % 4 == 0 )); then mode=plain; else mode=traced; fi
+          for index in $(seq 1 84); do
+            uptime >> "$output/load.txt"
+            if (( index % 4 == 1 || index % 4 == 0 )); then mode=plain; else mode=deferred; fi
             runtimes=(dev aot)
             if (( index % 2 == 0 )); then runtimes=(aot dev); fi
             for runtime in "${runtimes[@]}"; do
               path="$output/$runtime-$index-$mode"
-              unset BN_INIT_TRACE
-              if [[ "$mode" == traced ]]; then export BN_INIT_TRACE="$path.trace"; fi
+              unset BN_DEFER_APP
+              if [[ "$mode" == deferred ]]; then export BN_DEFER_APP=1; fi
               cmd=(bun tests/native/macos-startup-attribution.ts)
               if [[ "$runtime" == aot ]]; then cmd=("$RUNNER_TEMP/fixture"); fi
               "${cmd[@]}" "$host" "$path.json" > "$path.log" 2>&1 || failed=1
-              if [[ "$mode" == traced ]]; then grep -q '^power_mode ' "$path.trace" || failed=1; fi
               test -s "$path.json" || failed=1
             done
           done

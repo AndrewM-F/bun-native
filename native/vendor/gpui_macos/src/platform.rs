@@ -486,9 +486,13 @@ impl MacPlatform {
     // Before the app finishes launching there is no delegate yet;
     // `did_finish_launching` registers the observers then.
     fn ensure_system_power_observers(&self) {
-        if self.0.lock().system_power_observers_registered {
+        let defer = std::env::var_os("BN_DEFER_APP").is_some();
+        let state = self.0.lock();
+        if state.system_power_observers_registered || (defer && !state.application_created) {
             return;
         }
+
+        drop(state);
 
         // The shared application must be created through `APP_CLASS`, or `run`
         // finds a plain `NSApplication` without the `platform` ivar; only the
@@ -523,7 +527,6 @@ impl Platform for MacPlatform {
     }
 
     fn text_system(&self) -> Arc<dyn PlatformTextSystem> {
-        let _span = crate::InitSpan::start("text_system");
         self.0.lock().text_system.clone()
     }
 
@@ -1056,12 +1059,10 @@ impl Platform for MacPlatform {
     }
 
     fn on_keyboard_layout_change(&self, callback: Box<dyn FnMut()>) {
-        let _span = crate::InitSpan::start("on_keyboard_layout_change");
         self.0.lock().on_keyboard_layout_change = Some(callback);
     }
 
     fn on_app_menu_action(&self, callback: Box<dyn FnMut(&dyn Action)>) {
-        let _span = crate::InitSpan::start("on_app_menu_action");
         self.0.lock().menu_command = Some(callback);
     }
 
@@ -1074,25 +1075,21 @@ impl Platform for MacPlatform {
     }
 
     fn on_thermal_state_change(&self, callback: Box<dyn FnMut()>) {
-        let _span = crate::InitSpan::start("on_thermal_state_change");
         let observer = process_info::observe_thermal_state(&self.foreground_executor(), callback);
         self.0.lock().thermal_observer = Some(observer);
     }
 
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>) {
-        let _span = crate::InitSpan::start("on_system_sleep");
         self.0.lock().on_system_sleep = Some(callback);
         self.ensure_system_power_observers();
     }
 
     fn on_power_mode_change(&self, callback: Box<dyn FnMut()>) {
-        let _span = crate::InitSpan::start("on_power_mode_change");
         let observer = process_info::observe_power_mode(&self.foreground_executor(), callback);
         self.0.lock().power_mode_observer = Some(observer);
     }
 
     fn on_system_wake(&self, callback: Box<dyn FnMut()>) {
-        let _span = crate::InitSpan::start("on_system_wake");
         self.0.lock().on_system_wake = Some(callback);
         self.ensure_system_power_observers();
     }
@@ -1137,7 +1134,6 @@ impl Platform for MacPlatform {
     }
 
     fn power_mode(&self) -> PowerMode {
-        let _span = crate::InitSpan::start("power_mode");
         process_info::power_mode()
     }
 
@@ -1176,12 +1172,10 @@ impl Platform for MacPlatform {
     }
 
     fn keyboard_layout(&self) -> Box<dyn PlatformKeyboardLayout> {
-        let _span = crate::InitSpan::start("keyboard_layout");
         Box::new(MacKeyboardLayout::new())
     }
 
     fn keyboard_mapper(&self) -> Rc<dyn PlatformKeyboardMapper> {
-        let _span = crate::InitSpan::start("keyboard_mapper");
         self.0.lock().keyboard_mapper.clone()
     }
 
@@ -1398,6 +1392,9 @@ extern "C-unwind" fn did_finish_launching(this: &AnyObject, _: Sel, _: *mut AnyO
                 register_system_power_observers(this);
                 state.system_power_observers_registered = true;
             }
+            assert!(state.on_system_sleep.is_some());
+            assert!(state.on_system_wake.is_some());
+            assert!(state.system_power_observers_registered);
             state.finish_launching.take()
         };
         if let Some(callback) = callback {

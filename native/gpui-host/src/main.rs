@@ -61,7 +61,7 @@ fn main() {
             )
         });
         frame_pacing::configure(device.as_deref());
-        gpui_macos::trace_init(|| gpui::Application::with_platform(platform))
+        gpui::Application::with_platform(platform)
     };
     #[cfg(not(target_os = "macos"))]
     let application = gpui_platform::application();
