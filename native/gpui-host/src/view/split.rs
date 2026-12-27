@@ -16,7 +16,7 @@ use bun_native_protocol::{
 use gpui::{
     AnyElement, App, Bounds, Context, Div, DragMoveEvent, Element, ElementId, Empty, FocusHandle,
     GlobalElementId, InspectorElementId, KeyBinding, LayoutId, MouseButton, Pixels, Role, Size,
-    Stateful, Window, actions, canvas, div, prelude::*, px, rgb,
+    Stateful, Window, actions, div, prelude::*, px, rgb,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -80,8 +80,8 @@ struct SplitState {
     min_size: f64,
     /// The divider's keyboard focus; a Tab stop between the two panes.
     focus: FocusHandle,
-    /// The panes' main-axis sizes at the latest prepaint.
-    panes: Rc<[Cell<f64>; 2]>,
+    /// Both action limits and pixel snapping use the latest prepaint.
+    available: Rc<Cell<Option<f64>>>,
     /// The ratio when the current pointer drag started.
     drag_start: Option<f64>,
     /// What placed the split at its latest render (`Placement`).
@@ -139,13 +139,6 @@ impl Placement {
     }
 }
 
-impl SplitState {
-    fn available(&self) -> Option<f64> {
-        let total = self.panes[0].get() + self.panes[1].get();
-        (total > 0.).then_some(total)
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Splits(BTreeMap<NodeId, SplitState>);
 
@@ -176,7 +169,7 @@ impl Splits {
                     ratio: *ratio,
                     min_size: *min_size,
                     focus: cx.focus_handle().tab_stop(true),
-                    panes: Rc::default(),
+                    available: Rc::default(),
                     placed: RefCell::default(),
                     drag_start: None,
                 });
@@ -394,10 +387,25 @@ fn accessible_range(node: &mut accesskit::Node, available: Option<f64>, min_size
     node.set_max_numeric_value(high * 100.);
 }
 
-#[derive(Default)]
 struct SplitMeasurement {
     layouts: [Cell<Option<LayoutId>>; 2],
-    available: Cell<Option<f64>>,
+    available: Rc<Cell<Option<f64>>>,
+    stale: Rc<Cell<bool>>,
+}
+
+impl SplitMeasurement {
+    /// Publish the two pane bounds together, before building the divider.
+    /// Never carry an earlier measurement across a missing or empty layout.
+    fn publish(&self, panes: Option<(f64, f64)>) -> bool {
+        let available = panes
+            .map(|(first, second)| first + second)
+            .filter(|total| total.is_finite() && *total > 0.);
+        if self.available.replace(available) == available {
+            return false;
+        }
+        self.stale.set(true);
+        true
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -449,20 +457,21 @@ impl Element for MeasureSplit {
         cx: &mut App,
     ) {
         if let MeasureRole::Split { row } = self.role {
-            let available = self.measurement.layouts[0]
+            let panes = self.measurement.layouts[0]
                 .get()
                 .zip(self.measurement.layouts[1].get())
-                .and_then(|(leading, trailing)| {
+                .map(|(leading, trailing)| {
                     let first = window.layout_bounds(leading).size;
                     let second = window.layout_bounds(trailing).size;
-                    let total = if row {
-                        pixels(first.width) + pixels(second.width)
+                    if row {
+                        (pixels(first.width), pixels(second.width))
                     } else {
-                        pixels(first.height) + pixels(second.height)
-                    };
-                    (total > 0.).then_some(total)
+                        (pixels(first.height), pixels(second.height))
+                    }
                 });
-            self.measurement.available.set(available);
+            if self.measurement.publish(panes) {
+                window.on_next_frame(|window, _| window.refresh());
+            }
         }
         self.child.prepaint(window, cx);
     }
@@ -515,13 +524,17 @@ impl NativeView {
                 .hold(self.viewport, scale, tree, node_id)
         }) && if row { sizing.width } else { sizing.height };
         let leading_size = held
-            .then(|| snapped(ratio, state.available(), min_size, viewport.scale()))
+            .then(|| snapped(ratio, state.available.get(), min_size, viewport.scale()))
             .flatten();
-        let panes = state.panes.clone();
-        let measurement = Rc::new(SplitMeasurement::default());
+        let measurement = Rc::new(SplitMeasurement {
+            layouts: Default::default(),
+            available: state.available.clone(),
+            stale: self.caching.stale(),
+        });
         let focus = state.focus.clone();
         let (low, high) = state
-            .available()
+            .available
+            .get()
             .map_or((0., 1.), |available| limits(available, min_size));
         let node = tree
             .node(node_id)
@@ -537,9 +550,6 @@ impl NativeView {
             // on whole pixels too; a ratio alone places it at a fraction.
             whole: sizing.whole && leading_size.is_some(),
         });
-        // Every change to a pane's measured size renders the next frame
-        // whole: the leading pane's size follows the measured space.
-        let stale = self.caching.stale();
         let pane = |index: usize, grow: f64, cx: &mut Context<Self>| {
             let mut pane = div().relative().flex().flex_col().overflow_hidden();
             pane = match leading_size {
@@ -568,33 +578,6 @@ impl NativeView {
                     cx,
                 ));
             }
-            // Measures the pane for keyboard steps; it paints nothing and
-            // follows the model child, so layout evidence keeps index 0.
-            let panes = panes.clone();
-            let stale = stale.clone();
-            let pane = pane.child(
-                canvas(
-                    move |bounds, window, _| {
-                        let size = if row {
-                            bounds.size.width
-                        } else {
-                            bounds.size.height
-                        };
-                        let size = pixels(size);
-                        // The divider's accessible limits follow the
-                        // measured panes; render them on the next frame.
-                        if panes[index].replace(size) != size {
-                            stale.set(true);
-                            window.on_next_frame(|window, _| window.refresh());
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            );
             MeasureSplit {
                 child: pane.into_any_element(),
                 measurement: measurement.clone(),
@@ -709,7 +692,7 @@ impl NativeView {
             return;
         };
         let available = state.placed.borrow().action_space(
-            state.available(),
+            state.available.get(),
             window.viewport_size(),
             window.scale_factor(),
             &self.state.borrow().tree,
@@ -810,6 +793,41 @@ pub(super) fn tab_order(
 mod tests {
     use super::{Step, accessible_range, limits, ratio_at, snapped, stepped};
     use accesskit::{Node, Role};
+
+    #[test]
+    fn action_and_accessibility_limits_follow_one_prepaint_measurement() {
+        let measurement = super::SplitMeasurement {
+            layouts: Default::default(),
+            available: Default::default(),
+            stale: Default::default(),
+        };
+        let action_space = measurement.available.clone();
+        let mut node = Node::new(Role::Splitter);
+        for (panes, changed, expected) in [
+            (Some((200., 600.)), true, 0.125),
+            (Some((300., 500.)), false, 0.125),
+            (Some((200., 200.)), true, 0.25),
+            (None, true, 0.5),
+            (Some((0., 0.)), false, 0.5),
+            (Some((200., 600.)), true, 0.125),
+        ] {
+            measurement.stale.set(false);
+            assert_eq!(measurement.publish(panes), changed);
+            assert_eq!(measurement.stale.get(), changed);
+            accessible_range(&mut node, measurement.available.get(), 100., 0.5);
+            assert_eq!(node.min_numeric_value(), Some(expected * 100.));
+            assert_eq!(
+                node.is_disabled(),
+                panes.is_none() || panes == Some((0., 0.))
+            );
+            for step in [Step::Minimum, Step::To(0.)] {
+                assert_eq!(
+                    stepped(0.5, step, true, action_space.get(), 100.),
+                    Some(expected)
+                );
+            }
+        }
+    }
 
     #[test]
     fn pending_resize_does_not_reuse_or_advance_divider_placement() {
