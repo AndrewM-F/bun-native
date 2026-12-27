@@ -13,6 +13,10 @@ on:
         description: Compare Windows 2022 and 2025 hosted images (diagnostic)
         type: boolean
         default: false
+      windows-shared-msvc:
+        description: Compare Windows builds with the same preinstalled MSVC 14.44 toolset
+        type: boolean
+        default: false
       windows-rust-lld:
         description: Use Rust's LLD for Windows host builds (diagnostic)
         type: boolean
@@ -116,15 +120,32 @@ jobs:
       - name: Build the release native host from a clean target directory
         run: |
           if ($IsWindows) {
+            $sharedMsvc = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-shared-msvc }}' -eq 'true'
             $expectedLinker = 'link.exe'
             $recordLibraries = '${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-lld-libraries }}' -eq 'true'
             if ($recordLibraries -and '${{ inputs.windows-rust-lld }}' -ne 'true') { throw 'Library tracing requires windows-rust-lld' }
             if ('${{ github.event_name }}' -eq 'workflow_dispatch' -and '${{ inputs.windows-rust-lld }}' -eq 'true') {
+              if ($sharedMsvc) { throw 'Choose either shared MSVC or Rust LLD' }
               $lld = Join-Path (rustc --print sysroot) 'lib/rustlib/x86_64-pc-windows-msvc/bin/rust-lld.exe'
               if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $lld -PathType Leaf)) { throw 'Rust LLD is unavailable' }
               $separator = [string][char]31
               $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$lld${separator}-C${separator}linker-flavor=lld-link"
               $expectedLinker = 'rust-lld.exe'
+            } elseif ($sharedMsvc) {
+              $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+              $roots = & $vswhere -all -products '*' -property installationPath
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate Visual Studio instances' }
+              $available = foreach ($root in $roots) {
+                Get-ChildItem -Directory (Join-Path $root 'VC/Tools/MSVC') -ErrorAction SilentlyContinue
+              }
+              $shared = $available | Where-Object { $_.Name -like '14.44.*' } |
+                Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+              if (!$shared) { throw 'No preinstalled 14.44 CRT on this image' }
+              $lib = Join-Path $shared.FullName 'lib/x64'
+              $link = Join-Path $shared.FullName 'bin/Hostx64/x64/link.exe'
+              if (!(Test-Path -LiteralPath $link -PathType Leaf)) { throw 'No shared MSVC linker' }
+              $separator = [string][char]31
+              $env:CARGO_ENCODED_RUSTFLAGS += "${separator}-C${separator}linker=$link${separator}-L${separator}native=$lib"
             }
             # Rust logs the command it actually executes. Keep the raw trace
             # private because it also includes environment and command paths.
@@ -132,6 +153,8 @@ jobs:
             $env:RUSTC_LOG = 'rustc_codegen_ssa::back::link=info'
             if ($recordLibraries) {
               cargo rustc --locked --release -p bun-native-host -- -C link-arg=/verbose 2> $trace
+            } elseif ($sharedMsvc) {
+              cargo rustc --locked --release -p bun-native-host -- -C link-arg=/VERBOSE:LIB 2> $trace
             } else {
               cargo build --locked --release -p bun-native-host 2> $trace
             }
@@ -149,6 +172,14 @@ jobs:
               python scripts/quality/windows-lld-library-inputs.py $trace $libraries "$env:ProgramFiles" "${env:ProgramFiles(x86)}"
               if ($LASTEXITCODE -ne 0) { throw 'System library input recording failed' }
               "BN_HOST_LIBRARIES=$libraries" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            }
+            if ($sharedMsvc) {
+              if ((Resolve-Path $linker).Path -ne (Resolve-Path $link).Path) { throw 'Wrong MSVC linker' }
+              foreach ($name in 'msvcrt.lib','vcruntime.lib') {
+                $path = (Resolve-Path (Join-Path $lib $name)).Path
+                if (!(Select-String -Path $trace -SimpleMatch $path -Quiet)) { throw "Missing $name in MSVC trace" }
+              }
+              "BN_SHARED_CRT=$lib" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
             }
             Remove-Item $trace
           } else {
@@ -180,6 +211,13 @@ jobs:
             $tools += '--tool', "ld=$((ld --version | Select-Object -First 1))"
           }
           if ($IsWindows) {
+            if ($env:BN_SHARED_CRT) {
+              $tools += '--tool', 'shared-msvc=14.44'
+              foreach ($name in 'msvcrt.lib','vcruntime.lib') {
+                $path = Join-Path $env:BN_SHARED_CRT $name
+                $tools += '--tool', "$name-sha256=$((Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant())"
+              }
+            }
             if ($env:BN_HOST_LIBRARIES) {
               Copy-Item $env:BN_HOST_LIBRARIES (Join-Path $out 'windows-${{ matrix.attempt }}-library-inputs.json')
             }

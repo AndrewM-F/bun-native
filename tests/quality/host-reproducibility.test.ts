@@ -83,6 +83,31 @@ describe('record construction', () => {
 })
 
 describe('comparison', () => {
+  test('requires matched tools for both shared MSVC attempts even when host bytes match', () => {
+    const tools: Record<string, string> = {
+      'shared-msvc': '14.44',
+      'host-linker-sha256': 'a'.repeat(64),
+      'fxc-sha256': 'b'.repeat(64),
+      'msvcrt.lib-sha256': 'c'.repeat(64),
+      'vcruntime.lib-sha256': 'd'.repeat(64),
+    }
+    const compare = (other: Record<string, string>) =>
+      compareRecords(
+        [
+          record('windows', 'a', 'same', { tools }),
+          record('windows', 'b', 'same', { tools: other }),
+        ],
+        ['windows']
+      )
+    expect(compare(tools).ok).toBe(true)
+    for (const key of Object.keys(tools)) {
+      const changed = { ...tools, [key]: 'e'.repeat(64) }
+      expect(compare(changed).ok).toBe(false)
+      delete changed[key]
+      expect(compare(changed).ok).toBe(false)
+    }
+  })
+
   test('two builds with equal bytes are identical', () => {
     const comparison = compareRecords(
       [record('linux', 'b', 'same'), record('linux', 'a', 'same')],
