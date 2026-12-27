@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.41.0](https://github.com/AndrewM-F/bun-native/compare/v0.40.0...v0.41.0) (2026-12-27)
+
+
+### Features
+
+* **benchmark:** trace host batch application to matching paint ([#1023](https://github.com/AndrewM-F/bun-native/issues/1023)) ([f4f3843](https://github.com/AndrewM-F/bun-native/commit/f4f38430a43add65c060104e6ca219f64588a8a9))
+* **toolchain:** adopt Bun 1.5 and streamline native build checks and file hashing ([#1017](https://github.com/AndrewM-F/bun-native/issues/1017)) ([6d404b0](https://github.com/AndrewM-F/bun-native/commit/6d404b0443bbd8fab22791438da02b7300b77b03))
+
+
+### Bug Fixes
+
+* **accessibility:** ignore stale pane limits during split resize ([#1020](https://github.com/AndrewM-F/bun-native/issues/1020)) ([5f83d87](https://github.com/AndrewM-F/bun-native/commit/5f83d8721781344f1fbb80acdc0a1eae50e60e45))
+* **x11:** refresh the next button update without waiting a full tick ([#1027](https://github.com/AndrewM-F/bun-native/issues/1027)) ([b542654](https://github.com/AndrewM-F/bun-native/commit/b542654f9899f36ab4fd0b6754cd36644ee4cc35))
+
+
+### Tests
+
+* **benchmark:** verify probe identity after the next heap snapshot ([#1033](https://github.com/AndrewM-F/bun-native/issues/1033)) ([33f5f8c](https://github.com/AndrewM-F/bun-native/commit/33f5f8ce96b7150de5ff79fe6fca9ef47b885b1a))
+* **linux:** capture the baseline supervisor stack on cancellation timeout ([#1031](https://github.com/AndrewM-F/bun-native/issues/1031)) ([e8f342a](https://github.com/AndrewM-F/bun-native/commit/e8f342a17b8469f9956f3a582388f7ad20dd9ac4))
+* **macos:** verify every smoke batch in development and inspected AOT ([#1021](https://github.com/AndrewM-F/bun-native/issues/1021)) ([15caf10](https://github.com/AndrewM-F/bun-native/commit/15caf101a15a8ef404eeb5e629994c2299b3c130))
+* **windows:** correlate Korean IME keys with marked text callbacks ([#1030](https://github.com/AndrewM-F/bun-native/issues/1030)) ([a26adc4](https://github.com/AndrewM-F/bun-native/commit/a26adc45c815ab1b16c14c494d319a5aa71e1592))
+
+
+### Maintenance
+
+* **deps:** refresh tooling and native dependencies on Bun 1.5 ([#1019](https://github.com/AndrewM-F/bun-native/issues/1019)) ([fe48066](https://github.com/AndrewM-F/bun-native/commit/fe48066964f818ce35e827cf4b59f6dd3f0e6b52))
+
 ## [0.40.0](https://github.com/AndrewM-F/bun-native/compare/v0.39.0...v0.40.0) (2026-12-12)
 
 
