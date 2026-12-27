@@ -292,22 +292,24 @@ fn unsubscribe(display_id: CGDirectDisplayID, subscriber_id: SubscriberId) {
     }
 }
 
+static PARAVIRTUAL_DISPLAY: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Select CVDisplayLink with backlog relief for Apple's virtual GPU before opening windows.
+pub fn use_paravirtual_display_link() {
+    PARAVIRTUAL_DISPLAY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn paravirtual_display() -> bool {
+    PARAVIRTUAL_DISPLAY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A per-window source of frame requests, paced by the display the window is
 /// on. The wrapped dispatch source coalesces vsync ticks from the display's
 /// io thread and invokes `callback(data)` on the main queue.
-/// Select the existing CVDisplayLink fallback before any windows are opened.
-static VIEW_DISPLAY_LINK_DISABLED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-pub fn disable_view_display_link() {
-    VIEW_DISPLAY_LINK_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub(crate) fn view_display_link_disabled() -> bool {
-    VIEW_DISPLAY_LINK_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
-}
-
 pub struct WindowFrameSource {
+    pub(crate) backlog: Option<crate::frame_backlog::FrameBacklog>,
+    pub(crate) deferred: Option<gpui::Task<()>>,
     frame_requests: DispatchRetained<DispatchSource>,
     registration: Option<(CGDirectDisplayID, SubscriberId)>,
     signal: Arc<PlatformFrameSignal>,
@@ -332,6 +334,8 @@ impl WindowFrameSource {
         Self {
             frame_requests,
             registration: None,
+            backlog: None,
+            deferred: None,
             signal: Arc::new(PlatformFrameSignal::new()),
         }
     }
@@ -344,6 +348,7 @@ impl WindowFrameSource {
         let subscriber_id =
             subscribe(display_id, self.frame_requests.clone(), self.signal.clone())?;
         self.registration = Some((display_id, subscriber_id));
+        self.backlog = paravirtual_display().then(Default::default);
         Ok(())
     }
 
@@ -360,6 +365,9 @@ impl WindowFrameSource {
     }
 
     pub fn stop(&mut self) {
+        // Cancel any pending turn before hiding, changing displays or closing.
+        self.deferred.take();
+        self.backlog = None;
         if let Some((display_id, subscriber_id)) = self.registration.take() {
             unsubscribe(display_id, subscriber_id);
         }

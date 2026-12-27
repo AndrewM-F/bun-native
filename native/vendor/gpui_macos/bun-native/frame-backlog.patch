@@ -1,0 +1,256 @@
+--- a/src/display_link.rs
++++ b/src/display_link.rs
+@@ -292,22 +292,24 @@
+     }
+ }
+
++static PARAVIRTUAL_DISPLAY: std::sync::atomic::AtomicBool =
++    std::sync::atomic::AtomicBool::new(false);
++
++/// Select CVDisplayLink with backlog relief for Apple's virtual GPU before opening windows.
++pub fn use_paravirtual_display_link() {
++    PARAVIRTUAL_DISPLAY.store(true, std::sync::atomic::Ordering::Relaxed);
++}
++
++pub(crate) fn paravirtual_display() -> bool {
++    PARAVIRTUAL_DISPLAY.load(std::sync::atomic::Ordering::Relaxed)
++}
++
+ /// A per-window source of frame requests, paced by the display the window is
+ /// on. The wrapped dispatch source coalesces vsync ticks from the display's
+ /// io thread and invokes `callback(data)` on the main queue.
+-/// Select the existing CVDisplayLink fallback before any windows are opened.
+-static VIEW_DISPLAY_LINK_DISABLED: std::sync::atomic::AtomicBool =
+-    std::sync::atomic::AtomicBool::new(false);
+-
+-pub fn disable_view_display_link() {
+-    VIEW_DISPLAY_LINK_DISABLED.store(true, std::sync::atomic::Ordering::Relaxed);
+-}
+-
+-pub(crate) fn view_display_link_disabled() -> bool {
+-    VIEW_DISPLAY_LINK_DISABLED.load(std::sync::atomic::Ordering::Relaxed)
+-}
+-
+ pub struct WindowFrameSource {
++    pub(crate) backlog: Option<crate::frame_backlog::FrameBacklog>,
++    pub(crate) deferred: Option<gpui::Task<()>>,
+     frame_requests: DispatchRetained<DispatchSource>,
+     registration: Option<(CGDirectDisplayID, SubscriberId)>,
+     signal: Arc<PlatformFrameSignal>,
+@@ -332,6 +334,8 @@
+         Self {
+             frame_requests,
+             registration: None,
++            backlog: None,
++            deferred: None,
+             signal: Arc::new(PlatformFrameSignal::new()),
+         }
+     }
+@@ -344,6 +348,7 @@
+         let subscriber_id =
+             subscribe(display_id, self.frame_requests.clone(), self.signal.clone())?;
+         self.registration = Some((display_id, subscriber_id));
++        self.backlog = paravirtual_display().then(Default::default);
+         Ok(())
+     }
+
+@@ -360,6 +365,9 @@
+     }
+
+     pub fn stop(&mut self) {
++        // Cancel any pending turn before hiding, changing displays or closing.
++        self.deferred.take();
++        self.backlog = None;
+         if let Some((display_id, subscriber_id)) = self.registration.take() {
+             unsubscribe(display_id, subscriber_id);
+         }
+--- a/src/gpui_platform_macos.rs
++++ b/src/gpui_platform_macos.rs
+@@ -6,8 +6,9 @@
+
+ mod display;
+ mod display_link;
++mod frame_backlog;
+
+-pub use display_link::disable_view_display_link;
++pub use display_link::use_paravirtual_display_link;
+ /// Whether the current OS can create the view's CADisplayLink.
+ pub fn view_display_link_supported() -> bool {
+     window::is_macos_version_at_least(objc2_foundation::NSOperatingSystemVersion {
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -71,7 +71,7 @@
+         Arc, Once,
+         atomic::{AtomicBool, Ordering},
+     },
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+
+ mod native_views;
+@@ -1156,7 +1156,7 @@
+             let native_view_ptr = NonNull::new_unchecked(native_view);
+             let mut view_link = None;
+             let state = Rc::new_cyclic(|weak_state| {
+-                let frames = (!crate::display_link::view_display_link_disabled()
++                let frames = (!crate::display_link::paravirtual_display()
+                     && crate::view_display_link_supported())
+                 .then(|| {
+                     let weak_state = weak_state.clone();
+@@ -2262,7 +2262,20 @@
+         let native_view_layout = native_views::plan_layout(&this, scene);
+         native_views::update_background(&mut this, scene);
+         native_views::scene_drawn(&mut this, scene);
+-        this.renderer.draw(scene);
++        let MacWindowState {
++            frame_source,
++            renderer,
++            ..
++        } = &mut *this;
++        let backlog = match frame_source {
++            FrameSource::DisplayLink(Some(source)) => source.backlog.as_mut(),
++            _ => None,
++        };
++        let start = backlog.as_ref().map(|_| Instant::now());
++        renderer.draw(scene);
++        if let (Some(backlog), Some(start)) = (backlog, start) {
++            backlog.record(start, Instant::now());
++        }
+         drop(this);
+         native_views::apply_layout(&self.0, native_view_layout);
+     }
+@@ -3742,6 +3755,49 @@
+     let window_state = unsafe { get_window_state(&*view) };
+     let mut lock = window_state.lock();
+
++    let MacWindowState {
++        frame_source,
++        background_executor,
++        foreground_executor,
++        ..
++    } = &mut *lock;
++    if let FrameSource::DisplayLink(Some(source)) = frame_source {
++        if source.deferred.is_some() {
++            // Leave the coalesced signal for the pending callback.
++            return;
++        }
++        if source
++            .backlog
++            .as_mut()
++            .is_some_and(|backlog| backlog.should_defer(Instant::now()))
++        {
++            let weak = Rc::downgrade(&window_state);
++            let timer = background_executor.timer(Duration::from_millis(1));
++            source.deferred = Some(foreground_executor.spawn(async move {
++                timer.await;
++                let Some(state) = weak.upgrade() else { return };
++                let mut guard = state.lock();
++                let FrameSource::DisplayLink(Some(source)) = &mut guard.frame_source else {
++                    return;
++                };
++                let Some(task) = source.deferred.take() else {
++                    return;
++                };
++                task.detach();
++                if !guard.closed.load(Ordering::Acquire) {
++                    deliver_cv_frame(&state, guard);
++                }
++            }));
++            return;
++        }
++    }
++    deliver_cv_frame(&window_state, lock);
++}
++
++fn deliver_cv_frame(
++    window_state: &Rc<Mutex<MacWindowState>>,
++    mut lock: parking_lot::MutexGuard<'_, MacWindowState>,
++) {
+     if let Some(mut callback) = lock.request_frame_callback.take() {
+         let signal = match &lock.frame_source {
+             FrameSource::DisplayLink(Some(frame_source)) => frame_source.take_signal(),
+@@ -3758,7 +3814,7 @@
+             ..Default::default()
+         });
+         window_state.lock().request_frame_callback = Some(callback);
+-        native_views::check_pointer_after_frame(&window_state);
++        native_views::check_pointer_after_frame(window_state);
+     }
+ }
+
+--- /dev/null
++++ b/src/frame_backlog.rs
+@@ -0,0 +1,73 @@
++//! The paravirtual Metal layer can block the foreground thread for a whole
++//! refresh in nextDrawable. A CV tick already waiting when draw returns can
++//! immediately re-enter that wait, starving work queued behind it (#983).
++use std::time::{Duration, Instant};
++
++#[derive(Default)]
++pub(crate) struct FrameBacklog {
++    long_draws: u8,
++    last_end: Option<Instant>,
++}
++
++impl FrameBacklog {
++    pub(crate) fn record(&mut self, start: Instant, end: Instant) {
++        if end.duration_since(start) >= Duration::from_millis(8) {
++            self.long_draws = self.long_draws.saturating_add(1);
++            self.last_end = Some(end);
++        } else {
++            *self = Self::default();
++        }
++    }
++
++    /// Give other foreground work one turn only after sustained pressure.
++    /// An idle interval or a deferral begins a fresh observation window.
++    pub(crate) fn should_defer(&mut self, tick: Instant) -> bool {
++        if self
++            .last_end
++            .is_none_or(|end| tick.duration_since(end) > Duration::from_millis(1))
++        {
++            *self = Self::default();
++            return false;
++        }
++        if self.long_draws < 8 {
++            return false;
++        }
++        *self = Self::default();
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn draw(backlog: &mut FrameBacklog, now: &mut Instant, duration_us: u64, gap_us: u64) -> bool {
++        let end = *now + Duration::from_micros(duration_us);
++        backlog.record(*now, end);
++        *now = end + Duration::from_micros(gap_us);
++        backlog.should_defer(*now)
++    }
++
++    #[test]
++    fn defers_only_the_eighth_consecutive_backlogged_tick() {
++        let mut now = Instant::now();
++        let mut backlog = FrameBacklog::default();
++        assert!(!backlog.should_defer(now));
++        for i in 1..=17 {
++            assert_eq!(draw(&mut backlog, &mut now, 8_000, 1_000), i % 8 == 0);
++        }
++    }
++
++    #[test]
++    fn short_draw_or_idle_interval_ends_the_streak() {
++        let mut now = Instant::now();
++        let mut backlog = FrameBacklog::default();
++        for (duration, gap) in [(7_999, 0), (16_000, 1_001)] {
++            for _ in 0..7 {
++                assert!(!draw(&mut backlog, &mut now, 16_000, 100));
++            }
++            assert!(!draw(&mut backlog, &mut now, duration, gap));
++        }
++        assert!(!draw(&mut backlog, &mut now, 16_000, 0));
++    }
++}

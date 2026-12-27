@@ -2,6 +2,9 @@ mod batch_trace;
 mod channel;
 mod command_receive;
 mod evidence;
+#[cfg(test)]
+#[path = "../../vendor/gpui_macos/src/frame_backlog.rs"]
+mod frame_backlog;
 #[cfg(any(target_os = "macos", test))]
 mod frame_pacing;
 mod host_startup;

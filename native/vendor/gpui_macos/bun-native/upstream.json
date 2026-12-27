@@ -5,9 +5,10 @@
   "package": "crates/gpui_platform_macos",
   "workspace_manifest_sha256": "6d505a0b2f0154388b4101ef48c8a5a36ad24a45d1d8de46a4a668bd5f486607",
   "patched": ["src/display_link.rs", "src/gpui_platform_macos.rs", "src/window.rs"],
-  "added": [],
+  "added": ["src/frame_backlog.rs"],
   "patches": {
-    "migration.patch": "a0f3f5039d05ca6b609f9e84dba1aba125b0b41dfca2df0b4f58ed9bd63ded9b"
+    "migration.patch": "a0f3f5039d05ca6b609f9e84dba1aba125b0b41dfca2df0b4f58ed9bd63ded9b",
+    "frame-backlog.patch": "44d4162a20c06bda1a8d2a432c1ae783518aab0eba3ea42798c970aedc56ed38"
   },
   "files": {
     "Cargo.toml": {

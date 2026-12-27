@@ -24,6 +24,7 @@ class VendoredGpuiProvenance(unittest.TestCase):
             for name in ("gpui_linux", "gpui_macos", "gpui_wgpu")
         }
         expected["gpui_linux"].append("click-frame.patch")
+        expected["gpui_macos"].append("frame-backlog.patch")
         expected["gpui_wgpu"].append("x11-preference.patch")
         self.assertEqual(tuple(expected), VENDOR.PACKAGES)
         for name, patches in expected.items():

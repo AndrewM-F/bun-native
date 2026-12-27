@@ -217,3 +217,13 @@ The editable-input implementation is adapted from the pinned GPUI example and
 retains its Apache-2.0 provenance in `NOTICE` and `LICENSE-APACHE`. Bun Native adds
 bounded values, IPC events, command-driven state and separates painting from
 editing. Other host code is covered by the repository's Apache-2.0 license.
+
+### macOS virtual GPU frame scheduling
+
+On the Apple Paravirtual device, the host uses CVDisplayLink. When eight
+consecutive draws each take at least 8 ms and the next tick arrives within
+1 ms of each draw ending, the window defers one callback through a 1 ms
+timer. This gives pending input and application commands time to run before
+the next drawable wait. The timer can take longer under load. Ticks
+coalesce until the callback runs, and stopping the display subscription
+cancels it. The host keeps the normal frame path on physical GPUs.
