@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       macos-open-sample:
-        description: Capture a stalled macOS x64 open for diagnosis
+        description: Sample stalled macOS x64 open and batch requests in development and AOT
         type: boolean
         default: false
       macos-batch-trace:
@@ -280,6 +280,7 @@ jobs:
         env:
           BUN_NATIVE_STARTUP_TRACE: '1'
           BUN_NATIVE_STARTUP_LOG: '1'
+          BUN_NATIVE_MACOS_OPEN_SAMPLE: ${{ github.event_name == 'workflow_dispatch' && inputs.macos-open-sample && '1' || '0' }}
         run: |
           if ($env:BUN_NATIVE_BATCH_TRACE_REQUESTED -eq '1') {
             $env:BUN_NATIVE_BATCH_TRACE = Join-Path $env:NATIVE_EVIDENCE 'aot-batch-trace.jsonl'
