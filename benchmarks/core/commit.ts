@@ -150,6 +150,37 @@ function measure(name: string, run: (sample: number) => Phases, samples: number)
   })
 }
 
+/** Updating an overlay forces placement validation across the committed window. */
+function overlayMeasurements(samples: number) {
+  const setup = transaction(large)
+  const dialog = setup.create({ kind: 'overlay', modal: false })
+  setup.append(large.root.handle, dialog)
+  setup.validate()
+  setup.commit(large.nodes, large.text)
+  const id = large.nodes.get(large.root.id)!.children.at(-1)!
+  return measure(
+    'overlay',
+    (sample) => {
+      const modal = sample % 2 === 0
+      const build = transaction(large)
+      build.set(dialog, { kind: 'overlay', modal })
+      const start = nanoseconds()
+      build.validate()
+      const validate = nanoseconds() - start
+      build.commit(large.nodes, large.text)
+      const element = large.nodes.get(id)!.element
+      if (
+        element.kind !== 'overlay' ||
+        element.modal !== modal ||
+        large.nodes.size !== 2 * windowRows + 2
+      )
+        throw new Error('Overlay commit changed the wrong tree')
+      return { validate }
+    },
+    samples
+  )
+}
+
 const samples = Number(process.argv[2] ?? 3000)
 console.log(
   JSON.stringify(
@@ -160,7 +191,11 @@ console.log(
       mountRows,
       windowRows,
       listeners: listeners.size,
-      results: [...measure('mount', mount, samples), ...measure('keystroke', keystroke, samples)],
+      results: [
+        ...measure('mount', mount, samples),
+        ...measure('keystroke', keystroke, samples),
+        ...overlayMeasurements(samples),
+      ],
     },
     null,
     2

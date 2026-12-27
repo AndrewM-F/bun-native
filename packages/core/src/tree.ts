@@ -713,9 +713,8 @@ export class Transaction implements NativeBatch {
       }
       if (bytes > this.limits.max_text_bytes_per_window)
         throw new NativeStateError('limit_exceeded', 'Window text memory limit exceeded')
-      pending.push(
-        ...node.children.map((child) => ({ id: child, depth: depth + 1, overlays, popup }))
-      )
+      for (const child of node.children)
+        pending.push({ id: child, depth: depth + 1, overlays, popup })
     }
     if (seen !== this.nodes.size)
       throw new NativeStateError(

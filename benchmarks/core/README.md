@@ -53,6 +53,9 @@ request. No current benchmark covered this path: the
   hold a click listener: the core build and validation, the runtime phase
   (`parseCommand` and `encodeFrame`), the commit and the listener bookkeeping
   that follows every acknowledged batch.
+- `overlay` adds a dialog beside the existing 1,000 rows. Each sample switches the
+  dialog’s modal state, times only the full-tree validation, then commits and
+  checks the state and node count outside the timed interval.
 
 ```sh
 bun benchmarks/core/commit.ts [samples=3000]
