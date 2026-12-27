@@ -1,5 +1,6 @@
 """Baseline provenance and subprocess safety; no fixture is claimed as AOT/native."""
 
+import io
 import json
 import os
 import platform
@@ -49,6 +50,22 @@ def cancellation_process_evidence(observed):
             entry["task_error"] = type(error).__name__
         result.append(entry)
     return result
+
+
+def supervisor_stack(supervisor, stack):
+    """Request a single Python stack only after the cancellation deadline."""
+    if supervisor.poll() is not None:
+        return "supervisor exited"
+    supervisor.send_signal(signal.SIGUSR1)
+    deadline = time.monotonic() + 0.25
+    with stack.open("rb") as stream:
+        data = bytearray()
+        while len(data) < 8192 and time.monotonic() < deadline:
+            data.extend(stream.read(8192 - len(data)))
+            if b"in <module>\n" in data:
+                break
+            time.sleep(0.005)
+    return data.decode(errors="replace") or "no stack received"
 
 
 class ProvenanceTests(unittest.TestCase):
@@ -616,16 +633,38 @@ raise SystemExit('Cancellation did not interrupt the trial')
         "Linux process IDs and /proc must share a PID namespace",
     )
     def test_supervisor_sigterm_stops_and_reaps_the_running_trial(self):
+        self.run_cancellation_trial(cancel=True)
+
+    @unittest.skipUnless(
+        sys.platform == "linux" and BASELINE.NATIVE_INPUT.proc_identity_matches(),
+        "Linux process IDs and /proc must share a PID namespace",
+    )
+    def test_timeout_reports_live_trial_stack_and_preserves_deadline(self):
+        # Withhold SIGTERM to exercise the real timeout path without a five-second delay.
+        with (
+            patch.object(sys, "stderr", new_callable=io.StringIO) as diagnostics,
+            self.assertRaises(subprocess.TimeoutExpired) as raised,
+        ):
+            self.run_cancellation_trial(cancel=False)
+        self.assertEqual(raised.exception.timeout, 0)
+        self.assertIn("in run_trial", diagnostics.getvalue())
+
+    def run_cancellation_trial(self, *, cancel):
         BASELINE.NATIVE_INPUT.enable_subreaper()
         log = Path(self.temporary.name) / "trial.log"
+        stack = log.with_suffix(".stack")
         code = """
+import faulthandler
 import os
+import signal
 from pathlib import Path
 import sys
 
 sys.path.insert(0, sys.argv[1])
 from scripts.quality.native_harness import native_baseline as baseline
 
+trace = open(sys.argv[3], "wb")
+faulthandler.register(signal.SIGUSR1, file=trace, all_threads=False)
 try:
     baseline.run_trial(
         [sys.executable, "-c", "import os,time; print(os.getpid(),flush=True); time.sleep(30)"],
@@ -637,7 +676,7 @@ except InterruptedError as error:
 raise SystemExit("Cancellation did not interrupt the running trial")
 """
         supervisor = subprocess.Popen(
-            [sys.executable, "-c", code, str(ROOT), str(log)],
+            [sys.executable, "-c", code, str(ROOT), str(log), str(stack)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -657,14 +696,21 @@ raise SystemExit("Cancellation did not interrupt the running trial")
             table = BASELINE.NATIVE_INPUT.process_table()
             for pid in [supervisor.pid, child]:
                 observed[pid] = table[pid]["start_ticks"]
-            supervisor.send_signal(signal.SIGTERM)
+            if cancel:
+                supervisor.send_signal(signal.SIGTERM)
             try:
-                stdout, stderr = supervisor.communicate(timeout=5)
+                stdout, stderr = supervisor.communicate(timeout=5 if cancel else 0)
             except subprocess.TimeoutExpired:
                 try:
                     print(
                         "Cancellation timeout process evidence:",
                         json.dumps(cancellation_process_evidence(observed)),
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    print(
+                        "Cancellation timeout supervisor stack:",
+                        supervisor_stack(supervisor, stack),
                         file=sys.stderr,
                         flush=True,
                     )
