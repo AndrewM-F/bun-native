@@ -210,14 +210,27 @@ export type RetentionEvidenceInput = {
   probeKinds: readonly string[]
 }
 
+/** A later snapshot can contain a different cell at the original address. */
+function checkProbe(probe: WeakRef<object> | undefined, original: string) {
+  if (!probe || !original) return { status: 'unavailable' }
+  try {
+    const value = probe.deref()
+    if (value === undefined) return { status: 'cleared' }
+    const { address } = cellAddress(value)
+    return { status: address === original ? 'same-address' : 'different-address', address }
+  } catch {
+    // A diagnostic failure must preserve the captured snapshot analysis.
+    return { status: 'unavailable' }
+  }
+}
+
 /**
  * Writes `<output>.retention.json` (bounded analysis) and, when it fits,
  * `<output>.retention-heap.json.gz` (the in-job debugging snapshot).
  *
- * Snapshot "same-job" is taken while the assertion's own WeakRef.deref() calls
- * still keep the targets alive (root reason of that keep-alive is recorded as
- * such). Snapshot "next-task" is taken after one timer turn, when only real
- * owners remain; a target absent there had only a transient owner.
+ * The same-job observation can keep targets alive. The next-task snapshot
+ * performs a separate collection after a timer turn. Neither snapshot alone
+ * identifies the owner at either original collection checkpoint.
  */
 export async function writeRetentionEvidence(input: RetentionEvidenceInput) {
   const reportPath = `${input.output}.retention.json`
@@ -271,10 +284,17 @@ export async function writeRetentionEvidence(input: RetentionEvidenceInput) {
     // One timer turn ends the job that kept deref() targets alive.
     await Bun.sleep(0)
     const nextTask = generate()
+    // Dereferencing before generate() could keep a target alive during that GC.
+    const observations = targets.map(({ index, address }) =>
+      checkProbe(input.probes[index], address)
+    )
     report['nextTask'] = {
       rootReasonCounts: rootReasonCounts(nextTask),
       nodeCount: nextTask.nodes.length / NODE_FIELDS,
-      targets: analyzeSnapshot(nextTask, targets),
+      targets: analyzeSnapshot(nextTask, targets).map((target, i) => ({
+        ...target,
+        probeAfterSnapshot: observations[i],
+      })),
     }
     report['analysisMs'] = performance.now() - started
   } catch (error) {
