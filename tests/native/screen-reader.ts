@@ -721,66 +721,12 @@ const app = await (async () => {
 assert(app.capabilities.includes('accessibility_v1' as never), 'accessibility_v1')
 let dialogOpen = false
 try {
-  const window = await app.openWindow({ title: TITLE, width: 520, height: 360 })
-  // Focus events bubble to the root, and this listener exists before any
-  // control does, so the host's initial input focus cannot precede it.
-  window.on(window.root, 'focus', (event) => void focusNodes.push(event.node))
-  const nodes = await window.batch((batch) => {
-    batch.set(window.root, {
-      kind: 'box',
-      style: { direction: 'column', gap: 8, padding: 12, background: 0xffffff },
-    })
-    const add = <N extends NativeNode>(node: N) => {
-      batch.append(window.root, node)
-      return node
-    }
-    add(batch.create({ kind: 'text', text: 'Screen reader qualification' }))
-    const search = add(
-      batch.create({ kind: 'input', value: 'typed', placeholder: 'Search', style: { height: 36 } })
-    )
-    const action = add(batch.create({ kind: 'button', text: 'Leading action' }))
-    const fixed = add(
-      batch.create({ kind: 'input', value: 'Fixed', read_only: true, style: { height: 36 } })
-    )
-    add(batch.create({ kind: 'button', text: 'Disabled action', disabled: true }))
-    const open = add(batch.create({ kind: 'button', text: 'Open dialog' }))
-    return { search, action, fixed, open }
-  })
-  const watch = (node: NativeNode, name: string) => void names.set(node, name)
-  watch(nodes.search, 'search')
-  watch(nodes.action, 'action')
-  watch(nodes.fixed, 'fixed')
-  watch(nodes.open, 'open')
-  window.onInput(nodes.search, (event) => void searchValues.push(event.value))
-  window.onClick(nodes.open, async () => {
-    const dialog = await window.batch((batch) => {
-      const layer = batch.create({
-        kind: 'overlay',
-        modal: true,
-        accessible_label: 'Confirm dialog',
-        style: { padding: 24, gap: 8, background: 0xf4f5f7 },
-      })
-      batch.append(window.root, layer)
-      batch.append(layer, batch.create({ kind: 'text', text: 'Discard changes?' }))
-      const confirm = batch.create({ kind: 'button', text: 'Confirm' })
-      const cancel = batch.create({ kind: 'button', text: 'Cancel' })
-      batch.append(layer, confirm)
-      batch.append(layer, cancel)
-      return { layer, confirm, cancel }
-    })
-    watch(dialog.confirm, 'confirm')
-    watch(dialog.cancel, 'cancel')
-    window.onClick(dialog.cancel, async () => {
-      await window.batch((batch) => batch.remove(dialog.layer))
-      dialogOpen = false
-    })
-    dialogOpen = true
-  })
-
-  await waitFor(() => focusTrace().includes('search'), 'initial input focus')
-  const pid = mac ? await hostPid() : 0
   const macFocusRequested = mac && process.env['BUN_NATIVE_SR_MAC_FOCUS_EVENTS'] === '1'
-  if (macFocusRequested) {
+  // Arm the diagnostic before opening the window. The normal fixture still
+  // resolves the PID only after the initial focus assertion.
+  const observedPid = macFocusRequested ? await hostPid() : undefined
+  if (observedPid !== undefined) {
+    const pid = observedPid
     const ready = join(evidence, 'mac-focus.ready.json')
     const clockAnchor = { wallMs: Date.now(), elapsedMs: performance.now() - started }
     try {
@@ -817,11 +763,77 @@ try {
       }
     }
   }
+  const openStartWallMs = macFocusRequested ? Date.now() : 0
+  const window = await app.openWindow({ title: TITLE, width: 520, height: 360 })
+  // Focus events bubble to the root, and this listener exists before any
+  // control does, so the host's initial input focus cannot precede it.
+  window.on(window.root, 'focus', (event) => void focusNodes.push(event.node))
+  const mountStartWallMs = macFocusRequested ? Date.now() : 0
+  const nodes = await window.batch((batch) => {
+    batch.set(window.root, {
+      kind: 'box',
+      style: { direction: 'column', gap: 8, padding: 12, background: 0xffffff },
+    })
+    const add = <N extends NativeNode>(node: N) => {
+      batch.append(window.root, node)
+      return node
+    }
+    add(batch.create({ kind: 'text', text: 'Screen reader qualification' }))
+    const search = add(
+      batch.create({ kind: 'input', value: 'typed', placeholder: 'Search', style: { height: 36 } })
+    )
+    const action = add(batch.create({ kind: 'button', text: 'Leading action' }))
+    const fixed = add(
+      batch.create({ kind: 'input', value: 'Fixed', read_only: true, style: { height: 36 } })
+    )
+    add(batch.create({ kind: 'button', text: 'Disabled action', disabled: true }))
+    const open = add(batch.create({ kind: 'button', text: 'Open dialog' }))
+    return { search, action, fixed, open }
+  })
+  const mountEndWallMs = macFocusRequested ? Date.now() : 0
+  const watch = (node: NativeNode, name: string) => void names.set(node, name)
+  watch(nodes.search, 'search')
+  watch(nodes.action, 'action')
+  watch(nodes.fixed, 'fixed')
+  watch(nodes.open, 'open')
+  window.onInput(nodes.search, (event) => void searchValues.push(event.value))
+  window.onClick(nodes.open, async () => {
+    const dialog = await window.batch((batch) => {
+      const layer = batch.create({
+        kind: 'overlay',
+        modal: true,
+        accessible_label: 'Confirm dialog',
+        style: { padding: 24, gap: 8, background: 0xf4f5f7 },
+      })
+      batch.append(window.root, layer)
+      batch.append(layer, batch.create({ kind: 'text', text: 'Discard changes?' }))
+      const confirm = batch.create({ kind: 'button', text: 'Confirm' })
+      const cancel = batch.create({ kind: 'button', text: 'Cancel' })
+      batch.append(layer, confirm)
+      batch.append(layer, cancel)
+      return { layer, confirm, cancel }
+    })
+    watch(dialog.confirm, 'confirm')
+    watch(dialog.cancel, 'cancel')
+    window.onClick(dialog.cancel, async () => {
+      await window.batch((batch) => batch.remove(dialog.layer))
+      dialogOpen = false
+    })
+    dialogOpen = true
+  })
+
+  await waitFor(() => focusTrace().includes('search'), 'initial input focus')
+  const pid = observedPid ?? (mac ? await hostPid() : 0)
+  const initialFocusWallMs = macFocusRequested ? Date.now() : 0
   const activationWallStart = macFocusRequested ? Date.now() : 0
   await reader.attach(pid)
   if (macFocusRequested)
     macFocusObserverInfo = {
       ...macFocusObserverInfo,
+      openStartWallMs,
+      mountStartWallMs,
+      mountEndWallMs,
+      initialFocusWallMs,
       activationStartWallMs: activationWallStart,
       activationEndWallMs: Date.now(),
     }
