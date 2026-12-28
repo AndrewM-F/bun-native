@@ -6,8 +6,9 @@
 
 mod display;
 mod display_link;
+mod frame_backlog;
 
-pub use display_link::disable_view_display_link;
+pub use display_link::use_paravirtual_display_link;
 /// Whether the current OS can create the view's CADisplayLink.
 pub fn view_display_link_supported() -> bool {
     window::is_macos_version_at_least(objc2_foundation::NSOperatingSystemVersion {

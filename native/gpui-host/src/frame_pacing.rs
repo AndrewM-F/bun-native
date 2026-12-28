@@ -57,8 +57,8 @@ static CHOSEN: std::sync::OnceLock<FrameSource> = std::sync::OnceLock::new();
 #[cfg(target_os = "macos")]
 pub(crate) fn configure(device: Option<&str>) {
     let source = FrameSource::for_device(device, gpui_macos::view_display_link_supported());
-    if source == FrameSource::CvDisplayLink {
-        gpui_macos::disable_view_display_link();
+    if device == Some(PARAVIRTUAL_DEVICE) {
+        gpui_macos::use_paravirtual_display_link();
     }
     let _ = CHOSEN.set(source);
 }

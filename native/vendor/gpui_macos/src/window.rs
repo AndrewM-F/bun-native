@@ -71,7 +71,7 @@ use std::{
         Arc, Once,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 mod native_views;
@@ -1156,7 +1156,7 @@ impl MacWindow {
             let native_view_ptr = NonNull::new_unchecked(native_view);
             let mut view_link = None;
             let state = Rc::new_cyclic(|weak_state| {
-                let frames = (!crate::display_link::view_display_link_disabled()
+                let frames = (!crate::display_link::paravirtual_display()
                     && crate::view_display_link_supported())
                 .then(|| {
                     let weak_state = weak_state.clone();
@@ -2262,7 +2262,20 @@ impl PlatformWindow for MacWindow {
         let native_view_layout = native_views::plan_layout(&this, scene);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
-        this.renderer.draw(scene);
+        let MacWindowState {
+            frame_source,
+            renderer,
+            ..
+        } = &mut *this;
+        let backlog = match frame_source {
+            FrameSource::DisplayLink(Some(source)) => source.backlog.as_mut(),
+            _ => None,
+        };
+        let start = backlog.as_ref().map(|_| Instant::now());
+        renderer.draw(scene);
+        if let (Some(backlog), Some(start)) = (backlog, start) {
+            backlog.record(start, Instant::now());
+        }
         drop(this);
         native_views::apply_layout(&self.0, native_view_layout);
     }
@@ -3742,6 +3755,49 @@ extern "C" fn step(view: *mut c_void) {
     let window_state = unsafe { get_window_state(&*view) };
     let mut lock = window_state.lock();
 
+    let MacWindowState {
+        frame_source,
+        background_executor,
+        foreground_executor,
+        ..
+    } = &mut *lock;
+    if let FrameSource::DisplayLink(Some(source)) = frame_source {
+        if source.deferred.is_some() {
+            // Leave the coalesced signal for the pending callback.
+            return;
+        }
+        if source
+            .backlog
+            .as_mut()
+            .is_some_and(|backlog| backlog.should_defer(Instant::now()))
+        {
+            let weak = Rc::downgrade(&window_state);
+            let timer = background_executor.timer(Duration::from_millis(1));
+            source.deferred = Some(foreground_executor.spawn(async move {
+                timer.await;
+                let Some(state) = weak.upgrade() else { return };
+                let mut guard = state.lock();
+                let FrameSource::DisplayLink(Some(source)) = &mut guard.frame_source else {
+                    return;
+                };
+                let Some(task) = source.deferred.take() else {
+                    return;
+                };
+                task.detach();
+                if !guard.closed.load(Ordering::Acquire) {
+                    deliver_cv_frame(&state, guard);
+                }
+            }));
+            return;
+        }
+    }
+    deliver_cv_frame(&window_state, lock);
+}
+
+fn deliver_cv_frame(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    mut lock: parking_lot::MutexGuard<'_, MacWindowState>,
+) {
     if let Some(mut callback) = lock.request_frame_callback.take() {
         let signal = match &lock.frame_source {
             FrameSource::DisplayLink(Some(frame_source)) => frame_source.take_signal(),
@@ -3758,7 +3814,7 @@ extern "C" fn step(view: *mut c_void) {
             ..Default::default()
         });
         window_state.lock().request_frame_callback = Some(callback);
-        native_views::check_pointer_after_frame(&window_state);
+        native_views::check_pointer_after_frame(window_state);
     }
 }
 
