@@ -208,17 +208,20 @@ class AllocationLimitsTests(unittest.TestCase):
     def test_interrupted_interpretation_reaps_child_and_preserves_raw_trace(self):
         interpreter = self.output / "interpreter"
         pid_file = self.output / "interpreter.pid"
+        # Writing past pipe capacity proves analyze has started reading and
+        # owns the child before the signal. Keep the independent test deadline.
         interpreter.write_text(
             f"#!{sys.executable}\n"
-            "import os, time\n"
+            "import fcntl, os, signal, time\n"
             f"with open({str(pid_file)!r}, 'w') as stream: stream.write(str(os.getpid()))\n"
+            "os.write(1, bytes(fcntl.fcntl(1, fcntl.F_GETPIPE_SZ) + 1))\n"
+            f"if os.getppid() == {os.getpid()}: os.kill({os.getpid()}, signal.SIGTERM)\n"
             "time.sleep(20)\n"
         )
         interpreter.chmod(0o700)
         raw = self.output / "native.raw"
         raw.write_bytes(b"bounded fake trace")
-        signal.signal(signal.SIGALRM, ALLOCATION.interrupt)
-        signal.alarm(1)
+        signal.signal(signal.SIGTERM, ALLOCATION.interrupt)
         with warnings.catch_warnings(record=True) as emitted:
             warnings.simplefilter("always", ResourceWarning)
             with self.assertRaises(InterruptedError):
@@ -228,7 +231,6 @@ class AllocationLimitsTests(unittest.TestCase):
         self.assertFalse(
             [warning for warning in emitted if warning.category is ResourceWarning]
         )
-        signal.alarm(0)
         pid = int(pid_file.read_text())
         with self.assertRaises(ProcessLookupError):
             os.kill(pid, 0)
