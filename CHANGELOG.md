@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.42.0](https://github.com/AndrewM-F/bun-native/compare/v0.41.0...v0.42.0) (2026-12-27)
+
+
+### Features
+
+* **x11:** offer Vulkan-first window startup with GL fallback ([#1053](https://github.com/AndrewM-F/bun-native/issues/1053)) ([a922bff](https://github.com/AndrewM-F/bun-native/commit/a922bffab755edbcaef5c81cb8c8919922fef2a9))
+
+
+### Bug Fixes
+
+* **accessibility:** share split prepaint limits with divider actions ([#1049](https://github.com/AndrewM-F/bun-native/issues/1049)) ([4e1f481](https://github.com/AndrewM-F/bun-native/commit/4e1f4817bdc9162f8ed917b4aa35e936332ecf5b))
+
+
+### Tests
+
+* **linux:** replay the original cancellation test at the wait lock boundary ([#1050](https://github.com/AndrewM-F/bun-native/issues/1050)) ([89d310e](https://github.com/AndrewM-F/bun-native/commit/89d310eb32ceecc83f31cf9e549cde7d1824f199))
+* **macos:** match drag crash reports to a live Mach clock sample ([#1048](https://github.com/AndrewM-F/bun-native/issues/1048)) ([ca1a6ce](https://github.com/AndrewM-F/bun-native/commit/ca1a6ce5dafd866bcd26a6bc19421a7b732c4f82))
+* **macos:** verify source tracking before crossing into the drag target ([#1051](https://github.com/AndrewM-F/bun-native/issues/1051)) ([d2b01eb](https://github.com/AndrewM-F/bun-native/commit/d2b01eb873abf7ff97e35202943b37c783add365))
+* **native:** trace open queueing and reply flush on the host clock ([#1062](https://github.com/AndrewM-F/bun-native/issues/1062)) ([86226a4](https://github.com/AndrewM-F/bun-native/commit/86226a4ea3257c5ce7be325b448bcc1de39ba4c7))
+* **windows:** verify host reproducibility across images with shared MSVC ([#1060](https://github.com/AndrewM-F/bun-native/issues/1060)) ([53f4093](https://github.com/AndrewM-F/bun-native/commit/53f4093aa0215b8adfa748a77e1afd880a9339c3))
+
 ## [0.41.0](https://github.com/AndrewM-F/bun-native/compare/v0.40.0...v0.41.0) (2026-12-27)
 
 
